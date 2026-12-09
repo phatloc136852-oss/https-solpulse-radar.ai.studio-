@@ -81,7 +81,10 @@ const alertedMints = new Set<string>();
 const alertsHistory: PushAlertEvent[] = [];
 const paperTrader = new PaperTradingEngine(PAPER_TRADES_PATH);
 const caiEngine = new CaiLearningEngine(CAI_STATE_PATH);
-caiEngine.retrain(paperTrader.getSnapshot().positions);
+{
+  const pSnap = paperTrader.getSnapshot();
+  caiEngine.retrain(pSnap.positions, pSnap.config.stopLossPct, pSnap.config.takeProfitPct);
+}
 const rollingIndex = new RollingCAIndex({
   windowMinutes: 90,
   tightMinutes: 5,
@@ -494,7 +497,11 @@ async function runPaperPollCycle(): Promise<void> {
       broadcast({ type: 'paper:updated', payload: nextSnap });
       const closedIncreased = nextSnap.stats.closedTrades > prevClosed;
       if (closedIncreased && caiEngine.getConfig().autoRetrainOnClose) {
-        caiEngine.retrain(nextSnap.positions);
+        caiEngine.retrain(
+          nextSnap.positions,
+          nextSnap.config.stopLossPct,
+          nextSnap.config.takeProfitPct
+        );
       }
       syncCaiAndBroadcast(closedIncreased);
     }
@@ -1831,7 +1838,11 @@ async function startServer() {
     await runPaperPollCycle();
     const snapshot = paperTrader.getSnapshot();
     broadcast({ type: 'paper:updated', payload: snapshot });
-    caiEngine.retrain(snapshot.positions);
+    caiEngine.retrain(
+      snapshot.positions,
+      snapshot.config.stopLossPct,
+      snapshot.config.takeProfitPct
+    );
     syncCaiAndBroadcast(true);
     res.json({ ok: true, paperTrading: snapshot });
   });
@@ -1869,7 +1880,11 @@ async function startServer() {
   app.post('/api/paper-trading/reset', (_req, res) => {
     const snapshot = paperTrader.resetAll();
     broadcast({ type: 'paper:updated', payload: snapshot });
-    caiEngine.retrain(snapshot.positions);
+    caiEngine.retrain(
+      snapshot.positions,
+      snapshot.config.stopLossPct,
+      snapshot.config.takeProfitPct
+    );
     syncCaiAndBroadcast(true);
     res.json({ ok: true, paperTrading: snapshot });
   });
@@ -1881,8 +1896,8 @@ async function startServer() {
   });
 
   app.post('/api/cai/retrain', (_req, res) => {
-    const positions = paperTrader.getSnapshot().positions;
-    caiEngine.retrain(positions);
+    const pSnap = paperTrader.getSnapshot();
+    caiEngine.retrain(pSnap.positions, pSnap.config.stopLossPct, pSnap.config.takeProfitPct);
     syncCaiAndBroadcast(true);
     res.json({ ok: true, cai: caiEngine.getSnapshot() });
   });
@@ -1910,11 +1925,11 @@ async function startServer() {
   app.post('/api/cai/analyze', async (req, res) => {
     const question =
       typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 500) : '';
-    const positions = paperTrader.getSnapshot().positions;
-    caiEngine.retrain(positions);
+    const pSnap = paperTrader.getSnapshot();
+    caiEngine.retrain(pSnap.positions, pSnap.config.stopLossPct, pSnap.config.takeProfitPct);
     syncCaiAndBroadcast(false);
     const caiSnap = caiEngine.getSnapshot();
-    const analysis = await analyzeCaiWithGemini(caiSnap, positions, question);
+    const analysis = await analyzeCaiWithGemini(caiSnap, pSnap.positions, question);
     res.json({ cai: caiSnap, analysis });
   });
 

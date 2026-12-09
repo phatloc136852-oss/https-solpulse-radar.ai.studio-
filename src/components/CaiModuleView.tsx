@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertTriangle,
   Bot,
   CheckCircle2,
@@ -76,7 +77,7 @@ export function CaiModuleView({
   onResetCalls,
   onSelectToken,
 }: CaiModuleViewProps) {
-  const { config, backtest, learnedPatterns, calls, liveCandidates } = snapshot;
+  const { config, backtest, learnedPatterns, calls, liveCandidates, forensics } = snapshot;
 
   const [minScoreInput, setMinScoreInput] = useState(config.minScore);
   const [retraining, setRetraining] = useState(false);
@@ -649,6 +650,110 @@ export function CaiModuleView({
           )}
         </section>
       </div>
+
+      {/* Deep 2D Combo & Forensics Discovery learned by CAI */}
+      {forensics && backtest.sampleSize > 0 && (
+        <section className="rounded-lg border border-white/10 bg-[#111723] p-5 space-y-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <Activity className="h-4 w-4 text-emerald-400" />
+              <h2 className="font-display text-sm font-semibold text-slate-100">
+                Phân tích Đa biến 2D &amp; Chẩn đoán MFE/MAE mà CAI đang dùng để chấm điểm
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-slate-400 leading-relaxed">
+              {forensics.diagnosticSummary}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-lg border border-emerald-500/20 bg-[#0B0F17]/70 p-4 space-y-2">
+              <div className="text-xs font-semibold text-emerald-300">
+                Tổ hợp 2 yếu tố cộng điểm cho CAI ({forensics.winningCombos.length})
+              </div>
+              {forensics.winningCombos.length === 0 ? (
+                <p className="text-xs text-slate-400">Chưa đủ mẫu để tách tổ hợp thắng.</p>
+              ) : (
+                <div className="space-y-2">
+                  {forensics.winningCombos.map((c) => (
+                    <div
+                      key={c.key}
+                      className="flex items-center justify-between gap-3 rounded border border-white/10 bg-[#111723] px-3 py-2 text-xs"
+                    >
+                      <span className="font-medium text-slate-100">{c.label}</span>
+                      <span className="font-mono-tabular text-emerald-400 font-semibold shrink-0">
+                        {c.winRatePct}% WR · {c.tpCount}TP/{c.slCount}SL · {formatSolSigned(c.pnlSol)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-rose-500/20 bg-[#0B0F17]/70 p-4 space-y-2">
+              <div className="text-xs font-semibold text-rose-300">
+                Tổ hợp 2 yếu tố CAI trừ điểm né bẫy ({forensics.losingCombos.length})
+              </div>
+              {forensics.losingCombos.length === 0 ? (
+                <p className="text-xs text-slate-400">Chưa phát hiện tổ hợp bẫy rõ rệt.</p>
+              ) : (
+                <div className="space-y-2">
+                  {forensics.losingCombos.map((c) => (
+                    <div
+                      key={c.key}
+                      className="flex items-center justify-between gap-3 rounded border border-white/10 bg-[#111723] px-3 py-2 text-xs"
+                    >
+                      <span className="font-medium text-slate-100">{c.label}</span>
+                      <span className="font-mono-tabular text-rose-400 font-semibold shrink-0">
+                        {c.winRatePct}% WR · {c.tpCount}TP/{c.slCount}SL · {formatSolSigned(c.pnlSol)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs font-mono-tabular">
+            <div className="rounded border border-white/10 bg-[#0B0F17]/70 p-3">
+              <div className="font-sans text-[11px] text-slate-400">SL rơi ngay lúc vào (&lt;+3% MFE)</div>
+              <div className="mt-1 font-bold text-rose-400">
+                {forensics.slBreakdown.instantDumpCount}/{forensics.slBreakdown.totalSl} (
+                {forensics.slBreakdown.instantDumpPct}%)
+              </div>
+            </div>
+            <div className="rounded border border-white/10 bg-[#0B0F17]/70 p-3">
+              <div className="font-sans text-[11px] text-slate-400">SL từng kéo ≥ +10% MFE</div>
+              <div className="mt-1 font-bold text-sky-300">
+                {forensics.slBreakdown.nearMissCount}/{forensics.slBreakdown.totalSl} (
+                {forensics.slBreakdown.nearMissPct}%)
+              </div>
+            </div>
+            <div className="rounded border border-white/10 bg-[#0B0F17]/70 p-3">
+              <div className="font-sans text-[11px] text-slate-400">CA Vào mới vs Lặp lại</div>
+              <div className="mt-1 font-semibold text-slate-200">
+                Mới {forensics.freshVsRepeat.freshWinRatePct ?? '—'}% · Lặp{' '}
+                {forensics.freshVsRepeat.repeatWinRatePct ?? '—'}%
+              </div>
+            </div>
+            <div className="rounded border border-white/10 bg-[#0B0F17]/70 p-3">
+              <div className="font-sans text-[11px] text-slate-400">Mô phỏng TP tối ưu nhất</div>
+              {(() => {
+                const best = [...forensics.tpSensitivity].sort(
+                  (a, b) => b.estPnlSol - a.estPnlSol
+                )[0];
+                return best ? (
+                  <div className="mt-1 font-semibold text-emerald-400">
+                    TP +{best.tpPct}% ({best.estWinRatePct}% WR · {formatSolSigned(best.estPnlSol)})
+                  </div>
+                ) : (
+                  <div className="mt-1 text-slate-400">—</div>
+                );
+              })()}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Optional Gemini Narrative Synthesis of CAI Laws */}
       <section className="rounded-lg border border-white/10 bg-[#111723] p-5">

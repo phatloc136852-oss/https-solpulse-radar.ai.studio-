@@ -13,6 +13,7 @@ import type {
   PaperTradePosition,
   PaperTradeSnapshot,
 } from '../src/shared/types.ts';
+import { buildDeepForensics } from './forensics.ts';
 
 export interface ObserverRuntimeInput {
   uptimeSec: number;
@@ -250,6 +251,33 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
       { label: '200 – 1.000', match: (p) => p.interactions >= 200 && p.interactions <= 1000 },
       { label: '> 1.000', match: (p) => p.interactions > 1000 },
     ]),
+    buildCohortDimension('gmgn', 'Hiệu suất theo On-chain GMGN & Bundler', positions, [
+      { label: 'Smart Money ≥ 50', match: (p) => (p.gmgnSmartMoneyCount ?? -1) >= 50 },
+      {
+        label: 'Smart Money < 50',
+        match: (p) => p.gmgnSmartMoneyCount !== null && p.gmgnSmartMoneyCount < 50,
+      },
+      {
+        label: 'Bundler < 12%',
+        match: (p) => p.gmgnBundlerRate !== null && p.gmgnBundlerRate < 0.12,
+      },
+      {
+        label: 'Bundler 12%–20%',
+        match: (p) =>
+          p.gmgnBundlerRate !== null &&
+          p.gmgnBundlerRate >= 0.12 &&
+          p.gmgnBundlerRate <= 0.2,
+      },
+      {
+        label: 'Bundler > 20%',
+        match: (p) => p.gmgnBundlerRate !== null && p.gmgnBundlerRate > 0.2,
+      },
+      { label: 'KOL GMGN ≥ 8', match: (p) => (p.gmgnKolCount ?? -1) >= 8 },
+      {
+        label: 'KOL GMGN < 8',
+        match: (p) => p.gmgnKolCount !== null && p.gmgnKolCount < 8,
+      },
+    ]),
   ];
 
   // Top KOL cohorts
@@ -267,6 +295,12 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
   if (kolRows.length > 0) {
     cohorts.push({ key: 'kol', title: 'Hiệu suất theo KOL gọi kèo', rows: kolRows });
   }
+
+  const forensics = buildDeepForensics(
+    positions,
+    paper.config.stopLossPct,
+    paper.config.takeProfitPct
+  );
 
   // Quantitative Rule-Based Strategy Recommendations
   const closedTrades = paper.stats.closedTrades;
@@ -315,16 +349,36 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
     }
   }
 
-  // Check MFE peak-before-SL leak
+  // Check TP Sensitivity edge & MFE peak-before-SL leak
   const slTrades = positions.filter((p) => p.status === 'sl_hit');
-  const nearMissSl = slTrades.filter((p) => p.maxPeakPct >= paper.config.takeProfitPct * 0.6);
-  if (slTrades.length >= 2 && nearMissSl.length >= Math.ceil(slTrades.length * 0.5)) {
+  const nearMissSl = slTrades.filter((p) => p.maxPeakPct >= paper.config.takeProfitPct * 0.5);
+  const currentTpRow = forensics.tpSensitivity.find(
+    (r) => Math.round(r.tpPct) === Math.round(paper.config.takeProfitPct)
+  );
+  const bestTpRow = [...forensics.tpSensitivity].sort((a, b) => b.estPnlSol - a.estPnlSol)[0];
+
+  if (
+    closedTrades >= 20 &&
+    bestTpRow &&
+    currentTpRow &&
+    bestTpRow.tpPct < paper.config.takeProfitPct &&
+    bestTpRow.estPnlSol - currentTpRow.estPnlSol >= 0.15
+  ) {
+    recommendations.push({
+      id: 'optimize_tp_sensitivity',
+      priority: ready ? 'high' : 'medium',
+      title: `Hạ mục tiêu chốt lời (TP) từ +${paper.config.takeProfitPct}% xuống +${bestTpRow.tpPct}%`,
+      evidence: `Mô phỏng MFE trên ${closedTrades} lệnh cho thấy TP +${bestTpRow.tpPct}% đạt ${bestTpRow.estWinRatePct}% WR (${bestTpRow.estPnlSol > 0 ? '+' : ''}${bestTpRow.estPnlSol.toFixed(2)} SOL), tốt hơn mức hiện tại +${paper.config.takeProfitPct}% (${currentTpRow.estWinRatePct}% WR · ${currentTpRow.estPnlSol > 0 ? '+' : ''}${currentTpRow.estPnlSol.toFixed(2)} SOL).`,
+      actionLabel: `Đặt TP = +${bestTpRow.tpPct}%`,
+      paperConfigPatch: { takeProfitPct: bestTpRow.tpPct },
+    });
+  } else if (slTrades.length >= 2 && nearMissSl.length >= Math.ceil(slTrades.length * 0.5)) {
     const suggestedTp = Math.max(10, Math.round(paper.config.takeProfitPct * 0.75));
     recommendations.push({
       id: 'lower_tp_near_miss',
       priority: ready ? 'high' : 'medium',
       title: `Cân nhắc hạ chốt lời (TP) từ +${paper.config.takeProfitPct}% xuống +${suggestedTp}%`,
-      evidence: `Có ${nearMissSl.length}/${slTrades.length} lệnh cắt lỗ từng kéo đỉnh lên từ +${(paper.config.takeProfitPct * 0.6).toFixed(0)}% trở lên trước khi quay đầu chạm SL.`,
+      evidence: `Có ${nearMissSl.length}/${slTrades.length} lệnh cắt lỗ từng kéo đỉnh lên từ +${(paper.config.takeProfitPct * 0.5).toFixed(0)}% trở lên trước khi quay đầu chạm SL.`,
       actionLabel: `Thử TP = +${suggestedTp}%`,
       paperConfigPatch: { takeProfitPct: suggestedTp },
     });
@@ -380,6 +434,7 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
     auditChecks,
     cohorts,
     recommendations,
+    forensics,
   };
 }
 
@@ -413,6 +468,13 @@ export async function analyzeObserverWithGemini(
     });
 
     const contextPayload = {
+      systemArchitecture: {
+        scanIntervalSec: 15,
+        hunterIntervalSec: 30,
+        paperPollSec: 5,
+        reentryCooldownHours: 2,
+        dataSources: 'DexScreener + GeckoTerminal + GMGN + FxTwitter (không dùng X real-time firehose)',
+      },
       health: {
         overallHealth: report.overallHealth,
         complianceScore: report.complianceScore,
@@ -423,10 +485,11 @@ export async function analyzeObserverWithGemini(
       paperConfig: input.paper.config,
       paperStats: input.paper.stats,
       sampleReadiness: report.sampleReadiness,
+      forensics: report.forensics,
       cohorts: report.cohorts,
       recentClosedTrades: input.paper.positions
         .filter((p) => p.status !== 'open')
-        .slice(0, 25)
+        .slice(0, 30)
         .map((p) => ({
           symbol: p.symbol,
           caller: p.caller,
@@ -435,6 +498,8 @@ export async function analyzeObserverWithGemini(
           entryAgeHours: Number((p.entryAgeMinutes / 60).toFixed(1)),
           interactions: p.interactions,
           gmgnSmartMoney: p.gmgnSmartMoneyCount,
+          gmgnKol: p.gmgnKolCount,
+          gmgnBundler: p.gmgnBundlerRate,
           status: p.status,
           netPnlPct: p.netPnlPct,
           mfePct: p.maxPeakPct,
@@ -443,11 +508,11 @@ export async function analyzeObserverWithGemini(
     };
 
     const promptText = question?.trim()
-      ? `Câu hỏi của người vận hành: "${question.trim()}"\n\nDữ liệu vận hành thực tế của SolPulse Radar:\n${JSON.stringify(contextPayload)}`
-      : `Hãy tổng hợp toàn bộ tình trạng vận hành, kiểm chứng xem hệ thống kiểm thử có tuân thủ đúng quy tắc đặt ra không, chỉ ra phân khúc CA (MC, Tuổi, Holders, Tương tác, KOL) đang hiệu quả nhất hoặc gây lỗ nhất, và đưa ra 2–3 đề xuất chỉnh thông số cụ thể.\n\nDữ liệu thực tế:\n${JSON.stringify(contextPayload)}`;
+      ? `Câu hỏi của người vận hành: "${question.trim()}"\n\nDữ liệu phân tích sâu của SolPulse Radar:\n${JSON.stringify(contextPayload)}`
+      : `Hãy phân tích sâu hệ thống SolPulse Radar dựa trên số liệu thực tế: (1) Chẩn đoán nguyên nhân gốc rễ gây cắt lỗ từ slBreakdown (vào ngay đỉnh <3% hay lỡ TP >=10%), (2) Đánh giá độ nhạy TP/SL và thời gian giữ lệnh (holdDuration), (3) So sánh kèo vào mới vs kèo lặp lại, (4) Chỉ ra các tổ hợp đa biến 2D thắng mạnh nhất (winningCombos) và bẫy chết người (losingCombos) bao gồm cả GMGN Smart Money/Bundler/KOL, và (5) Đưa ra 2–3 hành động tinh chỉnh bộ lọc cụ thể (tránh đề xuất tính năng ngoài giới hạn kiến trúc như X firehose).\n\nDữ liệu thực tế:\n${JSON.stringify(contextPayload)}`;
 
     const systemInstruction =
-      'Bạn là chuyên gia phân tích định lượng hệ thống giao dịch memecoin Solana (SolPulse Radar). Trả lời hoàn toàn bằng tiếng Việt ngắn gọn, súc tích, bám sát số liệu thực tế được cung cấp (không tự bịa số liệu). Nếu số lệnh đã đóng còn dưới 30 thì nhắc rõ cỡ mẫu còn nhỏ.';
+      'Bạn là kiến trúc sư định lượng (Quant Analyst) của hệ thống SolPulse Radar trên Solana. Trả lời hoàn toàn bằng tiếng Việt, sắc bén, đi thẳng vào nguyên nhân gốc rễ và số liệu MFE/MAE, phân tích tổ hợp đa biến 2D và độ nhạy TP/SL. Tuyệt đối không bịa số liệu, mọi con số nêu ra phải khớp với JSON được cung cấp.';
 
     const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
     let lastErrMessage = '';
@@ -586,10 +651,12 @@ export async function analyzeCaiWithGemini(
       baselineWinRatePct: cai.baselineWinRatePct,
       minScoreThreshold: cai.config.minScore,
       backtest: cai.backtest,
+      forensics: cai.forensics,
       learnedPatterns: cai.learnedPatterns,
-      liveCandidates: cai.liveCandidates.slice(0, 10).map((c) => ({
+      liveCandidates: cai.liveCandidates.slice(0, 12).map((c) => ({
         symbol: c.symbol,
         mc: c.liveMc,
+        holders: c.holders,
         score: c.evaluation.score,
         winProbPct: c.evaluation.winProbPct,
         verdict: c.evaluation.verdict,
@@ -601,11 +668,11 @@ export async function analyzeCaiWithGemini(
     };
 
     const promptText = question?.trim()
-      ? `Câu hỏi về Module CAI: "${question.trim()}"\n\nDữ liệu CAI tự học từ lệnh thật:\n${JSON.stringify(payload)}`
-      : `Dựa trên dữ liệu các lệnh chốt lời (winners) và cắt lỗ (losersSample) mà SolPulse đã thu thập, hãy đúc kết: (1) Công thức chung tạo ra nhóm kèo chốt lời, (2) Những cái bẫy lặp lại ở nhóm cắt lỗ, (3) Đánh giá ngưỡng điểm CAI hiện tại (${cai.config.minScore}/100) và gợi ý tinh chỉnh thực tế.\n\nDữ liệu CAI:\n${JSON.stringify(payload)}`;
+      ? `Câu hỏi về Module CAI: "${question.trim()}"\n\nDữ liệu CAI & phân tích sâu:\n${JSON.stringify(payload)}`
+      : `Dựa trên dữ liệu CAI (bao gồm forensics đa biến 2D, phân rã lệnh cắt lỗ MFE, độ nhạy TP/SL, tập thắng winners và tập thua losersSample), hãy đúc kết sâu sắc: (1) Công thức đa biến 2D thực sự tạo ra nhóm kèo chốt lời là gì, (2) Vì sao đa số lệnh cắt lỗ lại thất bại (rơi ngay lúc vào hay thiếu nhịp TP) và các bẫy tổ hợp nào cần né tuyệt đối, (3) Đánh giá hiệu quả thực chiến giữa tập gốc 5/5 vs sau khi CAI lọc ở ngưỡng ${cai.config.minScore}/100 và đề xuất cải thiện độ chính xác cho CAI.\n\nDữ liệu CAI:\n${JSON.stringify(payload)}`;
 
     const systemInstruction =
-      'Bạn là kiến trúc sư định lượng của Module CAI trong SolPulse Radar. Hãy tổng hợp ngắn gọn, rõ ràng bằng tiếng Việt, chỉ dựa trên số liệu thực tế được cung cấp (không bịa số).';
+      'Bạn là kiến trúc sư định lượng của Module CAI trong SolPulse Radar. Phân tích đa chiều, đi sâu vào nguyên nhân MFE/MAE, tổ hợp 2D thắng/thua, Smart Money, Bundler và độ tin cậy mẫu. Trả lời bằng tiếng Việt sắc nét và bám chặt số liệu JSON.';
 
     const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
     let lastErrMessage = '';

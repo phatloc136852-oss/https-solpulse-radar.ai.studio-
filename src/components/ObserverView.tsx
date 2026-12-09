@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertTriangle,
   BrainCircuit,
   Check,
@@ -190,6 +191,26 @@ export function ObserverView({
           );
         }
       }
+    }
+
+    if (report.forensics) {
+      const f = report.forensics;
+      lines.push(
+        '',
+        '--- CHẨN ĐOÁN SÂU MFE/MAE & ĐA BIẾN 2D ---',
+        f.diagnosticSummary,
+        `SL Breakdown (${f.slBreakdown.totalSl} SL): Rơi ngay <3%: ${f.slBreakdown.instantDumpCount} (${f.slBreakdown.instantDumpPct}%) | Hồi 3-10%: ${f.slBreakdown.mildBounceCount} | Gần chạm TP >=10%: ${f.slBreakdown.nearMissCount} (${f.slBreakdown.nearMissPct}%)`,
+        ...f.tpSensitivity.map(
+          (t) =>
+            `TP +${t.tpPct}% / SL -${t.slPct}%: ${t.estWins}W/${t.estLosses}L (${t.estWinRatePct}% WR) -> ${formatSolSigned(t.estPnlSol)}`
+        ),
+        ...f.winningCombos.map(
+          (c) => `[TỔ HỢP THẮNG] ${c.label}: ${c.tpCount}TP/${c.slCount}SL (${c.winRatePct}% WR, ${formatSolSigned(c.pnlSol)})`
+        ),
+        ...f.losingCombos.map(
+          (c) => `[BẪY 2D] ${c.label}: ${c.tpCount}TP/${c.slCount}SL (${c.winRatePct}% WR, ${formatSolSigned(c.pnlSol)})`
+        )
+      );
     }
 
     try {
@@ -476,6 +497,7 @@ export function ObserverView({
                   holders: 'Holders',
                   interactions: 'Tương tác X',
                   kol: 'Theo KOL',
+                  gmgn: 'GMGN & Bundler',
                 };
                 return (
                   <button
@@ -566,6 +588,232 @@ export function ObserverView({
           </div>
         )}
       </section>
+
+      {/* Deep Quantitative Forensics Section */}
+      {report?.forensics && report.sampleReadiness.closedTrades > 0 && (
+        <section className="rounded-lg border border-white/10 bg-[#111723] p-5 space-y-5">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <Activity className="h-4 w-4 text-emerald-400" />
+              <h2 className="font-display text-sm font-semibold text-slate-100">
+                Chẩn đoán Sâu Hành vi Lệnh (MFE/MAE), Độ nhạy TP/SL &amp; Tổ hợp Đa biến 2D
+              </h2>
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              {report.forensics.diagnosticSummary}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {/* SL Failure Forensics */}
+            <div className="rounded-lg border border-white/10 bg-[#0B0F17]/70 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-slate-200">
+                  Phân rã nguyên nhân Cắt lỗ ({report.forensics.slBreakdown.totalSl} SL)
+                </h3>
+              </div>
+              {report.forensics.slBreakdown.totalSl === 0 ? (
+                <p className="text-xs text-slate-400">Chưa có lệnh cắt lỗ nào.</p>
+              ) : (
+                <div className="space-y-2.5 text-xs">
+                  <div className="flex h-2 w-full overflow-hidden rounded-sm bg-slate-800">
+                    <div
+                      className="bg-rose-500"
+                      style={{
+                        width: `${report.forensics.slBreakdown.instantDumpPct}%`,
+                      }}
+                      title="Rơi ngay lúc vào (<+3%)"
+                    />
+                    <div
+                      className="bg-amber-400"
+                      style={{
+                        width: `${Math.max(
+                          0,
+                          100 -
+                            report.forensics.slBreakdown.instantDumpPct -
+                            report.forensics.slBreakdown.nearMissPct
+                        )}%`,
+                      }}
+                      title="Hồi nhẹ (+3% đến +10%)"
+                    />
+                    <div
+                      className="bg-sky-400"
+                      style={{
+                        width: `${report.forensics.slBreakdown.nearMissPct}%`,
+                      }}
+                      title="Gần chạm TP (≥ +10%)"
+                    />
+                  </div>
+                  <div className="space-y-1.5 font-mono-tabular">
+                    <div className="flex items-center justify-between">
+                      <span className="font-sans text-slate-300">Rơi ngay lúc vào (&lt;+3% MFE)</span>
+                      <span className="text-rose-400 font-semibold">
+                        {report.forensics.slBreakdown.instantDumpCount} ({report.forensics.slBreakdown.instantDumpPct}%)
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-sans text-slate-300">Hồi nhẹ (+3% đến +10%)</span>
+                      <span className="text-amber-300 font-semibold">
+                        {report.forensics.slBreakdown.mildBounceCount}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-sans text-slate-300">Gần chạm TP (≥ +10% MFE)</span>
+                      <span className="text-sky-300 font-semibold">
+                        {report.forensics.slBreakdown.nearMissCount} ({report.forensics.slBreakdown.nearMissPct}%)
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Hold Duration + Fresh vs Repeat */}
+            <div className="rounded-lg border border-white/10 bg-[#0B0F17]/70 p-4 space-y-3">
+              <h3 className="text-xs font-semibold text-slate-200">
+                Thời gian giữ lệnh &amp; Kèo Mới vs Lặp lại
+              </h3>
+              <div className="grid grid-cols-2 gap-2 text-xs font-mono-tabular">
+                <div className="rounded border border-white/10 bg-[#111723] p-2.5">
+                  <div className="font-sans text-[11px] text-slate-400">Trung vị giữ TP / SL</div>
+                  <div className="mt-1 font-semibold text-slate-100">
+                    {report.forensics.holdDuration.medianTpMinutes !== null
+                      ? `${report.forensics.holdDuration.medianTpMinutes}p`
+                      : '—'}{' '}
+                    /{' '}
+                    {report.forensics.holdDuration.medianSlMinutes !== null
+                      ? `${report.forensics.holdDuration.medianSlMinutes}p`
+                      : '—'}
+                  </div>
+                </div>
+                <div className="rounded border border-white/10 bg-[#111723] p-2.5">
+                  <div className="font-sans text-[11px] text-slate-400">WR theo tốc độ đóng</div>
+                  <div className="mt-1 text-[11px] text-slate-200">
+                    &lt;15p: {report.forensics.holdDuration.fastWrPct ?? '—'}% · &gt;60p:{' '}
+                    {report.forensics.holdDuration.slowWrPct ?? '—'}%
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-1.5 text-xs font-mono-tabular">
+                <div className="flex items-center justify-between">
+                  <span className="font-sans text-slate-300">Vào CA lần đầu (Fresh)</span>
+                  <span className="text-slate-200">
+                    {report.forensics.freshVsRepeat.freshTp}TP/{report.forensics.freshVsRepeat.freshSl}SL (
+                    {report.forensics.freshVsRepeat.freshWinRatePct ?? '—'}% ·{' '}
+                    {formatSolSigned(report.forensics.freshVsRepeat.freshPnlSol)})
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="font-sans text-slate-300">Vào lặp lại CA (Repeat)</span>
+                  <span className="text-slate-200">
+                    {report.forensics.freshVsRepeat.repeatTp}TP/{report.forensics.freshVsRepeat.repeatSl}SL (
+                    {report.forensics.freshVsRepeat.repeatWinRatePct ?? '—'}% ·{' '}
+                    {formatSolSigned(report.forensics.freshVsRepeat.repeatPnlSol)})
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* TP Sensitivity Matrix */}
+            <div className="rounded-lg border border-white/10 bg-[#0B0F17]/70 p-4 space-y-2.5">
+              <h3 className="text-xs font-semibold text-slate-200">
+                Mô phỏng độ nhạy Chốt lời (TP vs SL -{paperConfig.stopLossPct}%)
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs font-mono-tabular">
+                  <thead>
+                    <tr className="border-b border-white/10 text-slate-400 font-sans">
+                      <th className="py-1.5 pr-2 font-medium">Mức TP</th>
+                      <th className="py-1.5 px-2 font-medium text-right">Thắng/Thua</th>
+                      <th className="py-1.5 px-2 font-medium text-right">WR</th>
+                      <th className="py-1.5 pl-2 font-medium text-right">Ước tính PnL</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {report.forensics.tpSensitivity.map((row) => {
+                      const isCurrent = Math.round(row.tpPct) === Math.round(paperConfig.takeProfitPct);
+                      const pnlCls =
+                        row.estPnlSol > 0
+                          ? 'text-emerald-400'
+                          : row.estPnlSol < 0
+                            ? 'text-rose-400'
+                            : 'text-slate-200';
+                      return (
+                        <tr key={row.tpPct} className={isCurrent ? 'bg-white/[0.03]' : ''}>
+                          <td className="py-1.5 pr-2 text-slate-100 font-semibold">
+                            +{row.tpPct}% {isCurrent ? '(Hiện tại)' : ''}
+                          </td>
+                          <td className="py-1.5 px-2 text-right text-slate-300">
+                            {row.estWins}/{row.estLosses}
+                          </td>
+                          <td className="py-1.5 px-2 text-right text-slate-200">
+                            {row.estWinRatePct}%
+                          </td>
+                          <td className={`py-1.5 pl-2 text-right font-semibold ${pnlCls}`}>
+                            {formatSolSigned(row.estPnlSol)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          {/* 2D Multi-Factor Combos */}
+          {(report.forensics.winningCombos.length > 0 ||
+            report.forensics.losingCombos.length > 0) && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="rounded-lg border border-emerald-500/20 bg-[#0B0F17]/70 p-4 space-y-2.5">
+                <h3 className="text-xs font-semibold text-emerald-300">
+                  Tổ hợp 2 biến Thắng mạnh nhất (Edge đa chiều)
+                </h3>
+                {report.forensics.winningCombos.length === 0 ? (
+                  <p className="text-xs text-slate-400">Chưa có tổ hợp thắng vượt trội.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {report.forensics.winningCombos.map((c) => (
+                      <div
+                        key={c.key}
+                        className="flex items-center justify-between gap-3 rounded border border-white/10 bg-[#111723] px-3 py-2 text-xs"
+                      >
+                        <span className="font-medium text-slate-100">{c.label}</span>
+                        <span className="font-mono-tabular text-emerald-400 font-semibold shrink-0">
+                          {c.winRatePct}% WR · {c.tpCount}TP/{c.slCount}SL · {formatSolSigned(c.pnlSol)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-rose-500/20 bg-[#0B0F17]/70 p-4 space-y-2.5">
+                <h3 className="text-xs font-semibold text-rose-300">
+                  Tổ hợp 2 biến Bẫy cắt lỗ nặng nhất
+                </h3>
+                {report.forensics.losingCombos.length === 0 ? (
+                  <p className="text-xs text-slate-400">Chưa phát hiện bẫy 2 biến rõ rệt.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {report.forensics.losingCombos.map((c) => (
+                      <div
+                        key={c.key}
+                        className="flex items-center justify-between gap-3 rounded border border-white/10 bg-[#111723] px-3 py-2 text-xs"
+                      >
+                        <span className="font-medium text-slate-100">{c.label}</span>
+                        <span className="font-mono-tabular text-rose-400 font-semibold shrink-0">
+                          {c.winRatePct}% WR · {c.tpCount}TP/{c.slCount}SL · {formatSolSigned(c.pnlSol)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* AI Strategy Synthesis */}
       <section className="rounded-lg border border-white/10 bg-[#111723] p-5">

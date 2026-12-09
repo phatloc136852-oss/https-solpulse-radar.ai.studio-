@@ -9,10 +9,18 @@ import type {
   CaiFactorContribution,
   CaiLiveCandidate,
   CaiSnapshot,
+  DeepQuantForensics,
   MonitoredToken,
   PaperTradePosition,
 } from '../src/shared/types.ts';
 import { DEFAULT_CAI_CONFIG } from '../src/shared/types.ts';
+import {
+  buildDeepForensics,
+  buildPairComboKeys,
+  computeLearnedComboStats,
+  extractComboTags,
+  type LearnedComboStat,
+} from './forensics.ts';
 
 interface FeatureVector {
   mcBucket: string;
@@ -23,6 +31,7 @@ interface FeatureVector {
   ageBucket: string;
   interactionsBucket: string;
   callerKey: string;
+  comboKeys: string[];
 }
 
 interface BucketStats {
@@ -35,7 +44,7 @@ interface BucketStats {
 }
 
 interface DimensionSpec {
-  id: keyof Omit<FeatureVector, 'callerKey'>;
+  id: keyof Omit<FeatureVector, 'callerKey' | 'comboKeys'>;
   title: string;
   weight: number;
 }
@@ -52,6 +61,7 @@ const DIMENSIONS: DimensionSpec[] = [
 ];
 
 const CALLER_WEIGHT = 0.65;
+const COMBO_WEIGHT = 0.85;
 const SMOOTHING_ALPHA = 6;
 const RELIABILITY_K = 6;
 const CALL_COOLDOWN_MS = 2 * 60 * 60_000;
@@ -116,6 +126,8 @@ function extractFeatureVector(input: {
         : 'X > 1.000 tương tác';
 
   const callerKey = (input.caller || 'unknown').trim().toLowerCase();
+  const comboTags = extractComboTags(input);
+  const comboKeys = buildPairComboKeys(comboTags).map((p) => p.key);
 
   return {
     mcBucket,
@@ -126,6 +138,7 @@ function extractFeatureVector(input: {
     ageBucket,
     interactionsBucket,
     callerKey,
+    comboKeys,
   };
 }
 
@@ -139,7 +152,9 @@ export class CaiLearningEngine {
   private baselineWinRate = 0.35;
   private dimensionStats = new Map<string, Map<string, BucketStats>>();
   private callerStats = new Map<string, BucketStats>();
+  private comboStats = new Map<string, LearnedComboStat>();
   private learnedPatterns: CaiDistilledPattern[] = [];
+  private forensics: DeepQuantForensics | undefined = undefined;
   private backtest: CaiBacktestSummary = {
     sampleSize: 0,
     baselineTp: 0,
@@ -225,7 +240,11 @@ export class CaiLearningEngine {
     return this.getSnapshot();
   }
 
-  public retrain(positions: PaperTradePosition[]): CaiSnapshot {
+  public retrain(
+    positions: PaperTradePosition[],
+    stopLossPct = 10,
+    takeProfitPct = 20
+  ): CaiSnapshot {
     const decided = positions.filter((p) => p.status === 'tp_hit' || p.status === 'sl_hit');
     const tpTotal = decided.filter((p) => p.status === 'tp_hit').length;
     const slTotal = decided.length - tpTotal;
@@ -354,6 +373,8 @@ export class CaiLearningEngine {
 
     this.dimensionStats = nextDimStats;
     this.callerStats = nextCallerStats;
+    this.comboStats = computeLearnedComboStats(positions, this.baselineWinRate);
+    this.forensics = buildDeepForensics(positions, stopLossPct, takeProfitPct);
 
     const winDrivers = patterns
       .filter((p) => p.kind === 'win_driver')
@@ -423,6 +444,28 @@ export class CaiLearningEngine {
           winRatePct: cStats.winRatePct,
         });
       }
+    }
+
+    const matchedCombos: LearnedComboStat[] = [];
+    for (const cKey of fv.comboKeys) {
+      const st = this.comboStats.get(cKey);
+      if (st) matchedCombos.push(st);
+    }
+    matchedCombos.sort(
+      (a, b) => Math.abs(b.lift * b.reliability) - Math.abs(a.lift * a.reliability)
+    );
+    for (const combo of matchedCombos.slice(0, 2)) {
+      const effWeight = COMBO_WEIGHT * combo.reliability;
+      weightedLiftSum += combo.lift * effWeight;
+      totalWeight += effWeight;
+      factors.push({
+        feature: 'Tổ hợp 2D',
+        bucket: combo.label,
+        impact: Number((combo.lift * effWeight * 150).toFixed(1)),
+        sampleTp: combo.tp,
+        sampleSl: combo.sl,
+        winRatePct: combo.winRatePct,
+      });
     }
 
     const meanWeightedLift = totalWeight > 0 ? weightedLiftSum / totalWeight : 0;
@@ -704,6 +747,7 @@ export class CaiLearningEngine {
       backtest: this.backtest,
       calls: this.calls,
       liveCandidates: this.liveCandidates,
+      forensics: this.forensics,
     };
   }
 }

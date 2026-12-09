@@ -367,7 +367,7 @@ export interface ObserverCohortRow {
 }
 
 export interface ObserverCohortDimension {
-  key: 'mc' | 'age' | 'holders' | 'interactions' | 'kol';
+  key: 'mc' | 'age' | 'holders' | 'interactions' | 'kol' | 'gmgn';
   title: string;
   rows: ObserverCohortRow[];
 }
@@ -380,6 +380,66 @@ export interface ObserverRecommendation {
   actionLabel?: string;
   criteriaPatch?: Partial<FilterCriteria>;
   paperConfigPatch?: Partial<PaperTradeConfig>;
+}
+
+export interface SlFailureForensics {
+  totalSl: number;
+  instantDumpCount: number;
+  mildBounceCount: number;
+  nearMissCount: number;
+  instantDumpPct: number;
+  nearMissPct: number;
+}
+
+export interface HoldDurationForensics {
+  medianTpMinutes: number | null;
+  medianSlMinutes: number | null;
+  fastWrPct: number | null;
+  midWrPct: number | null;
+  slowWrPct: number | null;
+}
+
+export interface FreshVsRepeatForensics {
+  freshTotal: number;
+  freshTp: number;
+  freshSl: number;
+  freshWinRatePct: number | null;
+  freshPnlSol: number;
+  repeatTotal: number;
+  repeatTp: number;
+  repeatSl: number;
+  repeatWinRatePct: number | null;
+  repeatPnlSol: number;
+}
+
+export interface TpSensitivityRow {
+  tpPct: number;
+  slPct: number;
+  estWins: number;
+  estLosses: number;
+  estWinRatePct: number;
+  estPnlSol: number;
+}
+
+export interface MultiFactorCombo {
+  key: string;
+  label: string;
+  kind: 'win_combo' | 'loss_combo';
+  total: number;
+  tpCount: number;
+  slCount: number;
+  winRatePct: number;
+  pnlSol: number;
+}
+
+export interface DeepQuantForensics {
+  slBreakdown: SlFailureForensics;
+  holdDuration: HoldDurationForensics;
+  freshVsRepeat: FreshVsRepeatForensics;
+  tpSensitivity: TpSensitivityRow[];
+  winningCombos: MultiFactorCombo[];
+  losingCombos: MultiFactorCombo[];
+  diagnosticSummary: string;
 }
 
 export interface ObserverReport {
@@ -397,6 +457,7 @@ export interface ObserverReport {
   auditChecks: ObserverAuditCheck[];
   cohorts: ObserverCohortDimension[];
   recommendations: ObserverRecommendation[];
+  forensics?: DeepQuantForensics;
 }
 
 export interface ObserverAiAnalysis {
@@ -524,5 +585,6 @@ export interface CaiSnapshot {
   backtest: CaiBacktestSummary;
   calls: CaiCallEvent[];
   liveCandidates: CaiLiveCandidate[];
+  forensics?: DeepQuantForensics;
 }
 
