@@ -1922,6 +1922,21 @@ async function startServer() {
     res.json({ ok: true, cai: caiEngine.getSnapshot() });
   });
 
+  const getObserverInput = () => ({
+    uptimeSec: process.uptime(),
+    lastScanAt,
+    lastHuntAt,
+    tokens: Array.from(tokenStore.values()),
+    kols: Array.from(kolStore.values()),
+    clusters: getClusters(),
+    hunterSources,
+    criteria,
+    paper: paperTrader.getSnapshot(),
+    cai: caiEngine.getSnapshot(),
+    webhookConfigured: Boolean(webhookUrl),
+    dataDir: path.resolve(__dirname, '.data'),
+  });
+
   app.post('/api/cai/analyze', async (req, res) => {
     const question =
       typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 500) : '';
@@ -1929,18 +1944,14 @@ async function startServer() {
     caiEngine.retrain(pSnap.positions, pSnap.config.stopLossPct, pSnap.config.takeProfitPct);
     syncCaiAndBroadcast(false);
     const caiSnap = caiEngine.getSnapshot();
-    const analysis = await analyzeCaiWithGemini(caiSnap, pSnap.positions, question);
+    const obsReport = buildObserverReport(getObserverInput());
+    const analysis = await analyzeCaiWithGemini(
+      caiSnap,
+      pSnap.positions,
+      question,
+      obsReport.architecture
+    );
     res.json({ cai: caiSnap, analysis });
-  });
-
-  const getObserverInput = () => ({
-    uptimeSec: process.uptime(),
-    lastScanAt,
-    lastHuntAt,
-    tokens: Array.from(tokenStore.values()),
-    hunterSources,
-    criteria,
-    paper: paperTrader.getSnapshot(),
   });
 
   app.get('/api/observer', (_req, res) => {

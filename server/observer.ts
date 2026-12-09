@@ -1,8 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
+import path from 'node:path';
 import type {
   CaiSnapshot,
+  CoordinatedClusterPair,
   FilterCriteria,
   KolHunterSource,
+  KolProfile,
   MonitoredToken,
   ObserverAiAnalysis,
   ObserverAuditCheck,
@@ -12,7 +15,9 @@ import type {
   ObserverReport,
   PaperTradePosition,
   PaperTradeSnapshot,
+  SystemArchitectureSnapshot,
 } from '../src/shared/types.ts';
+import { buildSystemArchitectureSnapshot } from './architectureInspector.ts';
 import { buildDeepForensics } from './forensics.ts';
 
 export interface ObserverRuntimeInput {
@@ -20,9 +25,14 @@ export interface ObserverRuntimeInput {
   lastScanAt: string | null;
   lastHuntAt: string | null;
   tokens: MonitoredToken[];
+  kols?: KolProfile[];
+  clusters?: CoordinatedClusterPair[];
   hunterSources: KolHunterSource[];
   criteria: FilterCriteria;
   paper: PaperTradeSnapshot;
+  cai?: CaiSnapshot;
+  webhookConfigured?: boolean;
+  dataDir?: string;
 }
 
 function summarizeCohort(label: string, items: PaperTradePosition[]): ObserverCohortRow {
@@ -417,6 +427,34 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
     });
   }
 
+  const architecture = buildSystemArchitectureSnapshot({
+    tokens,
+    kols: input.kols ?? [],
+    clusters: input.clusters ?? [],
+    hunterSources,
+    criteria,
+    paper,
+    cai: input.cai,
+    webhookConfigured: Boolean(input.webhookConfigured),
+    dataDir: input.dataDir ?? path.resolve(process.cwd(), '.data'),
+  });
+
+  // Structural bottleneck recommendations from live pipeline architecture inspection
+  if (architecture.tokenFunnel.totalMonitored >= 5) {
+    const worstGate = [...architecture.tokenFunnel.gates]
+      .filter((g) => g.passCount + g.failCount >= 3 && g.passRatePct !== null)
+      .sort((a, b) => (a.passRatePct ?? 100) - (b.passRatePct ?? 100))[0];
+
+    if (worstGate && (worstGate.passRatePct ?? 100) <= 45) {
+      recommendations.push({
+        id: `bottleneck_${worstGate.gateKey}`,
+        priority: 'medium',
+        title: `Điểm nghẽn phễu lớn nhất đang nằm ở ${worstGate.label} (tỷ lệ đạt ${worstGate.passRatePct}%)`,
+        evidence: `Trong ${architecture.tokenFunnel.totalMonitored} CA đang quét, cổng "${worstGate.label}" (${worstGate.ruleText}) đang loại ${worstGate.failCount} CA và chờ ${worstGate.pendingCount} CA. Top lý do: ${architecture.tokenFunnel.topFailReasons[0]?.reason ?? 'chưa đạt ngưỡng'}.`,
+      });
+    }
+  }
+
   return {
     generatedAt: new Date().toISOString(),
     uptimeSec: Math.round(uptimeSec),
@@ -435,6 +473,7 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
     cohorts,
     recommendations,
     forensics,
+    architecture,
   };
 }
 
@@ -468,12 +507,16 @@ export async function analyzeObserverWithGemini(
     });
 
     const contextPayload = {
-      systemArchitecture: {
-        scanIntervalSec: 15,
-        hunterIntervalSec: 30,
-        paperPollSec: 5,
-        reentryCooldownHours: 2,
-        dataSources: 'DexScreener + GeckoTerminal + GMGN + FxTwitter (không dùng X real-time firehose)',
+      systemArchitectureBlueprint: {
+        stack: 'Express + WebSocket (/ws) + React/Vite + Local JSON (.data/) + Firebase Firestore Sync',
+        layers: report.architecture?.stages,
+        constraints: 'Không dùng X real-time firehose; quét Radar 15s, Hunter 30s, Paper poll 5s + GeckoTerminal OHLCV backfill, cooldown re-entry 2h.',
+      },
+      livePipelineTelemetry: {
+        tokenFunnel: report.architecture?.tokenFunnel,
+        kolAndClusterGraph: report.architecture?.kolAndClusterGraph,
+        hunterSources: report.architecture?.sources,
+        persistenceAndEnv: report.architecture?.persistenceAndEnv,
       },
       health: {
         overallHealth: report.overallHealth,
@@ -487,6 +530,14 @@ export async function analyzeObserverWithGemini(
       sampleReadiness: report.sampleReadiness,
       forensics: report.forensics,
       cohorts: report.cohorts,
+      caiSummary: input.cai
+        ? {
+            modelVersion: input.cai.modelVersion,
+            minScore: input.cai.config.minScore,
+            backtest: input.cai.backtest,
+            livePickedCount: input.cai.calls.length,
+          }
+        : undefined,
       recentClosedTrades: input.paper.positions
         .filter((p) => p.status !== 'open')
         .slice(0, 30)
@@ -508,11 +559,11 @@ export async function analyzeObserverWithGemini(
     };
 
     const promptText = question?.trim()
-      ? `Câu hỏi của người vận hành: "${question.trim()}"\n\nDữ liệu phân tích sâu của SolPulse Radar:\n${JSON.stringify(contextPayload)}`
-      : `Hãy phân tích sâu hệ thống SolPulse Radar dựa trên số liệu thực tế: (1) Chẩn đoán nguyên nhân gốc rễ gây cắt lỗ từ slBreakdown (vào ngay đỉnh <3% hay lỡ TP >=10%), (2) Đánh giá độ nhạy TP/SL và thời gian giữ lệnh (holdDuration), (3) So sánh kèo vào mới vs kèo lặp lại, (4) Chỉ ra các tổ hợp đa biến 2D thắng mạnh nhất (winningCombos) và bẫy chết người (losingCombos) bao gồm cả GMGN Smart Money/Bundler/KOL, và (5) Đưa ra 2–3 hành động tinh chỉnh bộ lọc cụ thể (tránh đề xuất tính năng ngoài giới hạn kiến trúc như X firehose).\n\nDữ liệu thực tế:\n${JSON.stringify(contextPayload)}`;
+      ? `Câu hỏi của người vận hành: "${question.trim()}"\n\nDữ liệu toàn bộ cấu trúc 6 tầng & định lượng SolPulse Radar:\n${JSON.stringify(contextPayload)}`
+      : `Hãy đọc sâu toàn bộ cấu trúc 6 tầng của SolPulse Radar và phân tích toàn diện: (1) Đánh giá đường ống dữ liệu từ Nguồn săn -> Anti-Bot/Union-Find -> Phễu 5 cổng Radar (chỉ rõ điểm nghẽn cổng nào rớt/pending nhiều nhất & độ phủ GMGN/FxTwitter), (2) Chẩn đoán gốc rễ lệnh cắt lỗ (slBreakdown) & độ nhạy TP/SL, (3) Đọc tổ hợp 2D thắng mạnh / bẫy thua, (4) Chỉ ra rủi ro kiến trúc/hạ tầng trong persistenceAndEnv, và (5) Đề xuất 2–3 nâng cấp hoặc chỉnh thông số cụ thể ngay trong giới hạn hệ thống.\n\nDữ liệu thực tế:\n${JSON.stringify(contextPayload)}`;
 
     const systemInstruction =
-      'Bạn là kiến trúc sư định lượng (Quant Analyst) của hệ thống SolPulse Radar trên Solana. Trả lời hoàn toàn bằng tiếng Việt, sắc bén, đi thẳng vào nguyên nhân gốc rễ và số liệu MFE/MAE, phân tích tổ hợp đa biến 2D và độ nhạy TP/SL. Tuyệt đối không bịa số liệu, mọi con số nêu ra phải khớp với JSON được cung cấp.';
+      'Bạn là Kiến trúc sư trưởng & Quant Lead của SolPulse Radar trên Solana. Bạn nắm toàn bộ cấu trúc 6 tầng (server/hunter.ts, rollingIndex.ts, evaluator.ts, liveFetcher.ts, gmgn.ts, paperTrader.ts, caiEngine.ts, forensics.ts, observer.ts, firebase.ts). Trả lời hoàn toàn bằng tiếng Việt, sắc bén, đối chiếu cả điểm nghẽn kiến trúc lẫn số liệu MFE/MAE & tổ hợp 2D. Tuyệt đối không bịa số liệu.';
 
     const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
     let lastErrMessage = '';
@@ -586,7 +637,8 @@ export async function analyzeObserverWithGemini(
 export async function analyzeCaiWithGemini(
   cai: CaiSnapshot,
   positions: PaperTradePosition[],
-  question?: string
+  question?: string,
+  architecture?: SystemArchitectureSnapshot
 ): Promise<ObserverAiAnalysis> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   const nowIso = new Date().toISOString();
@@ -652,6 +704,13 @@ export async function analyzeCaiWithGemini(
       minScoreThreshold: cai.config.minScore,
       backtest: cai.backtest,
       forensics: cai.forensics,
+      upstreamArchitecture: architecture
+        ? {
+            tokenFunnel: architecture.tokenFunnel,
+            kolAndClusterGraph: architecture.kolAndClusterGraph,
+            structuralRisks: architecture.persistenceAndEnv.structuralRisks,
+          }
+        : undefined,
       learnedPatterns: cai.learnedPatterns,
       liveCandidates: cai.liveCandidates.slice(0, 12).map((c) => ({
         symbol: c.symbol,
@@ -668,11 +727,11 @@ export async function analyzeCaiWithGemini(
     };
 
     const promptText = question?.trim()
-      ? `Câu hỏi về Module CAI: "${question.trim()}"\n\nDữ liệu CAI & phân tích sâu:\n${JSON.stringify(payload)}`
-      : `Dựa trên dữ liệu CAI (bao gồm forensics đa biến 2D, phân rã lệnh cắt lỗ MFE, độ nhạy TP/SL, tập thắng winners và tập thua losersSample), hãy đúc kết sâu sắc: (1) Công thức đa biến 2D thực sự tạo ra nhóm kèo chốt lời là gì, (2) Vì sao đa số lệnh cắt lỗ lại thất bại (rơi ngay lúc vào hay thiếu nhịp TP) và các bẫy tổ hợp nào cần né tuyệt đối, (3) Đánh giá hiệu quả thực chiến giữa tập gốc 5/5 vs sau khi CAI lọc ở ngưỡng ${cai.config.minScore}/100 và đề xuất cải thiện độ chính xác cho CAI.\n\nDữ liệu CAI:\n${JSON.stringify(payload)}`;
+      ? `Câu hỏi về Module CAI: "${question.trim()}"\n\nDữ liệu CAI, forensics & cấu trúc thượng nguồn SolPulse:\n${JSON.stringify(payload)}`
+      : `Dựa trên dữ liệu CAI (bao gồm forensics đa biến 2D, cấu trúc phễu thượng nguồn upstreamArchitecture, độ phủ GMGN/X, tập thắng winners và tập thua losersSample), hãy đúc kết sâu sắc: (1) Công thức đa biến 2D tạo ra nhóm kèo chốt lời, (2) Nguyên nhân lệnh cắt lỗ thất bại & bẫy 2D cần né, (3) Điểm nghẽn thượng nguồn nào ảnh hưởng đến chất lượng kèo vào CAI (ví dụ thiếu GMGN/X engagement hay co-blast), và (4) Đánh giá ngưỡng ${cai.config.minScore}/100.\n\nDữ liệu CAI:\n${JSON.stringify(payload)}`;
 
     const systemInstruction =
-      'Bạn là kiến trúc sư định lượng của Module CAI trong SolPulse Radar. Phân tích đa chiều, đi sâu vào nguyên nhân MFE/MAE, tổ hợp 2D thắng/thua, Smart Money, Bundler và độ tin cậy mẫu. Trả lời bằng tiếng Việt sắc nét và bám chặt số liệu JSON.';
+      'Bạn là kiến trúc sư định lượng của Module CAI trong SolPulse Radar. Phân tích cả mô hình CAI (7 chiều 1D + 2D combos), MFE/MAE và ảnh hưởng từ phễu 5 cổng thượng nguồn. Trả lời bằng tiếng Việt sắc nét và bám chặt số liệu JSON.';
 
     const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
     let lastErrMessage = '';

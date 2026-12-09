@@ -442,6 +442,84 @@ export interface DeepQuantForensics {
   diagnosticSummary: string;
 }
 
+export interface GateFunnelStat {
+  gateKey: 'mc' | 'age' | 'holders' | 'non_bot' | 'engagement';
+  label: string;
+  ruleText: string;
+  passCount: number;
+  failCount: number;
+  pendingCount: number;
+  passRatePct: number | null;
+}
+
+export interface PipelineStageMetric {
+  id: string;
+  order: number;
+  name: string;
+  modulePath: string;
+  cadence: string;
+  summary: string;
+  inputCount: number;
+  outputCount: number;
+  health: 'active' | 'bottleneck' | 'degraded';
+  note: string;
+}
+
+export interface SourceFlowMetric {
+  id: string;
+  label: string;
+  kind: KolHunterSource['kind'];
+  status: KolHunterSource['status'];
+  enabled: boolean;
+  discoveredKolsCount: number;
+  discoveredCasCount: number;
+  monitoredTokensNow: number;
+  matchedTokensNow: number;
+}
+
+export interface SystemArchitectureSnapshot {
+  generatedAt: string;
+  stages: PipelineStageMetric[];
+  tokenFunnel: {
+    totalMonitored: number;
+    matched: number;
+    partial: number;
+    pending: number;
+    rejected: number;
+    gmgnHydratedCount: number;
+    gmgnCoveragePct: number;
+    engagementLoadedCount: number;
+    engagementCoveragePct: number;
+    gates: GateFunnelStat[];
+    topFailReasons: Array<{ reason: string; count: number }>;
+  };
+  kolAndClusterGraph: {
+    totalKols: number;
+    humanKols: number;
+    suspectKols: number;
+    botKols: number;
+    manualTrusted: number;
+    manualBots: number;
+    totalClusterPairs: number;
+    collapsedClusterPairs: number;
+    signalTiers: {
+      independentConfirmation: number;
+      borderline: number;
+      coBlast: number;
+      singleAccount: number;
+    };
+  };
+  sources: SourceFlowMetric[];
+  persistenceAndEnv: {
+    gmgnApiKeyConfigured: boolean;
+    geminiApiKeyConfigured: boolean;
+    xSearchApiConfigured: boolean;
+    webhookConfigured: boolean;
+    localFiles: Array<{ name: string; exists: boolean; sizeKb: number }>;
+    structuralRisks: string[];
+  };
+}
+
 export interface ObserverReport {
   generatedAt: string;
   uptimeSec: number;
@@ -458,6 +536,7 @@ export interface ObserverReport {
   cohorts: ObserverCohortDimension[];
   recommendations: ObserverRecommendation[];
   forensics?: DeepQuantForensics;
+  architecture?: SystemArchitectureSnapshot;
 }
 
 export interface ObserverAiAnalysis {

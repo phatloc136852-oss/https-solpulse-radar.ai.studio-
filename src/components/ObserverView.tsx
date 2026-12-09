@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Layers,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -30,10 +31,10 @@ interface ObserverViewProps {
 }
 
 const QUICK_QUESTIONS = [
+  'Đọc sâu toàn bộ cấu trúc 6 tầng của SolPulse để tìm điểm nghẽn và lỗi thiết kế',
   'Tổng hợp toàn bộ vận hành hiện tại và đề xuất tối ưu bộ lọc',
   'Hệ thống kiểm thử có đang tuân thủ đúng quy tắc TP/SL và 5 cổng lọc không?',
   'Phân khúc MC, Tuổi và Holders nào đang có Win-Rate tốt nhất?',
-  'Đánh giá điều kiện để cân nhắc chuyển từ Paper Trading sang SOL thật',
 ];
 
 function formatDuration(sec: number): string {
@@ -210,6 +211,24 @@ export function ObserverView({
         ...f.losingCombos.map(
           (c) => `[BẪY 2D] ${c.label}: ${c.tpCount}TP/${c.slCount}SL (${c.winRatePct}% WR, ${formatSolSigned(c.pnlSol)})`
         )
+      );
+    }
+
+    if (report.architecture) {
+      const arch = report.architecture;
+      lines.push(
+        '',
+        '--- KIẾN TRÚC ĐƯỜNG ỐNG 6 TẦNG & PHỄU 5 CỔNG ---',
+        ...arch.stages.map(
+          (s) => `[Tầng ${s.order}] ${s.name} (${s.modulePath}): ${s.note} [${s.health.toUpperCase()}]`
+        ),
+        `Phễu token: ${arch.tokenFunnel.totalMonitored} đang quét -> ${arch.tokenFunnel.matched} đạt 5/5 | ${arch.tokenFunnel.partial} partial | ${arch.tokenFunnel.pending} pending | ${arch.tokenFunnel.rejected} rejected`,
+        `Độ phủ dữ liệu: GMGN ${arch.tokenFunnel.gmgnCoveragePct}% | FxTwitter ${arch.tokenFunnel.engagementCoveragePct}%`,
+        ...arch.tokenFunnel.gates.map(
+          (g) => `  * ${g.label} (${g.ruleText}): Pass ${g.passCount} / Fail ${g.failCount} / Pending ${g.pendingCount} (${g.passRatePct ?? '—'}%)`
+        ),
+        `KOL Graph: ${arch.kolAndClusterGraph.totalKols} KOL (${arch.kolAndClusterGraph.humanKols} thật, ${arch.kolAndClusterGraph.botKols} bot) · ${arch.kolAndClusterGraph.collapsedClusterPairs} cụm co-blast Union-Find`,
+        ...arch.persistenceAndEnv.structuralRisks.map((r) => `[RỦI RO CẤU TRÚC] ${r}`)
       );
     }
 
@@ -812,6 +831,196 @@ export function ObserverView({
               </div>
             </div>
           )}
+        </section>
+      )}
+
+      {/* 6-Layer System Architecture & Pipeline Bottleneck Inspector */}
+      {report?.architecture && (
+        <section className="rounded-lg border border-white/10 bg-[#111723] p-5 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-emerald-400" />
+                <h2 className="font-display text-sm font-semibold text-slate-100">
+                  Cấu trúc Hệ thống SolPulse (6 Tầng) &amp; Phễu 5 Cổng Thời gian thực
+                </h2>
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Bộ não đọc trực tiếp kiến trúc từng module máy chủ, phễu loại kèo ở 5 cổng, mạng lưới KOL/Cluster và độ phủ dữ liệu API.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-tabular">
+              <span
+                className={`rounded border px-2 py-0.5 ${
+                  report.architecture.persistenceAndEnv.gmgnApiKeyConfigured
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                }`}
+              >
+                GMGN {report.architecture.persistenceAndEnv.gmgnApiKeyConfigured ? 'OK' : 'Thiếu key'}
+              </span>
+              <span
+                className={`rounded border px-2 py-0.5 ${
+                  report.architecture.persistenceAndEnv.geminiApiKeyConfigured
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                }`}
+              >
+                Gemini {report.architecture.persistenceAndEnv.geminiApiKeyConfigured ? 'OK' : 'Chưa gắn'}
+              </span>
+            </div>
+          </div>
+
+          {/* 6 Pipeline Stages */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {report.architecture.stages.map((st) => {
+              const badgeCls =
+                st.health === 'active'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : st.health === 'bottleneck'
+                    ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                    : 'border-rose-500/30 bg-rose-500/10 text-rose-300';
+              const badgeText =
+                st.health === 'active'
+                  ? 'Thông suốt'
+                  : st.health === 'bottleneck'
+                    ? 'Điểm nghẽn'
+                    : 'Suy giảm';
+
+              return (
+                <div
+                  key={st.id}
+                  className="rounded-lg border border-white/10 bg-[#0B0F17]/70 p-3.5 space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-mono-tabular text-slate-400">
+                        Tầng {st.order} · {st.modulePath}
+                      </div>
+                      <div className="text-xs font-semibold text-slate-100">{st.name}</div>
+                    </div>
+                    <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium shrink-0 ${badgeCls}`}>
+                      {badgeText}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">{st.summary}</p>
+                  <div className="pt-1 flex items-center justify-between gap-2 text-[11px] font-mono-tabular text-slate-300 border-t border-white/5">
+                    <span className="truncate">{st.note}</span>
+                    <span className="text-slate-500 shrink-0">{st.cadence}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* 5-Gate Funnel + KOL & Source Graph */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-lg border border-white/10 bg-[#0B0F17]/70 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-200">
+                  Phễu 5 Cổng Radar ({report.architecture.tokenFunnel.totalMonitored} CA đang theo dõi)
+                </h3>
+                <span className="text-[11px] font-mono-tabular text-slate-400">
+                  GMGN {report.architecture.tokenFunnel.gmgnCoveragePct}% · X{' '}
+                  {report.architecture.tokenFunnel.engagementCoveragePct}%
+                </span>
+              </div>
+
+              <div className="space-y-2 text-xs font-mono-tabular">
+                {report.architecture.tokenFunnel.gates.map((g) => {
+                  const pct = g.passRatePct ?? 0;
+                  const barColor =
+                    g.passRatePct === null
+                      ? 'bg-slate-600'
+                      : pct >= 60
+                        ? 'bg-emerald-500'
+                        : pct >= 35
+                          ? 'bg-amber-400'
+                          : 'bg-rose-500';
+
+                  return (
+                    <div key={g.gateKey} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-sans text-slate-200">
+                          {g.label}{' '}
+                          <span className="text-[11px] text-slate-500">({g.ruleText})</span>
+                        </span>
+                        <span className="text-slate-300 shrink-0">
+                          {g.passCount} đạt · {g.failCount} rớt · {g.pendingCount} chờ (
+                          {g.passRatePct !== null ? `${g.passRatePct}%` : '—'})
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-sm bg-slate-800 overflow-hidden">
+                        <div className={`h-full ${barColor}`} style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {report.architecture.tokenFunnel.topFailReasons.length > 0 && (
+                <div className="pt-2 border-t border-white/10 text-[11px] text-slate-400 space-y-1">
+                  <div className="font-semibold text-slate-300">Lý do rớt cổng nhiều nhất:</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {report.architecture.tokenFunnel.topFailReasons.slice(0, 4).map((r) => (
+                      <span
+                        key={r.reason}
+                        className="rounded border border-white/10 bg-[#111723] px-2 py-0.5 font-mono-tabular text-slate-300"
+                      >
+                        {r.reason} ({r.count})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-[#0B0F17]/70 p-4 space-y-3">
+              <h3 className="text-xs font-semibold text-slate-200">
+                Đồ thị KOL Anti-Bot, Cụm Co-blast &amp; Cảnh báo Cấu trúc
+              </h3>
+
+              <div className="grid grid-cols-3 gap-2 text-xs font-mono-tabular">
+                <div className="rounded border border-white/10 bg-[#111723] p-2.5">
+                  <div className="font-sans text-[11px] text-slate-400">KOL thật / Tổng</div>
+                  <div className="mt-1 font-bold text-emerald-400">
+                    {report.architecture.kolAndClusterGraph.humanKols} /{' '}
+                    {report.architecture.kolAndClusterGraph.totalKols}
+                  </div>
+                </div>
+                <div className="rounded border border-white/10 bg-[#111723] p-2.5">
+                  <div className="font-sans text-[11px] text-slate-400">Bot / Nghi ngờ</div>
+                  <div className="mt-1 font-bold text-rose-400">
+                    {report.architecture.kolAndClusterGraph.botKols} /{' '}
+                    {report.architecture.kolAndClusterGraph.suspectKols}
+                  </div>
+                </div>
+                <div className="rounded border border-white/10 bg-[#111723] p-2.5">
+                  <div className="font-sans text-[11px] text-slate-400">Cụm Union-Find</div>
+                  <div className="mt-1 font-bold text-amber-300">
+                    {report.architecture.kolAndClusterGraph.collapsedClusterPairs} cụm gộp
+                  </div>
+                </div>
+              </div>
+
+              {report.architecture.persistenceAndEnv.structuralRisks.length === 0 ? (
+                <div className="rounded border border-emerald-500/20 bg-emerald-500/5 px-3 py-2.5 text-xs text-emerald-300">
+                  Đường ống cấu trúc, biến môi trường và độ phủ dữ liệu đang vận hành cân bằng.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {report.architecture.persistenceAndEnv.structuralRisks.map((risk, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-xs text-amber-200 leading-relaxed"
+                    >
+                      {risk}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </section>
       )}
 

@@ -31,6 +31,7 @@ interface CaiModuleViewProps {
 
 const CAI_QUICK_PROMPTS = [
   'Đúc kết công thức tạo ra các kèo chốt lời và những bẫy cắt lỗ lớn nhất hiện tại',
+  'Đọc cấu trúc phễu 5 cổng thượng nguồn đang ảnh hưởng thế nào đến chất lượng kèo vào CAI?',
   'Ngưỡng điểm CAI bao nhiêu là tối ưu nhất giữa tỷ lệ thắng và số lượng kèo?',
   'Nhận xét các kèo đang đạt 5/5 trên Radar theo góc nhìn của bộ não CAI',
 ];
