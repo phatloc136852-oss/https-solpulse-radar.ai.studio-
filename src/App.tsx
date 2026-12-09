@@ -333,11 +333,16 @@ export default function App() {
           }
         } catch (err) {
           if (active) {
-            setCloudError(
-              err instanceof Error
-                ? 'Không thể đồng bộ Firestore. Kiểm tra quyền truy cập hoặc domain Firebase.'
-                : 'Lỗi đồng bộ Cloud.'
-            );
+            const msg = err instanceof Error ? err.message : '';
+            if (msg.includes('permission-denied') || msg.includes('insufficient permissions')) {
+              setCloudError(
+                'Firestore chưa có Rules truy cập. Anh vào Firestore Database → Rules dán bộ luật bảo mật rồi bấm Publish.'
+              );
+            } else {
+              setCloudError(
+                'Không thể đồng bộ Firestore. Kiểm tra quyền truy cập hoặc domain Firebase.'
+              );
+            }
           }
         } finally {
           if (active) setCloudSyncing(false);

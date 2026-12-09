@@ -25,7 +25,15 @@ import {
   writeBatch,
   type Firestore,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+const firebaseConfig = {
+  apiKey: 'AIzaSyBiGXtfsNIxvtSy_oIH45OZZsiJGL3biuw',
+  authDomain: 'solp-685f5.firebaseapp.com',
+  projectId: 'solp-685f5',
+  storageBucket: 'solp-685f5.firebasestorage.app',
+  messagingSenderId: '873356221201',
+  appId: '1:873356221201:web:4bf40081569e48c7830ab0',
+  measurementId: 'G-RLVGWF2C88',
+};
 import type {
   FilterCriteria,
   KolHunterSource,
@@ -63,10 +71,7 @@ export interface FirestoreErrorInfo {
 
 const app: FirebaseApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const auth: Auth = getAuth(app);
-export const db: Firestore = getFirestore(
-  app,
-  firebaseConfig.firestoreDatabaseId || '(default)'
-);
+export const db: Firestore = getFirestore(app);
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
