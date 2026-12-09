@@ -1,0 +1,6 @@
+{
+  "name": "SolPulse Radar",
+  "description": "Radar theo dõi memecoin Solana real-time từ X KOLs, lọc vốn hóa $35K–$250K, tuổi 6h–7 ngày, >= 420 holders, chống bot X và gửi thông báo đẩy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

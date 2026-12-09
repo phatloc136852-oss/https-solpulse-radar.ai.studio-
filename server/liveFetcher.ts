@@ -1,0 +1,397 @@
+import type { KolProfile, MonitoredToken, XCallPost } from '../src/shared/types.ts';
+
+const REQUEST_TIMEOUT_MS = 7000;
+
+async function fetchJsonWithTimeout<T>(url: string): Promise<T | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'SolPulseRadar/1.0',
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface DexPair {
+  chainId: string;
+  dexId?: string;
+  url?: string;
+  pairAddress?: string;
+  baseToken?: {
+    address?: string;
+    name?: string;
+    symbol?: string;
+  };
+  priceUsd?: string;
+  txns?: {
+    h24?: { buys?: number; sells?: number };
+  };
+  volume?: {
+    h24?: number;
+  };
+  priceChange?: {
+    m5?: number;
+    h1?: number;
+    h24?: number;
+  };
+  liquidity?: {
+    usd?: number;
+  };
+  fdv?: number;
+  marketCap?: number;
+  pairCreatedAt?: number;
+  info?: {
+    imageUrl?: string;
+    socials?: Array<{ type?: string; url?: string }>;
+  };
+}
+
+export async function fetchDexScreenerBatch(mints: string[]): Promise<Map<string, DexPair>> {
+  const result = new Map<string, DexPair>();
+  const chunkSize = 30;
+
+  for (let i = 0; i < mints.length; i += chunkSize) {
+    const chunk = mints.slice(i, i + chunkSize);
+    const url = `https://api.dexscreener.com/tokens/v1/solana/${chunk.join(',')}`;
+    const pairs = await fetchJsonWithTimeout<DexPair[]>(url);
+    if (!Array.isArray(pairs)) continue;
+
+    for (const pair of pairs) {
+      if (pair.chainId !== 'solana' || !pair.baseToken?.address) continue;
+      const addr = pair.baseToken.address;
+      const existing = result.get(addr);
+      const pairLiq = pair.liquidity?.usd ?? 0;
+      const existingLiq = existing?.liquidity?.usd ?? -1;
+      if (!existing || pairLiq > existingLiq) {
+        result.set(addr, pair);
+      }
+    }
+  }
+
+  return result;
+}
+
+export function applyDexPairToToken(token: MonitoredToken, pair: DexPair | undefined): MonitoredToken {
+  if (!pair) return token;
+  const mc = pair.marketCap ?? pair.fdv ?? null;
+  const lp = pair.liquidity?.usd ?? null;
+  const created = pair.pairCreatedAt ?? null;
+  const liveAgeMinutes = created !== null ? Math.max(0, (Date.now() - created) / 60_000) : token.liveAgeMinutes;
+  const priceUsd = pair.priceUsd ? Number.parseFloat(pair.priceUsd) : token.priceUsd;
+
+  return {
+    ...token,
+    name: pair.baseToken?.name || token.name,
+    symbol: pair.baseToken?.symbol || token.symbol,
+    imageUrl: pair.info?.imageUrl || token.imageUrl,
+    dexUrl: pair.url || token.dexUrl,
+    dexId: pair.dexId || token.dexId,
+    priceUsd: Number.isFinite(priceUsd) ? priceUsd : token.priceUsd,
+    priceChange5m: pair.priceChange?.m5 ?? token.priceChange5m,
+    priceChange1h: pair.priceChange?.h1 ?? token.priceChange1h,
+    priceChange24h: pair.priceChange?.h24 ?? token.priceChange24h,
+    volume24h: pair.volume?.h24 ?? token.volume24h,
+    buys24h: pair.txns?.h24?.buys ?? token.buys24h,
+    sells24h: pair.txns?.h24?.sells ?? token.sells24h,
+    liveMc: mc !== null && Number.isFinite(mc) ? mc : token.liveMc,
+    liveLp: lp !== null && Number.isFinite(lp) ? lp : token.liveLp,
+    pairCreatedAt: created ?? token.pairCreatedAt,
+    liveAgeMinutes,
+    lastUpdatedAt: new Date().toISOString(),
+  };
+}
+
+interface RugCheckReport {
+  totalHolders?: number;
+  score?: number;
+  lpLockedPct?: number;
+  topHolders?: Array<{ pct?: number }>;
+  markets?: Array<{ lp?: { lpLockedPct?: number } }>;
+}
+
+interface GeckoTokenInfo {
+  data?: {
+    attributes?: {
+      image_url?: string;
+      holders?: {
+        count?: number;
+        distribution_percentage?: {
+          top_10?: string;
+        };
+      };
+    };
+  };
+}
+
+export async function fetchTokenHoldersAndRisk(mint: string): Promise<{
+  holders: number | null;
+  holdersSource: 'rugcheck' | 'geckoterminal' | null;
+  top10Pct: number | null;
+  lpLockedPct: number | null;
+  rugScore: number | null;
+  imageUrl: string | null;
+}> {
+  const rug = await fetchJsonWithTimeout<RugCheckReport>(
+    `https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(mint)}/report`
+  );
+
+  let holders: number | null =
+    typeof rug?.totalHolders === 'number' && Number.isFinite(rug.totalHolders) ? rug.totalHolders : null;
+  let holdersSource: 'rugcheck' | 'geckoterminal' | null = holders !== null ? 'rugcheck' : null;
+  let top10Pct: number | null = null;
+  let lpLockedPct: number | null =
+    typeof rug?.lpLockedPct === 'number' ? rug.lpLockedPct : null;
+
+  if (lpLockedPct === null && Array.isArray(rug?.markets) && rug.markets.length > 0) {
+    const locked = rug.markets[0]?.lp?.lpLockedPct;
+    if (typeof locked === 'number') lpLockedPct = locked;
+  }
+
+  if (Array.isArray(rug?.topHolders) && rug.topHolders.length > 0) {
+    const sum10 = rug.topHolders
+      .slice(0, 10)
+      .reduce((acc, h) => acc + (typeof h.pct === 'number' ? h.pct : 0), 0);
+    if (sum10 > 0) top10Pct = Number(sum10.toFixed(2));
+  }
+
+  let imageUrl: string | null = null;
+
+  // Fallback to GeckoTerminal if RugCheck didn't provide holders
+  if (holders === null) {
+    const gecko = await fetchJsonWithTimeout<GeckoTokenInfo>(
+      `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${encodeURIComponent(mint)}/info`
+    );
+    const gHolders = gecko?.data?.attributes?.holders?.count;
+    if (typeof gHolders === 'number' && Number.isFinite(gHolders)) {
+      holders = gHolders;
+      holdersSource = 'geckoterminal';
+    }
+    const gTop10 = gecko?.data?.attributes?.holders?.distribution_percentage?.top_10;
+    if (top10Pct === null && gTop10) {
+      const parsed = Number.parseFloat(gTop10);
+      if (Number.isFinite(parsed)) top10Pct = Number(parsed.toFixed(2));
+    }
+    imageUrl = gecko?.data?.attributes?.image_url || null;
+  }
+
+  return {
+    holders,
+    holdersSource,
+    top10Pct,
+    lpLockedPct,
+    rugScore: typeof rug?.score === 'number' ? rug.score : null,
+    imageUrl,
+  };
+}
+
+interface FxUserResponse {
+  code?: number;
+  user?: {
+    screen_name?: string;
+    name?: string;
+    avatar_url?: string;
+    followers?: number;
+    following?: number;
+    tweets?: number;
+    joined?: string;
+    description?: string;
+    verification?: { verified?: boolean };
+  };
+}
+
+export async function fetchFxTwitterProfile(
+  handle: string,
+  base: KolProfile
+): Promise<KolProfile> {
+  const data = await fetchJsonWithTimeout<FxUserResponse>(
+    `https://api.fxtwitter.com/${encodeURIComponent(handle)}`
+  );
+  if (!data?.user) {
+    return {
+      ...base,
+      lastCheckedAt: new Date().toISOString(),
+    };
+  }
+  const u = data.user;
+  return {
+    ...base,
+    name: u.name || base.name,
+    avatarUrl: u.avatar_url || base.avatarUrl,
+    followers: typeof u.followers === 'number' ? u.followers : base.followers,
+    following: typeof u.following === 'number' ? u.following : base.following,
+    tweetsCount: typeof u.tweets === 'number' ? u.tweets : base.tweetsCount,
+    joinedAt: u.joined || base.joinedAt,
+    verified: Boolean(u.verification?.verified),
+    description: u.description || base.description,
+    lastCheckedAt: new Date().toISOString(),
+  };
+}
+
+export interface FxAuthorData {
+  screen_name?: string;
+  name?: string;
+  followers?: number;
+  following?: number;
+  avatar_url?: string;
+  joined?: string;
+  description?: string;
+  verification?: { verified?: boolean };
+}
+
+interface FxTweetResponse {
+  code?: number;
+  tweet?: {
+    id?: string;
+    text?: string;
+    likes?: number;
+    retweets?: number;
+    replies?: number;
+    bookmarks?: number;
+    views?: number;
+    created_at?: string;
+    author?: FxAuthorData;
+  };
+}
+
+export async function fetchFxTwitterPost(call: XCallPost): Promise<{
+  updatedCall: XCallPost;
+  authorData?: FxAuthorData;
+}> {
+  if (!/^\d+$/.test(call.tweetId)) {
+    return { updatedCall: call };
+  }
+  const data = await fetchJsonWithTimeout<FxTweetResponse>(
+    `https://api.fxtwitter.com/${encodeURIComponent(call.handle)}/status/${encodeURIComponent(call.tweetId)}`
+  );
+  if (!data?.tweet) {
+    return { updatedCall: call };
+  }
+  const t = data.tweet;
+  const likes = typeof t.likes === 'number' ? t.likes : 0;
+  const retweets = typeof t.retweets === 'number' ? t.retweets : 0;
+  const replies = typeof t.replies === 'number' ? t.replies : 0;
+  const bookmarks = typeof t.bookmarks === 'number' ? t.bookmarks : 0;
+  const views = typeof t.views === 'number' ? t.views : 0;
+
+  return {
+    updatedCall: {
+      ...call,
+      text: t.text ?? call.text,
+      likes,
+      retweets,
+      replies,
+      bookmarks,
+      views,
+      totalInteractions: likes + retweets + replies,
+      engagementLoaded: true,
+    },
+    authorData: t.author,
+  };
+}
+
+interface DexProfileItem {
+  chainId?: string;
+  tokenAddress?: string;
+  description?: string;
+  icon?: string;
+  links?: Array<{ type?: string; label?: string; url?: string }>;
+}
+
+export async function fetchDexTrendingSolanaWithX(): Promise<Array<{ mint: string; twitterUrl: string | null }>> {
+  const [profiles, boosts] = await Promise.all([
+    fetchJsonWithTimeout<DexProfileItem[]>('https://api.dexscreener.com/token-profiles/latest/v1'),
+    fetchJsonWithTimeout<DexProfileItem[]>('https://api.dexscreener.com/token-boosts/latest/v1'),
+  ]);
+
+  const combined = [...(Array.isArray(profiles) ? profiles : []), ...(Array.isArray(boosts) ? boosts : [])];
+  const seen = new Set<string>();
+  const out: Array<{ mint: string; twitterUrl: string | null }> = [];
+
+  for (const item of combined) {
+    if (item.chainId !== 'solana' || !item.tokenAddress) continue;
+    if (seen.has(item.tokenAddress)) continue;
+    seen.add(item.tokenAddress);
+
+    const xLink = item.links?.find(
+      (l) =>
+        l.type === 'twitter' ||
+        (l.url && (l.url.includes('x.com/') || l.url.includes('twitter.com/')))
+    );
+
+    out.push({
+      mint: item.tokenAddress,
+      twitterUrl: xLink?.url ?? null,
+    });
+  }
+
+  return out.slice(0, 30);
+}
+
+export interface GeckoOhlcvCandle {
+  tsMs: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+interface GeckoOhlcvResponse {
+  data?: {
+    attributes?: {
+      ohlcv_list?: Array<[number, number, number, number, number, number]>;
+    };
+  };
+}
+
+export async function fetchPoolOhlcvCandles(
+  pairAddress: string,
+  aggregateMinutes: 1 | 5 | 15 = 1,
+  limit = 1000
+): Promise<GeckoOhlcvCandle[]> {
+  if (!pairAddress) return [];
+  const cleanLimit = Math.min(1000, Math.max(10, Math.round(limit)));
+  const url = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(
+    pairAddress
+  )}/ohlcv/minute?aggregate=${aggregateMinutes}&limit=${cleanLimit}&currency=usd`;
+  const data = await fetchJsonWithTimeout<GeckoOhlcvResponse>(url);
+  const rows = data?.data?.attributes?.ohlcv_list;
+  if (!Array.isArray(rows)) return [];
+
+  const candles: GeckoOhlcvCandle[] = [];
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length < 5) continue;
+    const [tsSec, open, high, low, close] = row;
+    if (
+      typeof tsSec === 'number' &&
+      typeof open === 'number' &&
+      typeof high === 'number' &&
+      typeof low === 'number' &&
+      typeof close === 'number' &&
+      open > 0 &&
+      high > 0 &&
+      low > 0 &&
+      close > 0
+    ) {
+      candles.push({
+        tsMs: tsSec * 1000,
+        open,
+        high,
+        low,
+        close,
+      });
+    }
+  }
+  candles.sort((a, b) => a.tsMs - b.tsMs);
+  return candles;
+}
+

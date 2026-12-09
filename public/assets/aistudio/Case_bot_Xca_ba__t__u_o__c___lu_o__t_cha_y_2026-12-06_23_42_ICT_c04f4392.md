@@ -1,0 +1,1720 @@
+---
+title: "Case bot Xca bắt được — lượt chạy 2026-12-06 23:42 ICT"
+summary: "Lượt chạy bot x-call-monitor v1.2.0 (chỉ đọc) trên Cloud Computer lúc 2026-12-06 23:42 ICT, sau khi khôi phục thư mục bot từ bản sao bền, đọc 200 bài mới nhất của 11 tài khoản theo dõi và ghi 378 case: 2 candidate, 6 incomplete, 370 reject. Mỗi case kèm link bài X và link token Debot; 180 case được gọi trong vòng 90 phút sau khi mint xuất hiện. Ngưỡng lọc vẫn là heuristic chưa kiểm chứng — case bị loại nghĩa là vi phạm cổng, không phải khuyến nghị mua."
+---
+
+# Case bot Xca bắt được — lượt 2026-12-06 23:42 (ICT)
+
+## Bối cảnh lượt chạy
+- Bot: `x-call-monitor.py` v1.2.0, chỉ đọc (không nối ví, không giao dịch, không đăng bài); thư mục `/home/user/x-call-monitor/` trên Cloud Computer đã bị reset nên được khôi phục từ bản sao bền trước khi chạy.
+- Nguồn bài (bridge mode): 200 bài mới nhất của 11 tài khoản theo dõi, cửa sổ 2026-12-06 10:51Z → 16:35Z (17:51 → 23:35 giờ ICT); bài mới nhất trễ 4.8 phút, trung vị 111.6 phút.
+- Kết quả: 378 case — candidate 2, incomplete 6, reject 370; 180 case có delay ≤ 90 phút hoặc tier early_call.
+- 339 GET công khai, 9 lần dùng lại cache 60 giây; ledger nhận thêm 17 reading đến hạn (92 case đã có nhãn).
+
+## Ca cần chú ý (không bị loại hoàn toàn)
+- **[incomplete 77.8]** · Nasdanq · @Dex_creator1 · 2026-12-06T16:34:23Z — MC $21.0K, LP $0, tuổi mint 14.7p, delay 9.7p
+  - bài X: https://x.com/Dex_creator1/status/2129615446437658648
+  - token Debot: https://app.debot.ai/token/solana/5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump
+- **[candidate 66.7]** · Nasdanq · @Dex_creator1 · 2026-12-06T16:34:23Z — MC $276.1K, LP $14.5K, tuổi mint 17.9p, delay 9.7p
+  - bài X: https://x.com/Dex_creator1/status/2129615446437658648
+  - token Debot: https://app.debot.ai/token/solana/5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump
+- **[incomplete 81.6]** · GLOOP · @Gutta_sol · 2026-12-06T16:32:04Z — LP $0, tuổi mint 44.4p, delay 37.0p
+  - bài X: https://x.com/Gutta_sol/status/2129614864406466845
+  - token Debot: https://app.debot.ai/token/solana/7Kpd5kzp2XaiLtCytjRfVcDtFiFC2ymPxzUNTe5gpump
+- **[incomplete 84.7]** · GLOOP · @Gutta_sol · 2026-12-06T16:32:04Z — LP $0, tuổi mint 47.5p, delay 37.0p
+  - bài X: https://x.com/Gutta_sol/status/2129614864406466845
+  - token Debot: https://app.debot.ai/token/solana/7Kpd5kzp2XaiLtCytjRfVcDtFiFC2ymPxzUNTe5gpump
+- **[incomplete 77.8]** · Nasdanq · @SlippageRoninX · 2026-12-06T16:27:03Z — MC $21.0K, LP $0, tuổi mint 14.7p, delay 2.4p
+  - bài X: https://x.com/SlippageRoninX/status/2129613599719223719
+  - token Debot: https://app.debot.ai/token/solana/5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump
+- **[candidate 66.7]** · Nasdanq · @SlippageRoninX · 2026-12-06T16:27:03Z — MC $276.1K, LP $14.5K, tuổi mint 17.9p, delay 2.4p
+  - bài X: https://x.com/SlippageRoninX/status/2129613599719223719
+  - token Debot: https://app.debot.ai/token/solana/5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump
+- **[incomplete 81.6]** · GLOOP · @Gutta_sol · 2026-12-06T16:26:26Z — LP $0, tuổi mint 44.4p, delay 31.4p
+  - bài X: https://x.com/Gutta_sol/status/2129613446631088209
+  - token Debot: https://app.debot.ai/token/solana/7Kpd5kzp2XaiLtCytjRfVcDtFiFC2ymPxzUNTe5gpump
+- **[incomplete 84.7]** · GLOOP · @Gutta_sol · 2026-12-06T16:26:26Z — LP $0, tuổi mint 47.5p, delay 31.4p
+  - bài X: https://x.com/Gutta_sol/status/2129613446631088209
+  - token Debot: https://app.debot.ai/token/solana/7Kpd5kzp2XaiLtCytjRfVcDtFiFC2ymPxzUNTe5gpump
+
+## Ca mới đang được gọi (delay ≤ 90 phút hoặc early_call)
+- **[reject 84.1]** · NINJA · @RelayVanguardX · 2026-12-06T16:35:38Z — MC $9.7K, LP $0, tuổi mint 2.9p, delay 1.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129615761337651552
+  - token Debot: https://app.debot.ai/token/solana/Fprhmkq1hGUTvqcEBk5FZyb8ZB4cNE9R9xtwEnycpump
+- **[reject 61.9]** · NINJA · @RelayVanguardX · 2026-12-06T16:35:38Z — MC $-116462, LP $0, tuổi mint 6.0p, delay 1.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129615761337651552
+  - token Debot: https://app.debot.ai/token/solana/Fprhmkq1hGUTvqcEBk5FZyb8ZB4cNE9R9xtwEnycpump
+- **[incomplete 77.8]** · Nasdanq · @Dex_creator1 · 2026-12-06T16:34:23Z — MC $21.0K, LP $0, tuổi mint 14.7p, delay 9.7p
+  - bài X: https://x.com/Dex_creator1/status/2129615446437658648
+  - token Debot: https://app.debot.ai/token/solana/5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump
+- **[candidate 66.7]** · Nasdanq · @Dex_creator1 · 2026-12-06T16:34:23Z — MC $276.1K, LP $14.5K, tuổi mint 17.9p, delay 9.7p
+  - bài X: https://x.com/Dex_creator1/status/2129615446437658648
+  - token Debot: https://app.debot.ai/token/solana/5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump
+- **[incomplete 81.6]** · GLOOP · @Gutta_sol · 2026-12-06T16:32:04Z — LP $0, tuổi mint 44.4p, delay 37.0p
+  - bài X: https://x.com/Gutta_sol/status/2129614864406466845
+  - token Debot: https://app.debot.ai/token/solana/7Kpd5kzp2XaiLtCytjRfVcDtFiFC2ymPxzUNTe5gpump
+- **[incomplete 84.7]** · GLOOP · @Gutta_sol · 2026-12-06T16:32:04Z — LP $0, tuổi mint 47.5p, delay 37.0p
+  - bài X: https://x.com/Gutta_sol/status/2129614864406466845
+  - token Debot: https://app.debot.ai/token/solana/7Kpd5kzp2XaiLtCytjRfVcDtFiFC2ymPxzUNTe5gpump
+- **[reject 61.1]** · NASDOG · @lord_of_sol9 · 2026-12-06T16:28:32Z — MC $4.2K, LP $0, tuổi mint 19.2p, delay 8.3p
+  - bài X: https://x.com/lord_of_sol9/status/2129613973142073772
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 65.1]** · NASDOG · @lord_of_sol9 · 2026-12-06T16:28:32Z — MC $4.3K, LP $0, tuổi mint 22.4p, delay 8.3p
+  - bài X: https://x.com/lord_of_sol9/status/2129613973142073772
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 61.1]** · NASDOG · @Kim_chi056 · 2026-12-06T16:27:44Z — MC $4.2K, LP $0, tuổi mint 19.2p, delay 7.5p
+  - bài X: https://x.com/Kim_chi056/status/2129613772419739778
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 65.1]** · NASDOG · @Kim_chi056 · 2026-12-06T16:27:44Z — MC $4.3K, LP $0, tuổi mint 22.4p, delay 7.5p
+  - bài X: https://x.com/Kim_chi056/status/2129613772419739778
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[incomplete 77.8]** · Nasdanq · @SlippageRoninX · 2026-12-06T16:27:03Z — MC $21.0K, LP $0, tuổi mint 14.7p, delay 2.4p
+  - bài X: https://x.com/SlippageRoninX/status/2129613599719223719
+  - token Debot: https://app.debot.ai/token/solana/5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump
+- **[candidate 66.7]** · Nasdanq · @SlippageRoninX · 2026-12-06T16:27:03Z — MC $276.1K, LP $14.5K, tuổi mint 17.9p, delay 2.4p
+  - bài X: https://x.com/SlippageRoninX/status/2129613599719223719
+  - token Debot: https://app.debot.ai/token/solana/5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump
+- **[reject 61.1]** · NASDOG · @Dex_creator1 · 2026-12-06T16:26:49Z — MC $4.2K, LP $0, tuổi mint 19.2p, delay 6.6p
+  - bài X: https://x.com/Dex_creator1/status/2129613541048979853
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 65.1]** · NASDOG · @Dex_creator1 · 2026-12-06T16:26:49Z — MC $4.3K, LP $0, tuổi mint 22.4p, delay 6.6p
+  - bài X: https://x.com/Dex_creator1/status/2129613541048979853
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 61.1]** · NASDOG · @Kim_chi056 · 2026-12-06T16:26:39Z — MC $4.2K, LP $0, tuổi mint 19.2p, delay 6.5p
+  - bài X: https://x.com/Kim_chi056/status/2129613499605139871
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 65.1]** · NASDOG · @Kim_chi056 · 2026-12-06T16:26:39Z — MC $4.3K, LP $0, tuổi mint 22.4p, delay 6.5p
+  - bài X: https://x.com/Kim_chi056/status/2129613499605139871
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[incomplete 81.6]** · GLOOP · @Gutta_sol · 2026-12-06T16:26:26Z — LP $0, tuổi mint 44.4p, delay 31.4p
+  - bài X: https://x.com/Gutta_sol/status/2129613446631088209
+  - token Debot: https://app.debot.ai/token/solana/7Kpd5kzp2XaiLtCytjRfVcDtFiFC2ymPxzUNTe5gpump
+- **[incomplete 84.7]** · GLOOP · @Gutta_sol · 2026-12-06T16:26:26Z — LP $0, tuổi mint 47.5p, delay 31.4p
+  - bài X: https://x.com/Gutta_sol/status/2129613446631088209
+  - token Debot: https://app.debot.ai/token/solana/7Kpd5kzp2XaiLtCytjRfVcDtFiFC2ymPxzUNTe5gpump
+- **[reject 61.1]** · NASDOG · @lord_of_sol9 · 2026-12-06T16:26:25Z — MC $4.2K, LP $0, tuổi mint 19.2p, delay 6.2p
+  - bài X: https://x.com/lord_of_sol9/status/2129613441136779706
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 65.1]** · NASDOG · @lord_of_sol9 · 2026-12-06T16:26:25Z — MC $4.3K, LP $0, tuổi mint 22.4p, delay 6.2p
+  - bài X: https://x.com/lord_of_sol9/status/2129613441136779706
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 61.1]** · NASDOG · @Dex_creator1 · 2026-12-06T16:25:54Z — MC $4.2K, LP $0, tuổi mint 19.2p, delay 5.7p
+  - bài X: https://x.com/Dex_creator1/status/2129613313487044965
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 65.1]** · NASDOG · @Dex_creator1 · 2026-12-06T16:25:54Z — MC $4.3K, LP $0, tuổi mint 22.4p, delay 5.7p
+  - bài X: https://x.com/Dex_creator1/status/2129613313487044965
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 69.0]** · CI · @Kim_chi056 · 2026-12-06T16:24:16Z — MC $3.2K, LP $0, tuổi mint 26.3p, delay 11.1p
+  - bài X: https://x.com/Kim_chi056/status/2129612899404677134
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @Kim_chi056 · 2026-12-06T16:24:16Z — MC $8, LP $0, tuổi mint 29.4p, delay 11.1p
+  - bài X: https://x.com/Kim_chi056/status/2129612899404677134
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @Kim_chi056 · 2026-12-06T16:22:53Z — MC $3.2K, LP $0, tuổi mint 26.3p, delay 9.7p
+  - bài X: https://x.com/Kim_chi056/status/2129612551772155959
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @Kim_chi056 · 2026-12-06T16:22:53Z — MC $8, LP $0, tuổi mint 29.4p, delay 9.7p
+  - bài X: https://x.com/Kim_chi056/status/2129612551772155959
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @lord_of_sol9 · 2026-12-06T16:22:11Z — MC $3.2K, LP $0, tuổi mint 26.3p, delay 9.0p
+  - bài X: https://x.com/lord_of_sol9/status/2129612375032574357
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @lord_of_sol9 · 2026-12-06T16:22:11Z — MC $8, LP $0, tuổi mint 29.4p, delay 9.0p
+  - bài X: https://x.com/lord_of_sol9/status/2129612375032574357
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @Dex_creator1 · 2026-12-06T16:21:28Z — MC $3.2K, LP $0, tuổi mint 26.3p, delay 8.3p
+  - bài X: https://x.com/Dex_creator1/status/2129612194568405196
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @Dex_creator1 · 2026-12-06T16:21:28Z — MC $8, LP $0, tuổi mint 29.4p, delay 8.3p
+  - bài X: https://x.com/Dex_creator1/status/2129612194568405196
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @lord_of_sol9 · 2026-12-06T16:21:18Z — MC $3.2K, LP $0, tuổi mint 26.3p, delay 8.1p
+  - bài X: https://x.com/lord_of_sol9/status/2129612153959436657
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @lord_of_sol9 · 2026-12-06T16:21:18Z — MC $8, LP $0, tuổi mint 29.4p, delay 8.1p
+  - bài X: https://x.com/lord_of_sol9/status/2129612153959436657
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @Dex_creator1 · 2026-12-06T16:20:12Z — MC $3.2K, LP $0, tuổi mint 26.3p, delay 7.0p
+  - bài X: https://x.com/Dex_creator1/status/2129611876871069985
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @Dex_creator1 · 2026-12-06T16:20:12Z — MC $8, LP $0, tuổi mint 29.4p, delay 7.0p
+  - bài X: https://x.com/Dex_creator1/status/2129611876871069985
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.5]** · CI · @RelayVanguardX · 2026-12-06T16:15:05Z — MC $2.7K, LP $0, tuổi mint 25.6p, delay 3.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129610591534764433
+  - token Debot: https://app.debot.ai/token/solana/FUXDX9VwajFk1brC74NFc1R7TxN3eHDTGk4Rmi9K5gYw
+- **[reject 69.5]** · CI · @RelayVanguardX · 2026-12-06T16:15:05Z — MC $0, LP $0, tuổi mint 28.7p, delay 3.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129610591534764433
+  - token Debot: https://app.debot.ai/token/solana/FUXDX9VwajFk1brC74NFc1R7TxN3eHDTGk4Rmi9K5gYw
+- **[reject 62.2]** · Clavicular · @Kim_chi056 · 2026-12-06T16:10:13Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 65.1p
+  - bài X: https://x.com/Kim_chi056/status/2129609366911475773
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Kim_chi056 · 2026-12-06T16:10:13Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 65.1p
+  - bài X: https://x.com/Kim_chi056/status/2129609366911475773
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.8]** · GNOCCHI · @Kim_chi056 · 2026-12-06T16:03:22Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 30.2p
+  - bài X: https://x.com/Kim_chi056/status/2129607643056480523
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Kim_chi056 · 2026-12-06T16:03:22Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 30.2p
+  - bài X: https://x.com/Kim_chi056/status/2129607643056480523
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 57.8]** · GNOCCHI · @Kim_chi056 · 2026-12-06T16:00:14Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 27.1p
+  - bài X: https://x.com/Kim_chi056/status/2129606852413653338
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Kim_chi056 · 2026-12-06T16:00:14Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 27.1p
+  - bài X: https://x.com/Kim_chi056/status/2129606852413653338
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 76.3]** · MOG · @RelayVanguardX · 2026-12-06T15:59:10Z — MC $2.8K, LP $0, tuổi mint 40.1p, delay 1.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129606582300512707
+  - token Debot: https://app.debot.ai/token/solana/4N44Av2zxturWCDHDusjHSuRjVPmmPNnaxRgY1HAhk6V
+- **[reject 72.2]** · MOG · @RelayVanguardX · 2026-12-06T15:59:10Z — MC $-539, LP $0, tuổi mint 43.2p, delay 1.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129606582300512707
+  - token Debot: https://app.debot.ai/token/solana/4N44Av2zxturWCDHDusjHSuRjVPmmPNnaxRgY1HAhk6V
+- **[reject 57.8]** · GNOCCHI · @Kim_chi056 · 2026-12-06T15:58:56Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 25.8p
+  - bài X: https://x.com/Kim_chi056/status/2129606526344040668
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Kim_chi056 · 2026-12-06T15:58:56Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 25.8p
+  - bài X: https://x.com/Kim_chi056/status/2129606526344040668
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 44.2]** · Fish · @Kim_chi056 · 2026-12-06T15:57:40Z — MC $6.7K, LP $1, tuổi mint 86.8p, delay 45.0p
+  - bài X: https://x.com/Kim_chi056/status/2129606207010652492
+  - token Debot: https://app.debot.ai/token/solana/8BwKwQZimEUuHqtk1EUvmFpNMPMwch9yo8oA8cRWpump
+- **[reject 44.2]** · Fish · @Kim_chi056 · 2026-12-06T15:57:40Z — MC $0, LP $0, tuổi mint 90.0p, delay 45.0p
+  - bài X: https://x.com/Kim_chi056/status/2129606207010652492
+  - token Debot: https://app.debot.ai/token/solana/8BwKwQZimEUuHqtk1EUvmFpNMPMwch9yo8oA8cRWpump
+- **[reject 44.2]** · Fish · @Kim_chi056 · 2026-12-06T15:56:07Z — MC $6.7K, LP $1, tuổi mint 86.8p, delay 43.4p
+  - bài X: https://x.com/Kim_chi056/status/2129605815627641127
+  - token Debot: https://app.debot.ai/token/solana/8BwKwQZimEUuHqtk1EUvmFpNMPMwch9yo8oA8cRWpump
+- **[reject 44.2]** · Fish · @Kim_chi056 · 2026-12-06T15:56:07Z — MC $0, LP $0, tuổi mint 90.0p, delay 43.4p
+  - bài X: https://x.com/Kim_chi056/status/2129605815627641127
+  - token Debot: https://app.debot.ai/token/solana/8BwKwQZimEUuHqtk1EUvmFpNMPMwch9yo8oA8cRWpump
+- **[reject 62.2]** · Clavicular · @Gutta_sol · 2026-12-06T15:45:53Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 40.8p
+  - bài X: https://x.com/Gutta_sol/status/2129603240866021377
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Gutta_sol · 2026-12-06T15:45:53Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 40.8p
+  - bài X: https://x.com/Gutta_sol/status/2129603240866021377
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.8]** · GNOCCHI · @Dex_creator1 · 2026-12-06T15:42:52Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 9.7p
+  - bài X: https://x.com/Dex_creator1/status/2129602484096348315
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Dex_creator1 · 2026-12-06T15:42:52Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 9.7p
+  - bài X: https://x.com/Dex_creator1/status/2129602484096348315
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 57.8]** · GNOCCHI · @Dex_creator1 · 2026-12-06T15:42:05Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 8.9p
+  - bài X: https://x.com/Dex_creator1/status/2129602283004662211
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Dex_creator1 · 2026-12-06T15:42:05Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 8.9p
+  - bài X: https://x.com/Dex_creator1/status/2129602283004662211
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 57.8]** · GNOCCHI · @Dex_creator1 · 2026-12-06T15:38:39Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 5.5p
+  - bài X: https://x.com/Dex_creator1/status/2129601422496788972
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Dex_creator1 · 2026-12-06T15:38:39Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 5.5p
+  - bài X: https://x.com/Dex_creator1/status/2129601422496788972
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 57.8]** · GNOCCHI · @Dex_trader0 · 2026-12-06T15:38:21Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 5.2p
+  - bài X: https://x.com/Dex_trader0/status/2129601345334481147
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Dex_trader0 · 2026-12-06T15:38:21Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 5.2p
+  - bài X: https://x.com/Dex_trader0/status/2129601345334481147
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 62.2]** · Clavicular · @Gutta_sol · 2026-12-06T15:36:09Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 31.1p
+  - bài X: https://x.com/Gutta_sol/status/2129600790025441664
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Gutta_sol · 2026-12-06T15:36:09Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 31.1p
+  - bài X: https://x.com/Gutta_sol/status/2129600790025441664
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:33:25Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 28.3p
+  - bài X: https://x.com/Dex_trader0/status/2129600104185417973
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:33:25Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 28.3p
+  - bài X: https://x.com/Dex_trader0/status/2129600104185417973
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 66.7]** · Satmaxxing · @RelayVanguardX · 2026-12-06T15:33:16Z — MC $2.9K, LP $0, tuổi mint 68.0p, delay 3.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129600064934859189
+  - token Debot: https://app.debot.ai/token/solana/CRdHQxxC76XgtcD2wF5WPwormMgdLBrn2LijrzaGpump
+- **[reject 64.3]** · Satmaxxing · @RelayVanguardX · 2026-12-06T15:33:16Z — MC $0, LP $0, tuổi mint 71.1p, delay 3.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129600064934859189
+  - token Debot: https://app.debot.ai/token/solana/CRdHQxxC76XgtcD2wF5WPwormMgdLBrn2LijrzaGpump
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:31:50Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 26.7p
+  - bài X: https://x.com/Dex_trader0/status/2129599703708770409
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:31:50Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 26.7p
+  - bài X: https://x.com/Dex_trader0/status/2129599703708770409
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:30:49Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 25.7p
+  - bài X: https://x.com/Kim_chi056/status/2129599451258135035
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:30:49Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 25.7p
+  - bài X: https://x.com/Kim_chi056/status/2129599451258135035
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:30:05Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 25.0p
+  - bài X: https://x.com/Dex_trader0/status/2129599264590553339
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:30:05Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 25.0p
+  - bài X: https://x.com/Dex_trader0/status/2129599264590553339
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 50.0]** · Fisch · @lord_of_sol9 · 2026-12-06T15:28:43Z — MC $3.8K, LP $1, tuổi mint 82.0p, delay 11.1p
+  - bài X: https://x.com/lord_of_sol9/status/2129598921680789978
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.0]** · Fisch · @lord_of_sol9 · 2026-12-06T15:28:43Z — MC $0, LP $0, tuổi mint 85.1p, delay 11.1p
+  - bài X: https://x.com/lord_of_sol9/status/2129598921680789978
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.8]** · BUNKERS · @RelayVanguardX · 2026-12-06T15:28:06Z — MC $1.9K, LP $0, tuổi mint 76.4p, delay 6.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129598766487625939
+  - token Debot: https://app.debot.ai/token/solana/67hY6Q24XwKcZxY3dnTNyCRnHJVzkJqCk8fYGxEHpump
+- **[reject 50.8]** · BUNKERS · @RelayVanguardX · 2026-12-06T15:28:06Z — MC $0, LP $0, tuổi mint 79.5p, delay 6.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129598766487625939
+  - token Debot: https://app.debot.ai/token/solana/67hY6Q24XwKcZxY3dnTNyCRnHJVzkJqCk8fYGxEHpump
+- **[reject 50.0]** · Fisch · @Dex_trader0 · 2026-12-06T15:28:06Z — MC $3.8K, LP $1, tuổi mint 82.0p, delay 10.5p
+  - bài X: https://x.com/Dex_trader0/status/2129598765149393329
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.0]** · Fisch · @Dex_trader0 · 2026-12-06T15:28:06Z — MC $0, LP $0, tuổi mint 85.1p, delay 10.5p
+  - bài X: https://x.com/Dex_trader0/status/2129598765149393329
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.0]** · Fisch · @lord_of_sol9 · 2026-12-06T15:27:10Z — MC $3.8K, LP $1, tuổi mint 82.0p, delay 9.6p
+  - bài X: https://x.com/lord_of_sol9/status/2129598532139012225
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.0]** · Fisch · @lord_of_sol9 · 2026-12-06T15:27:10Z — MC $0, LP $0, tuổi mint 85.1p, delay 9.6p
+  - bài X: https://x.com/lord_of_sol9/status/2129598532139012225
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.0]** · Fisch · @Dex_trader0 · 2026-12-06T15:26:16Z — MC $3.8K, LP $1, tuổi mint 82.0p, delay 8.7p
+  - bài X: https://x.com/Dex_trader0/status/2129598305814421687
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.0]** · Fisch · @Dex_trader0 · 2026-12-06T15:26:16Z — MC $0, LP $0, tuổi mint 85.1p, delay 8.7p
+  - bài X: https://x.com/Dex_trader0/status/2129598305814421687
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 57.0]** · QTC · @RelayVanguardX · 2026-12-06T15:24:41Z — MC $1.3K, LP $1.3K, tuổi mint 80.2p, delay 7.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129597908055953483
+  - token Debot: https://app.debot.ai/token/solana/5qPwtG9ott27cCrihw2Z4oFe427q7rMQEVLiXfjKpump
+- **[reject 57.0]** · QTC · @RelayVanguardX · 2026-12-06T15:24:41Z — MC $0, LP $0, tuổi mint 83.4p, delay 7.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129597908055953483
+  - token Debot: https://app.debot.ai/token/solana/5qPwtG9ott27cCrihw2Z4oFe427q7rMQEVLiXfjKpump
+- **[reject 62.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:23:20Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 18.2p
+  - bài X: https://x.com/Kim_chi056/status/2129597565184438329
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:23:20Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 18.2p
+  - bài X: https://x.com/Kim_chi056/status/2129597565184438329
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:22:45Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 17.6p
+  - bài X: https://x.com/Dex_trader0/status/2129597421084876949
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:22:45Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 17.6p
+  - bài X: https://x.com/Dex_trader0/status/2129597421084876949
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:22:41Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 17.6p
+  - bài X: https://x.com/Kim_chi056/status/2129597402935861725
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:22:41Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 17.6p
+  - bài X: https://x.com/Kim_chi056/status/2129597402935861725
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 68.9]** · Orion · @Kim_chi056 · 2026-12-06T15:21:53Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 88.2p
+  - bài X: https://x.com/Kim_chi056/status/2129597200267137462
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Kim_chi056 · 2026-12-06T15:21:53Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 88.2p
+  - bài X: https://x.com/Kim_chi056/status/2129597200267137462
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:20:45Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 15.7p
+  - bài X: https://x.com/Dex_trader0/status/2129596915822317982
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:20:45Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 15.7p
+  - bài X: https://x.com/Dex_trader0/status/2129596915822317982
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:19:58Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 14.9p
+  - bài X: https://x.com/Kim_chi056/status/2129596717083381896
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:19:58Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 14.9p
+  - bài X: https://x.com/Kim_chi056/status/2129596717083381896
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:19:20Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 14.2p
+  - bài X: https://x.com/Kim_chi056/status/2129596558412743028
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:19:20Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 14.2p
+  - bài X: https://x.com/Kim_chi056/status/2129596558412743028
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 68.9]** · Orion · @Dex_creator1 · 2026-12-06T15:19:03Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 85.3p
+  - bài X: https://x.com/Dex_creator1/status/2129596488376312260
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Dex_creator1 · 2026-12-06T15:19:03Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 85.3p
+  - bài X: https://x.com/Dex_creator1/status/2129596488376312260
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:17:37Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 12.5p
+  - bài X: https://x.com/Dex_trader0/status/2129596127238390256
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:17:37Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 12.5p
+  - bài X: https://x.com/Dex_trader0/status/2129596127238390256
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:16:08Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 11.0p
+  - bài X: https://x.com/Dex_trader0/status/2129595756268937321
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:16:08Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 11.0p
+  - bài X: https://x.com/Dex_trader0/status/2129595756268937321
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 68.9]** · Orion · @diablotrencher · 2026-12-06T15:11:56Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 78.2p
+  - bài X: https://x.com/diablotrencher/status/2129594697932820659
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @diablotrencher · 2026-12-06T15:11:56Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 78.2p
+  - bài X: https://x.com/diablotrencher/status/2129594697932820659
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 57.1]** · STRKMARKET · @RelayVanguardX · 2026-12-06T15:09:21Z — MC $7.6K, LP $0, tuổi mint 140.9p, delay 52.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129594049376166237
+  - token Debot: https://app.debot.ai/token/solana/jp6VePbmeRvcY2NfUxGBuddidTbH8MMWvtBdo1Mstrk
+- **[reject 57.1]** · STRKMARKET · @RelayVanguardX · 2026-12-06T15:09:21Z — MC $13.9K, LP $0, tuổi mint 144.0p, delay 52.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129594049376166237
+  - token Debot: https://app.debot.ai/token/solana/jp6VePbmeRvcY2NfUxGBuddidTbH8MMWvtBdo1Mstrk
+- **[reject 50.0]** · Clavicular · @Dex_trader0 · 2026-12-06T15:04:29Z — MC $4.4K, LP $1, tuổi mint 102.8p, delay 7.7p
+  - bài X: https://x.com/Dex_trader0/status/2129592824479744087
+  - token Debot: https://app.debot.ai/token/solana/7PXv3SEeDpzwxWhkB7wEHzk5NJ8CfuWkqa3fKwzB1sXL
+- **[reject 50.0]** · Clavicular · @Dex_trader0 · 2026-12-06T15:04:29Z — MC $0, LP $0, tuổi mint 105.9p, delay 7.7p
+  - bài X: https://x.com/Dex_trader0/status/2129592824479744087
+  - token Debot: https://app.debot.ai/token/solana/7PXv3SEeDpzwxWhkB7wEHzk5NJ8CfuWkqa3fKwzB1sXL
+- **[reject 68.9]** · Orion · @memesniper14 · 2026-12-06T15:04:01Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 70.3p
+  - bài X: https://x.com/memesniper14/status/2129592705290493970
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @memesniper14 · 2026-12-06T15:04:01Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 70.3p
+  - bài X: https://x.com/memesniper14/status/2129592705290493970
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 50.0]** · Clavicular · @Dex_trader0 · 2026-12-06T15:03:07Z — MC $4.4K, LP $1, tuổi mint 102.8p, delay 6.3p
+  - bài X: https://x.com/Dex_trader0/status/2129592478886162891
+  - token Debot: https://app.debot.ai/token/solana/7PXv3SEeDpzwxWhkB7wEHzk5NJ8CfuWkqa3fKwzB1sXL
+- **[reject 50.0]** · Clavicular · @Dex_trader0 · 2026-12-06T15:03:07Z — MC $0, LP $0, tuổi mint 105.9p, delay 6.3p
+  - bài X: https://x.com/Dex_trader0/status/2129592478886162891
+  - token Debot: https://app.debot.ai/token/solana/7PXv3SEeDpzwxWhkB7wEHzk5NJ8CfuWkqa3fKwzB1sXL
+- **[reject 68.9]** · Orion · @diablotrencher · 2026-12-06T15:02:03Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 68.3p
+  - bài X: https://x.com/diablotrencher/status/2129592209942933633
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @diablotrencher · 2026-12-06T15:02:03Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 68.3p
+  - bài X: https://x.com/diablotrencher/status/2129592209942933633
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @diablotrencher · 2026-12-06T15:01:54Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 68.2p
+  - bài X: https://x.com/diablotrencher/status/2129592174568435899
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @diablotrencher · 2026-12-06T15:01:54Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 68.2p
+  - bài X: https://x.com/diablotrencher/status/2129592174568435899
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @diablotrencher · 2026-12-06T15:01:40Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 67.9p
+  - bài X: https://x.com/diablotrencher/status/2129592115755892813
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @diablotrencher · 2026-12-06T15:01:40Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 67.9p
+  - bài X: https://x.com/diablotrencher/status/2129592115755892813
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @diablotrencher · 2026-12-06T15:01:36Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 67.9p
+  - bài X: https://x.com/diablotrencher/status/2129592095497470204
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @diablotrencher · 2026-12-06T15:01:36Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 67.9p
+  - bài X: https://x.com/diablotrencher/status/2129592095497470204
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @memesniper14 · 2026-12-06T14:58:23Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 64.7p
+  - bài X: https://x.com/memesniper14/status/2129591288936972450
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @memesniper14 · 2026-12-06T14:58:23Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 64.7p
+  - bài X: https://x.com/memesniper14/status/2129591288936972450
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 58.1]** · TOWL · @Kim_chi056 · 2026-12-06T14:56:37Z — MC $2.6K, LP $2.3K, tuổi mint 109.4p, delay 6.4p
+  - bài X: https://x.com/Kim_chi056/status/2129590840876282304
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 56.1]** · TOWL · @Kim_chi056 · 2026-12-06T14:56:37Z — MC $-364, LP $-317, tuổi mint 112.6p, delay 6.4p
+  - bài X: https://x.com/Kim_chi056/status/2129590840876282304
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 58.1]** · TOWL · @Dex_trader0 · 2026-12-06T14:56:07Z — MC $2.6K, LP $2.3K, tuổi mint 109.4p, delay 5.9p
+  - bài X: https://x.com/Dex_trader0/status/2129590717630607747
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 56.1]** · TOWL · @Dex_trader0 · 2026-12-06T14:56:07Z — MC $-364, LP $-317, tuổi mint 112.6p, delay 5.9p
+  - bài X: https://x.com/Dex_trader0/status/2129590717630607747
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 58.1]** · TOWL · @Kim_chi056 · 2026-12-06T14:54:45Z — MC $2.6K, LP $2.3K, tuổi mint 109.4p, delay 4.6p
+  - bài X: https://x.com/Kim_chi056/status/2129590372238045614
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 56.1]** · TOWL · @Kim_chi056 · 2026-12-06T14:54:45Z — MC $-364, LP $-317, tuổi mint 112.6p, delay 4.6p
+  - bài X: https://x.com/Kim_chi056/status/2129590372238045614
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 58.1]** · TOWL · @Dex_trader0 · 2026-12-06T14:54:14Z — MC $2.6K, LP $2.3K, tuổi mint 109.4p, delay 4.0p
+  - bài X: https://x.com/Dex_trader0/status/2129590243745476821
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 56.1]** · TOWL · @Dex_trader0 · 2026-12-06T14:54:14Z — MC $-364, LP $-317, tuổi mint 112.6p, delay 4.0p
+  - bài X: https://x.com/Dex_trader0/status/2129590243745476821
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 68.9]** · Orion · @Dex_trader0 · 2026-12-06T14:51:36Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 57.9p
+  - bài X: https://x.com/Dex_trader0/status/2129589579728433428
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Dex_trader0 · 2026-12-06T14:51:36Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 57.9p
+  - bài X: https://x.com/Dex_trader0/status/2129589579728433428
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @Dex_trader0 · 2026-12-06T14:50:46Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 57.0p
+  - bài X: https://x.com/Dex_trader0/status/2129589369296363661
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Dex_trader0 · 2026-12-06T14:50:46Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 57.0p
+  - bài X: https://x.com/Dex_trader0/status/2129589369296363661
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @Dex_trader0 · 2026-12-06T14:50:20Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 56.6p
+  - bài X: https://x.com/Dex_trader0/status/2129589263746646296
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Dex_trader0 · 2026-12-06T14:50:20Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 56.6p
+  - bài X: https://x.com/Dex_trader0/status/2129589263746646296
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @Dex_trader0 · 2026-12-06T14:49:22Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 55.6p
+  - bài X: https://x.com/Dex_trader0/status/2129589019855999096
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Dex_trader0 · 2026-12-06T14:49:22Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 55.6p
+  - bài X: https://x.com/Dex_trader0/status/2129589019855999096
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 56.4]** · PQSB · @A33on_ · 2026-12-06T14:48:22Z — MC $1.3K, LP $1.4K, tuổi mint 174.4p, delay 63.2p
+  - bài X: https://x.com/A33on_/status/2129588765089796408
+  - token Debot: https://app.debot.ai/token/solana/HgxcLkijvfGmUzinUiLUWLGKSF85zXmazztftC92pump
+- **[reject 56.4]** · PQSB · @A33on_ · 2026-12-06T14:48:22Z — MC $0, LP $0, tuổi mint 177.6p, delay 63.2p
+  - bài X: https://x.com/A33on_/status/2129588765089796408
+  - token Debot: https://app.debot.ai/token/solana/HgxcLkijvfGmUzinUiLUWLGKSF85zXmazztftC92pump
+- **[reject 57.0]** · SUNBLEP · @Gutta_sol · 2026-12-06T14:48:16Z — MC $1.4K, LP $1.5K, tuổi mint 146.7p, delay 37.0p
+  - bài X: https://x.com/Gutta_sol/status/2129588740414742886
+  - token Debot: https://app.debot.ai/token/solana/FXheY2ZC7NPhqqjaek6GjMUFaXutDgtq1Qmgv5hpump
+- **[reject 57.0]** · SUNBLEP · @Gutta_sol · 2026-12-06T14:48:16Z — MC $0, LP $0, tuổi mint 149.9p, delay 37.0p
+  - bài X: https://x.com/Gutta_sol/status/2129588740414742886
+  - token Debot: https://app.debot.ai/token/solana/FXheY2ZC7NPhqqjaek6GjMUFaXutDgtq1Qmgv5hpump
+- **[reject 55.8]** · Mjolnir · @Dex_trader0 · 2026-12-06T14:47:01Z — MC $5.8K, LP $1, tuổi mint 120.2p, delay 7.5p
+  - bài X: https://x.com/Dex_trader0/status/2129588426962071861
+  - token Debot: https://app.debot.ai/token/solana/APMpbHa8xtd2Sr7La56bdUvugeTdVZp4MUBVwNCqpump
+- **[reject 55.8]** · Mjolnir · @Dex_trader0 · 2026-12-06T14:47:01Z — MC $0, LP $0, tuổi mint 123.3p, delay 7.5p
+  - bài X: https://x.com/Dex_trader0/status/2129588426962071861
+  - token Debot: https://app.debot.ai/token/solana/APMpbHa8xtd2Sr7La56bdUvugeTdVZp4MUBVwNCqpump
+- **[reject 57.0]** · SUNBLEP · @Gutta_sol · 2026-12-06T14:42:51Z — MC $1.4K, LP $1.5K, tuổi mint 146.7p, delay 31.6p
+  - bài X: https://x.com/Gutta_sol/status/2129587378243178926
+  - token Debot: https://app.debot.ai/token/solana/FXheY2ZC7NPhqqjaek6GjMUFaXutDgtq1Qmgv5hpump
+- **[reject 57.0]** · SUNBLEP · @Gutta_sol · 2026-12-06T14:42:51Z — MC $0, LP $0, tuổi mint 149.9p, delay 31.6p
+  - bài X: https://x.com/Gutta_sol/status/2129587378243178926
+  - token Debot: https://app.debot.ai/token/solana/FXheY2ZC7NPhqqjaek6GjMUFaXutDgtq1Qmgv5hpump
+- **[reject 68.3]** · POOPALOT · @Kim_chi056 · 2026-12-06T14:41:00Z — MC $3.0K, LP $0, tuổi mint 142.5p, delay 23.8p
+  - bài X: https://x.com/Kim_chi056/status/2129586911098372152
+  - token Debot: https://app.debot.ai/token/solana/71RnjNJ6bu897qTgNpg4byKc6uTxLXwwiz264yuhXv4B
+- **[reject 64.3]** · POOPALOT · @Kim_chi056 · 2026-12-06T14:41:00Z — MC $0, LP $0, tuổi mint 145.7p, delay 23.8p
+  - bài X: https://x.com/Kim_chi056/status/2129586911098372152
+  - token Debot: https://app.debot.ai/token/solana/71RnjNJ6bu897qTgNpg4byKc6uTxLXwwiz264yuhXv4B
+- **[reject 59.3]** · Orion · @Dex_trader0 · 2026-12-06T14:40:58Z — MC $1.4K, LP $1.5K, tuổi mint 154.5p, delay 35.8p
+  - bài X: https://x.com/Dex_trader0/status/2129586903527666170
+  - token Debot: https://app.debot.ai/token/solana/5tKa8eRJwZGdjjYV9z3X7yETyARwNF37iw8xqMwFpump
+- **[reject 61.0]** · Orion · @Dex_trader0 · 2026-12-06T14:40:58Z — MC $0, LP $0, tuổi mint 157.7p, delay 35.8p
+  - bài X: https://x.com/Dex_trader0/status/2129586903527666170
+  - token Debot: https://app.debot.ai/token/solana/5tKa8eRJwZGdjjYV9z3X7yETyARwNF37iw8xqMwFpump
+- **[reject 57.0]** · SUNBLEP · @RelayVanguardX · 2026-12-06T14:38:05Z — MC $1.4K, LP $1.5K, tuổi mint 146.7p, delay 26.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129586179888586851
+  - token Debot: https://app.debot.ai/token/solana/FXheY2ZC7NPhqqjaek6GjMUFaXutDgtq1Qmgv5hpump
+- **[reject 57.0]** · SUNBLEP · @RelayVanguardX · 2026-12-06T14:38:05Z — MC $0, LP $0, tuổi mint 149.9p, delay 26.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129586179888586851
+  - token Debot: https://app.debot.ai/token/solana/FXheY2ZC7NPhqqjaek6GjMUFaXutDgtq1Qmgv5hpump
+- **[reject 52.3]** · Robert · @Vexon_09 · 2026-12-06T14:31:09Z — MC $2.2K, LP $0, tuổi mint 135.5p, delay 6.9p
+  - bài X: https://x.com/Vexon_09/status/2129584435372626150
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Vexon_09 · 2026-12-06T14:31:09Z — MC $0, LP $0, tuổi mint 138.7p, delay 6.9p
+  - bài X: https://x.com/Vexon_09/status/2129584435372626150
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Dex_trader0 · 2026-12-06T14:30:33Z — MC $2.2K, LP $0, tuổi mint 135.5p, delay 6.3p
+  - bài X: https://x.com/Dex_trader0/status/2129584281211031617
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Dex_trader0 · 2026-12-06T14:30:33Z — MC $0, LP $0, tuổi mint 138.7p, delay 6.3p
+  - bài X: https://x.com/Dex_trader0/status/2129584281211031617
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Kim_chi056 · 2026-12-06T14:29:36Z — MC $2.2K, LP $0, tuổi mint 135.5p, delay 5.4p
+  - bài X: https://x.com/Kim_chi056/status/2129584043314360476
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Kim_chi056 · 2026-12-06T14:29:36Z — MC $0, LP $0, tuổi mint 138.7p, delay 5.4p
+  - bài X: https://x.com/Kim_chi056/status/2129584043314360476
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Vexon_09 · 2026-12-06T14:29:28Z — MC $2.2K, LP $0, tuổi mint 135.5p, delay 5.2p
+  - bài X: https://x.com/Vexon_09/status/2129584010489745857
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Vexon_09 · 2026-12-06T14:29:28Z — MC $0, LP $0, tuổi mint 138.7p, delay 5.2p
+  - bài X: https://x.com/Vexon_09/status/2129584010489745857
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 56.4]** · BNUT · @Gutta_sol · 2026-12-06T14:29:16Z — MC $1.4K, LP $1.4K, tuổi mint 150.6p, delay 20.1p
+  - bài X: https://x.com/Gutta_sol/status/2129583960422330578
+  - token Debot: https://app.debot.ai/token/solana/8AhqLbqkZwTdk4FhDtc4hME1nSxT3waXC6bdnH7tpump
+- **[reject 56.4]** · BNUT · @Gutta_sol · 2026-12-06T14:29:16Z — MC $0, LP $0, tuổi mint 153.8p, delay 20.1p
+  - bài X: https://x.com/Gutta_sol/status/2129583960422330578
+  - token Debot: https://app.debot.ai/token/solana/8AhqLbqkZwTdk4FhDtc4hME1nSxT3waXC6bdnH7tpump
+- **[reject 52.3]** · Robert · @Dex_trader0 · 2026-12-06T14:28:35Z — MC $2.2K, LP $0, tuổi mint 135.5p, delay 4.4p
+  - bài X: https://x.com/Dex_trader0/status/2129583789223403721
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Dex_trader0 · 2026-12-06T14:28:35Z — MC $0, LP $0, tuổi mint 138.7p, delay 4.4p
+  - bài X: https://x.com/Dex_trader0/status/2129583789223403721
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 56.4]** · BNUT · @Gutta_sol · 2026-12-06T14:28:12Z — MC $1.4K, LP $1.4K, tuổi mint 150.6p, delay 19.0p
+  - bài X: https://x.com/Gutta_sol/status/2129583691613511961
+  - token Debot: https://app.debot.ai/token/solana/8AhqLbqkZwTdk4FhDtc4hME1nSxT3waXC6bdnH7tpump
+- **[reject 56.4]** · BNUT · @Gutta_sol · 2026-12-06T14:28:12Z — MC $0, LP $0, tuổi mint 153.8p, delay 19.0p
+  - bài X: https://x.com/Gutta_sol/status/2129583691613511961
+  - token Debot: https://app.debot.ai/token/solana/8AhqLbqkZwTdk4FhDtc4hME1nSxT3waXC6bdnH7tpump
+- **[reject 59.3]** · Orion · @A33on_ · 2026-12-06T14:27:57Z — MC $1.4K, LP $1.5K, tuổi mint 154.5p, delay 22.7p
+  - bài X: https://x.com/A33on_/status/2129583629957276032
+  - token Debot: https://app.debot.ai/token/solana/5tKa8eRJwZGdjjYV9z3X7yETyARwNF37iw8xqMwFpump
+- **[reject 61.0]** · Orion · @A33on_ · 2026-12-06T14:27:57Z — MC $0, LP $0, tuổi mint 157.7p, delay 22.7p
+  - bài X: https://x.com/A33on_/status/2129583629957276032
+  - token Debot: https://app.debot.ai/token/solana/5tKa8eRJwZGdjjYV9z3X7yETyARwNF37iw8xqMwFpump
+- **[reject 68.9]** · Orion · @Kim_chi056 · 2026-12-06T14:26:54Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 33.2p
+  - bài X: https://x.com/Kim_chi056/status/2129583365724737652
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Kim_chi056 · 2026-12-06T14:26:54Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 33.2p
+  - bài X: https://x.com/Kim_chi056/status/2129583365724737652
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.3]** · POOPALOT · @Vexon_09 · 2026-12-06T14:26:07Z — MC $3.0K, LP $0, tuổi mint 142.5p, delay 8.9p
+  - bài X: https://x.com/Vexon_09/status/2129583166973514034
+  - token Debot: https://app.debot.ai/token/solana/71RnjNJ6bu897qTgNpg4byKc6uTxLXwwiz264yuhXv4B
+- **[reject 64.3]** · POOPALOT · @Vexon_09 · 2026-12-06T14:26:07Z — MC $0, LP $0, tuổi mint 145.7p, delay 8.9p
+  - bài X: https://x.com/Vexon_09/status/2129583166973514034
+  - token Debot: https://app.debot.ai/token/solana/71RnjNJ6bu897qTgNpg4byKc6uTxLXwwiz264yuhXv4B
+- **[reject 56.7]** · MINER · @RelayVanguardX · 2026-12-06T14:26:01Z — MC $2.4K, LP $2.2K, tuổi mint 134.2p, delay 2.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129583140327068005
+  - token Debot: https://app.debot.ai/token/solana/5AYMFBZwmVES9e3zZXxm7EcAy7fUeK8qQ7kWECWTpump
+- **[reject 56.7]** · MINER · @RelayVanguardX · 2026-12-06T14:26:01Z — MC $-552, LP $-403, tuổi mint 137.4p, delay 2.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129583140327068005
+  - token Debot: https://app.debot.ai/token/solana/5AYMFBZwmVES9e3zZXxm7EcAy7fUeK8qQ7kWECWTpump
+- **[reject 68.3]** · POOPALOT · @Vexon_09 · 2026-12-06T14:25:30Z — MC $3.0K, LP $0, tuổi mint 142.5p, delay 8.3p
+  - bài X: https://x.com/Vexon_09/status/2129583014191448405
+  - token Debot: https://app.debot.ai/token/solana/71RnjNJ6bu897qTgNpg4byKc6uTxLXwwiz264yuhXv4B
+- **[reject 64.3]** · POOPALOT · @Vexon_09 · 2026-12-06T14:25:30Z — MC $0, LP $0, tuổi mint 145.7p, delay 8.3p
+  - bài X: https://x.com/Vexon_09/status/2129583014191448405
+  - token Debot: https://app.debot.ai/token/solana/71RnjNJ6bu897qTgNpg4byKc6uTxLXwwiz264yuhXv4B
+- **[reject 68.9]** · Orion · @RelayVanguardX · 2026-12-06T13:59:54Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 6.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129576567743316057
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @RelayVanguardX · 2026-12-06T13:59:54Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 6.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129576567743316057
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+
+## Toàn bộ case trong lượt (mới nhất trước)
+- **[reject 84.1]** · NINJA · @RelayVanguardX · 2026-12-06T16:35:38Z — MC $9.7K, LP $0, tuổi mint 2.9p, delay 1.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129615761337651552
+  - token Debot: https://app.debot.ai/token/solana/Fprhmkq1hGUTvqcEBk5FZyb8ZB4cNE9R9xtwEnycpump
+- **[reject 61.9]** · NINJA · @RelayVanguardX · 2026-12-06T16:35:38Z — MC $-116462, LP $0, tuổi mint 6.0p, delay 1.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129615761337651552
+  - token Debot: https://app.debot.ai/token/solana/Fprhmkq1hGUTvqcEBk5FZyb8ZB4cNE9R9xtwEnycpump
+- **[incomplete 77.8]** · Nasdanq · @Dex_creator1 · 2026-12-06T16:34:23Z — MC $21.0K, LP $0, tuổi mint 14.7p, delay 9.7p
+  - bài X: https://x.com/Dex_creator1/status/2129615446437658648
+  - token Debot: https://app.debot.ai/token/solana/5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump
+- **[candidate 66.7]** · Nasdanq · @Dex_creator1 · 2026-12-06T16:34:23Z — MC $276.1K, LP $14.5K, tuổi mint 17.9p, delay 9.7p
+  - bài X: https://x.com/Dex_creator1/status/2129615446437658648
+  - token Debot: https://app.debot.ai/token/solana/5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump
+- **[reject 23.3]** · USELESS · @RelayVanguardX · 2026-12-06T16:33:43Z — MC $79179.9K, LP $3084.8K, tuổi mint 828136.4p, delay 828132.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129615277411409954
+  - token Debot: https://app.debot.ai/token/solana/Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk
+- **[reject 21.7]** · USELESS · @RelayVanguardX · 2026-12-06T16:33:43Z — MC $0, LP $0, tuổi mint 828139.5p, delay 828132.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129615277411409954
+  - token Debot: https://app.debot.ai/token/solana/Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk
+- **[incomplete 81.6]** · GLOOP · @Gutta_sol · 2026-12-06T16:32:04Z — LP $0, tuổi mint 44.4p, delay 37.0p
+  - bài X: https://x.com/Gutta_sol/status/2129614864406466845
+  - token Debot: https://app.debot.ai/token/solana/7Kpd5kzp2XaiLtCytjRfVcDtFiFC2ymPxzUNTe5gpump
+- **[incomplete 84.7]** · GLOOP · @Gutta_sol · 2026-12-06T16:32:04Z — LP $0, tuổi mint 47.5p, delay 37.0p
+  - bài X: https://x.com/Gutta_sol/status/2129614864406466845
+  - token Debot: https://app.debot.ai/token/solana/7Kpd5kzp2XaiLtCytjRfVcDtFiFC2ymPxzUNTe5gpump
+- **[reject 40.7]** · GREENDILDO · @SlippageRoninX · 2026-12-06T16:28:39Z — MC $50.2K, LP $18.2K, tuổi mint 34419.2p, delay 34409.4p
+  - bài X: https://x.com/SlippageRoninX/status/2129614005723664472
+  - token Debot: https://app.debot.ai/token/solana/DiCKhrU3jpUXk1UvxtPGTCZTx91Pfy1H4UALXY8diLdo
+- **[reject 40.6]** · GREENDILDO · @SlippageRoninX · 2026-12-06T16:28:39Z — MC $4.5K, LP $1.3K, tuổi mint 34422.4p, delay 34409.4p
+  - bài X: https://x.com/SlippageRoninX/status/2129614005723664472
+  - token Debot: https://app.debot.ai/token/solana/DiCKhrU3jpUXk1UvxtPGTCZTx91Pfy1H4UALXY8diLdo
+- **[reject 61.1]** · NASDOG · @lord_of_sol9 · 2026-12-06T16:28:32Z — MC $4.2K, LP $0, tuổi mint 19.2p, delay 8.3p
+  - bài X: https://x.com/lord_of_sol9/status/2129613973142073772
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 65.1]** · NASDOG · @lord_of_sol9 · 2026-12-06T16:28:32Z — MC $4.3K, LP $0, tuổi mint 22.4p, delay 8.3p
+  - bài X: https://x.com/lord_of_sol9/status/2129613973142073772
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 61.1]** · NASDOG · @Kim_chi056 · 2026-12-06T16:27:44Z — MC $4.2K, LP $0, tuổi mint 19.2p, delay 7.5p
+  - bài X: https://x.com/Kim_chi056/status/2129613772419739778
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 65.1]** · NASDOG · @Kim_chi056 · 2026-12-06T16:27:44Z — MC $4.3K, LP $0, tuổi mint 22.4p, delay 7.5p
+  - bài X: https://x.com/Kim_chi056/status/2129613772419739778
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[incomplete 77.8]** · Nasdanq · @SlippageRoninX · 2026-12-06T16:27:03Z — MC $21.0K, LP $0, tuổi mint 14.7p, delay 2.4p
+  - bài X: https://x.com/SlippageRoninX/status/2129613599719223719
+  - token Debot: https://app.debot.ai/token/solana/5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump
+- **[candidate 66.7]** · Nasdanq · @SlippageRoninX · 2026-12-06T16:27:03Z — MC $276.1K, LP $14.5K, tuổi mint 17.9p, delay 2.4p
+  - bài X: https://x.com/SlippageRoninX/status/2129613599719223719
+  - token Debot: https://app.debot.ai/token/solana/5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump
+- **[reject 59.4]** · WASTED · @RelayVanguardX · 2026-12-06T16:27:01Z — MC $730, LP $61.6K, tuổi mint 53188.3p, delay 53178.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129613590814667262
+  - token Debot: https://app.debot.ai/token/solana/GexThZHgaswpAQ7Fi8QrHFubjPimUNSYhJiAA7XZpump
+- **[reject 57.2]** · WASTED · @RelayVanguardX · 2026-12-06T16:27:01Z — MC $-22190, LP $-2082, tuổi mint 53191.5p, delay 53178.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129613590814667262
+  - token Debot: https://app.debot.ai/token/solana/GexThZHgaswpAQ7Fi8QrHFubjPimUNSYhJiAA7XZpump
+- **[reject 61.1]** · NASDOG · @Dex_creator1 · 2026-12-06T16:26:49Z — MC $4.2K, LP $0, tuổi mint 19.2p, delay 6.6p
+  - bài X: https://x.com/Dex_creator1/status/2129613541048979853
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 65.1]** · NASDOG · @Dex_creator1 · 2026-12-06T16:26:49Z — MC $4.3K, LP $0, tuổi mint 22.4p, delay 6.6p
+  - bài X: https://x.com/Dex_creator1/status/2129613541048979853
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 61.1]** · NASDOG · @Kim_chi056 · 2026-12-06T16:26:39Z — MC $4.2K, LP $0, tuổi mint 19.2p, delay 6.5p
+  - bài X: https://x.com/Kim_chi056/status/2129613499605139871
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 65.1]** · NASDOG · @Kim_chi056 · 2026-12-06T16:26:39Z — MC $4.3K, LP $0, tuổi mint 22.4p, delay 6.5p
+  - bài X: https://x.com/Kim_chi056/status/2129613499605139871
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[incomplete 81.6]** · GLOOP · @Gutta_sol · 2026-12-06T16:26:26Z — LP $0, tuổi mint 44.4p, delay 31.4p
+  - bài X: https://x.com/Gutta_sol/status/2129613446631088209
+  - token Debot: https://app.debot.ai/token/solana/7Kpd5kzp2XaiLtCytjRfVcDtFiFC2ymPxzUNTe5gpump
+- **[incomplete 84.7]** · GLOOP · @Gutta_sol · 2026-12-06T16:26:26Z — LP $0, tuổi mint 47.5p, delay 31.4p
+  - bài X: https://x.com/Gutta_sol/status/2129613446631088209
+  - token Debot: https://app.debot.ai/token/solana/7Kpd5kzp2XaiLtCytjRfVcDtFiFC2ymPxzUNTe5gpump
+- **[reject 61.1]** · NASDOG · @lord_of_sol9 · 2026-12-06T16:26:25Z — MC $4.2K, LP $0, tuổi mint 19.2p, delay 6.2p
+  - bài X: https://x.com/lord_of_sol9/status/2129613441136779706
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 65.1]** · NASDOG · @lord_of_sol9 · 2026-12-06T16:26:25Z — MC $4.3K, LP $0, tuổi mint 22.4p, delay 6.2p
+  - bài X: https://x.com/lord_of_sol9/status/2129613441136779706
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 61.1]** · NASDOG · @Dex_creator1 · 2026-12-06T16:25:54Z — MC $4.2K, LP $0, tuổi mint 19.2p, delay 5.7p
+  - bài X: https://x.com/Dex_creator1/status/2129613313487044965
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 65.1]** · NASDOG · @Dex_creator1 · 2026-12-06T16:25:54Z — MC $4.3K, LP $0, tuổi mint 22.4p, delay 5.7p
+  - bài X: https://x.com/Dex_creator1/status/2129613313487044965
+  - token Debot: https://app.debot.ai/token/solana/6rGsuQXHxwsf9ZLfpVHXHBqeKuJrNM6V8pVN28gSqmsi
+- **[reject 55.8]** · GROKTIMUS · @RelayVanguardX · 2026-12-06T16:25:11Z — MC $29.0K, LP $17.5K, tuổi mint 10002.1p, delay 9989.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129613131337142614
+  - token Debot: https://app.debot.ai/token/solana/4uA8HhXaoi9AAPa6QWWsSX9AaAsdmssLJQBfNYEXZKXZ
+- **[reject 55.8]** · GROKTIMUS · @RelayVanguardX · 2026-12-06T16:25:11Z — MC $0, LP $0, tuổi mint 10005.2p, delay 9989.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129613131337142614
+  - token Debot: https://app.debot.ai/token/solana/4uA8HhXaoi9AAPa6QWWsSX9AaAsdmssLJQBfNYEXZKXZ
+- **[reject 69.0]** · CI · @Kim_chi056 · 2026-12-06T16:24:16Z — MC $3.2K, LP $0, tuổi mint 26.3p, delay 11.1p
+  - bài X: https://x.com/Kim_chi056/status/2129612899404677134
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @Kim_chi056 · 2026-12-06T16:24:16Z — MC $8, LP $0, tuổi mint 29.4p, delay 11.1p
+  - bài X: https://x.com/Kim_chi056/status/2129612899404677134
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 82.2]** · PANIC · @RelayVanguardX · 2026-12-06T16:23:37Z — MC $45.0K, LP $13.2K, tuổi mint 1198.6p, delay 1184.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129612735285801421
+  - token Debot: https://app.debot.ai/token/solana/AnrjMvnU8YJF1eNQ61v6ttWyhrewbD8KuWADUczGpump
+- **[reject 82.2]** · PANIC · @RelayVanguardX · 2026-12-06T16:23:37Z — MC $41.0K, LP $4.6K, tuổi mint 1201.7p, delay 1184.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129612735285801421
+  - token Debot: https://app.debot.ai/token/solana/AnrjMvnU8YJF1eNQ61v6ttWyhrewbD8KuWADUczGpump
+- **[reject 69.0]** · CI · @Kim_chi056 · 2026-12-06T16:22:53Z — MC $3.2K, LP $0, tuổi mint 26.3p, delay 9.7p
+  - bài X: https://x.com/Kim_chi056/status/2129612551772155959
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @Kim_chi056 · 2026-12-06T16:22:53Z — MC $8, LP $0, tuổi mint 29.4p, delay 9.7p
+  - bài X: https://x.com/Kim_chi056/status/2129612551772155959
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @lord_of_sol9 · 2026-12-06T16:22:11Z — MC $3.2K, LP $0, tuổi mint 26.3p, delay 9.0p
+  - bài X: https://x.com/lord_of_sol9/status/2129612375032574357
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @lord_of_sol9 · 2026-12-06T16:22:11Z — MC $8, LP $0, tuổi mint 29.4p, delay 9.0p
+  - bài X: https://x.com/lord_of_sol9/status/2129612375032574357
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 57.0]** · OPSEC · @RelayVanguardX · 2026-12-06T16:21:57Z — MC $24.0K, LP $20.1K, tuổi mint 3119.4p, delay 3104.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129612316467765563
+  - token Debot: https://app.debot.ai/token/solana/6sfNXZwd3CP3fB4tD1ezNYLuGAX3R7XyUfQkt3sdzSmb
+- **[reject 63.3]** · OPSEC · @RelayVanguardX · 2026-12-06T16:21:57Z — MC $28.8K, LP $5.7K, tuổi mint 3122.6p, delay 3104.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129612316467765563
+  - token Debot: https://app.debot.ai/token/solana/6sfNXZwd3CP3fB4tD1ezNYLuGAX3R7XyUfQkt3sdzSmb
+- **[reject 69.0]** · CI · @Dex_creator1 · 2026-12-06T16:21:28Z — MC $3.2K, LP $0, tuổi mint 26.3p, delay 8.3p
+  - bài X: https://x.com/Dex_creator1/status/2129612194568405196
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @Dex_creator1 · 2026-12-06T16:21:28Z — MC $8, LP $0, tuổi mint 29.4p, delay 8.3p
+  - bài X: https://x.com/Dex_creator1/status/2129612194568405196
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @lord_of_sol9 · 2026-12-06T16:21:18Z — MC $3.2K, LP $0, tuổi mint 26.3p, delay 8.1p
+  - bài X: https://x.com/lord_of_sol9/status/2129612153959436657
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @lord_of_sol9 · 2026-12-06T16:21:18Z — MC $8, LP $0, tuổi mint 29.4p, delay 8.1p
+  - bài X: https://x.com/lord_of_sol9/status/2129612153959436657
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 60.0]** · JOB · @RelayVanguardX · 2026-12-06T16:20:22Z — MC $4723.3K, LP $248.3K, tuổi mint 57443.9p, delay 57426.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129611918633488891
+  - token Debot: https://app.debot.ai/token/solana/9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump
+- **[reject 60.0]** · JOB · @RelayVanguardX · 2026-12-06T16:20:22Z — MC $2234.2K, LP $56.8K, tuổi mint 57447.1p, delay 57426.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129611918633488891
+  - token Debot: https://app.debot.ai/token/solana/9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump
+- **[reject 69.0]** · CI · @Dex_creator1 · 2026-12-06T16:20:12Z — MC $3.2K, LP $0, tuổi mint 26.3p, delay 7.0p
+  - bài X: https://x.com/Dex_creator1/status/2129611876871069985
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.0]** · CI · @Dex_creator1 · 2026-12-06T16:20:12Z — MC $8, LP $0, tuổi mint 29.4p, delay 7.0p
+  - bài X: https://x.com/Dex_creator1/status/2129611876871069985
+  - token Debot: https://app.debot.ai/token/solana/A2L39kkVWboyAzqnTxM4jzUfhX84YDYuJV9ETYd5SFm5
+- **[reject 69.5]** · CI · @RelayVanguardX · 2026-12-06T16:15:05Z — MC $2.7K, LP $0, tuổi mint 25.6p, delay 3.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129610591534764433
+  - token Debot: https://app.debot.ai/token/solana/FUXDX9VwajFk1brC74NFc1R7TxN3eHDTGk4Rmi9K5gYw
+- **[reject 69.5]** · CI · @RelayVanguardX · 2026-12-06T16:15:05Z — MC $0, LP $0, tuổi mint 28.7p, delay 3.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129610591534764433
+  - token Debot: https://app.debot.ai/token/solana/FUXDX9VwajFk1brC74NFc1R7TxN3eHDTGk4Rmi9K5gYw
+- **[reject 53.1]** · Stories · @RelayVanguardX · 2026-12-06T16:11:39Z — MC $7000.0K, LP $0, tuổi mint 35993.2p, delay 35967.3p
+  - bài X: https://x.com/RelayVanguardX/status/2129609727025848576
+  - token Debot: https://app.debot.ai/token/solana/9AsedYw9mCCCa7mFpQ97QDAcJ1sGtYxx9G9REcYupump
+- **[reject 46.9]** · Stories · @RelayVanguardX · 2026-12-06T16:11:39Z — MC $7000.0K, LP $0, tuổi mint 35996.3p, delay 35967.3p
+  - bài X: https://x.com/RelayVanguardX/status/2129609727025848576
+  - token Debot: https://app.debot.ai/token/solana/9AsedYw9mCCCa7mFpQ97QDAcJ1sGtYxx9G9REcYupump
+- **[reject 62.2]** · Clavicular · @Kim_chi056 · 2026-12-06T16:10:13Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 65.1p
+  - bài X: https://x.com/Kim_chi056/status/2129609366911475773
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Kim_chi056 · 2026-12-06T16:10:13Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 65.1p
+  - bài X: https://x.com/Kim_chi056/status/2129609366911475773
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 50.0]** · MSTR · @RelayVanguardX · 2026-12-06T16:09:54Z — MC $23.5K, LP $11.2K, tuổi mint 1090.8p, delay 1063.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129609284413735271
+  - token Debot: https://app.debot.ai/token/solana/67fexaAq6t4eLbSQQKPpz5RTJ6stwX2vhM2B7pTopump
+- **[reject 50.0]** · MSTR · @RelayVanguardX · 2026-12-06T16:09:54Z — MC $0, LP $0, tuổi mint 1093.9p, delay 1063.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129609284413735271
+  - token Debot: https://app.debot.ai/token/solana/67fexaAq6t4eLbSQQKPpz5RTJ6stwX2vhM2B7pTopump
+- **[reject 67.8]** · Blip · @Kim_chi056 · 2026-12-06T16:09:07Z — MC $167.7K, LP $124.1K, tuổi mint 309.0p, delay 278.6p
+  - bài X: https://x.com/Kim_chi056/status/2129609089571283007
+  - token Debot: https://app.debot.ai/token/solana/2V1VcRwbu9qpdfApnZ8iMwX8dTjZJK8eRy55jR5Upump
+- **[reject 67.8]** · Blip · @Kim_chi056 · 2026-12-06T16:09:07Z — MC $320.8K, LP $7.2K, tuổi mint 312.1p, delay 278.6p
+  - bài X: https://x.com/Kim_chi056/status/2129609089571283007
+  - token Debot: https://app.debot.ai/token/solana/2V1VcRwbu9qpdfApnZ8iMwX8dTjZJK8eRy55jR5Upump
+- **[reject 66.1]** · FLOAT · @RelayVanguardX · 2026-12-06T16:08:01Z — MC $17.3K, LP $233.0K, tuổi mint 55844.2p, delay 55814.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129608811069526225
+  - token Debot: https://app.debot.ai/token/solana/Bv1a7cEj5aRnJQhMw4kRQqAFesMSd5LwcDnUzq52BMmr
+- **[reject 63.9]** · FLOAT · @RelayVanguardX · 2026-12-06T16:08:01Z — MC $-3905, LP $-271, tuổi mint 55847.4p, delay 55814.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129608811069526225
+  - token Debot: https://app.debot.ai/token/solana/Bv1a7cEj5aRnJQhMw4kRQqAFesMSd5LwcDnUzq52BMmr
+- **[reject 48.3]** · CATE · @RelayVanguardX · 2026-12-06T16:04:29Z — MC $1, LP $1629.1K, tuổi mint 191532.9p, delay 191499.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129607920329294176
+  - token Debot: https://app.debot.ai/token/solana/Ai66LHZG9MCzg1WKdawwqduVAXpNDUuV8M3uyq5ppump
+- **[reject 35.6]** · CATE · @RelayVanguardX · 2026-12-06T16:04:29Z — MC $2613481933.5K, LP $117143.7K, tuổi mint 191536.0p, delay 191499.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129607920329294176
+  - token Debot: https://app.debot.ai/token/solana/Ai66LHZG9MCzg1WKdawwqduVAXpNDUuV8M3uyq5ppump
+- **[reject 57.8]** · GNOCCHI · @Kim_chi056 · 2026-12-06T16:03:22Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 30.2p
+  - bài X: https://x.com/Kim_chi056/status/2129607643056480523
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Kim_chi056 · 2026-12-06T16:03:22Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 30.2p
+  - bài X: https://x.com/Kim_chi056/status/2129607643056480523
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 65.0]** · OPEQ · @RelayVanguardX · 2026-12-06T16:02:50Z — MC $56, LP $22.1K, tuổi mint 70575.7p, delay 70541.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129607507832414431
+  - token Debot: https://app.debot.ai/token/solana/9tpHqTJ2d8jMZJjZzsf9MCfnCEmbAjsqjPJ56PzSpump
+- **[reject 67.4]** · OPEQ · @RelayVanguardX · 2026-12-06T16:02:50Z — MC $0, LP $0, tuổi mint 70578.9p, delay 70541.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129607507832414431
+  - token Debot: https://app.debot.ai/token/solana/9tpHqTJ2d8jMZJjZzsf9MCfnCEmbAjsqjPJ56PzSpump
+- **[reject 57.8]** · GNOCCHI · @Kim_chi056 · 2026-12-06T16:00:14Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 27.1p
+  - bài X: https://x.com/Kim_chi056/status/2129606852413653338
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Kim_chi056 · 2026-12-06T16:00:14Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 27.1p
+  - bài X: https://x.com/Kim_chi056/status/2129606852413653338
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 76.3]** · MOG · @RelayVanguardX · 2026-12-06T15:59:10Z — MC $2.8K, LP $0, tuổi mint 40.1p, delay 1.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129606582300512707
+  - token Debot: https://app.debot.ai/token/solana/4N44Av2zxturWCDHDusjHSuRjVPmmPNnaxRgY1HAhk6V
+- **[reject 72.2]** · MOG · @RelayVanguardX · 2026-12-06T15:59:10Z — MC $-539, LP $0, tuổi mint 43.2p, delay 1.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129606582300512707
+  - token Debot: https://app.debot.ai/token/solana/4N44Av2zxturWCDHDusjHSuRjVPmmPNnaxRgY1HAhk6V
+- **[reject 57.8]** · GNOCCHI · @Kim_chi056 · 2026-12-06T15:58:56Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 25.8p
+  - bài X: https://x.com/Kim_chi056/status/2129606526344040668
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Kim_chi056 · 2026-12-06T15:58:56Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 25.8p
+  - bài X: https://x.com/Kim_chi056/status/2129606526344040668
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 44.2]** · Fish · @Kim_chi056 · 2026-12-06T15:57:40Z — MC $6.7K, LP $1, tuổi mint 86.8p, delay 45.0p
+  - bài X: https://x.com/Kim_chi056/status/2129606207010652492
+  - token Debot: https://app.debot.ai/token/solana/8BwKwQZimEUuHqtk1EUvmFpNMPMwch9yo8oA8cRWpump
+- **[reject 44.2]** · Fish · @Kim_chi056 · 2026-12-06T15:57:40Z — MC $0, LP $0, tuổi mint 90.0p, delay 45.0p
+  - bài X: https://x.com/Kim_chi056/status/2129606207010652492
+  - token Debot: https://app.debot.ai/token/solana/8BwKwQZimEUuHqtk1EUvmFpNMPMwch9yo8oA8cRWpump
+- **[reject 44.2]** · Fish · @Kim_chi056 · 2026-12-06T15:56:07Z — MC $6.7K, LP $1, tuổi mint 86.8p, delay 43.4p
+  - bài X: https://x.com/Kim_chi056/status/2129605815627641127
+  - token Debot: https://app.debot.ai/token/solana/8BwKwQZimEUuHqtk1EUvmFpNMPMwch9yo8oA8cRWpump
+- **[reject 44.2]** · Fish · @Kim_chi056 · 2026-12-06T15:56:07Z — MC $0, LP $0, tuổi mint 90.0p, delay 43.4p
+  - bài X: https://x.com/Kim_chi056/status/2129605815627641127
+  - token Debot: https://app.debot.ai/token/solana/8BwKwQZimEUuHqtk1EUvmFpNMPMwch9yo8oA8cRWpump
+- **[reject 51.2]** · OTC · @RelayVanguardX · 2026-12-06T15:53:45Z — MC $241, LP $173.9K, tuổi mint 144186.1p, delay 144142.3p
+  - bài X: https://x.com/RelayVanguardX/status/2129605222741970998
+  - token Debot: https://app.debot.ai/token/solana/MukLDtJ8Cx9DxLbeyLRSWPSposTMWuwHANbuaudpump
+- **[reject 53.3]** · OTC · @RelayVanguardX · 2026-12-06T15:53:45Z — MC $60.5K, LP $14.5K, tuổi mint 144189.3p, delay 144142.3p
+  - bài X: https://x.com/RelayVanguardX/status/2129605222741970998
+  - token Debot: https://app.debot.ai/token/solana/MukLDtJ8Cx9DxLbeyLRSWPSposTMWuwHANbuaudpump
+- **[reject 68.9]** · Orion · @diablotrencher · 2026-12-06T15:53:19Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 119.6p
+  - bài X: https://x.com/diablotrencher/status/2129605112419274843
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @diablotrencher · 2026-12-06T15:53:19Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 119.6p
+  - bài X: https://x.com/diablotrencher/status/2129605112419274843
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 55.2]** · CURV · @RelayVanguardX · 2026-12-06T15:52:10Z — MC $1.9K, LP $2.3K, tuổi mint 433.1p, delay 387.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129604823947334057
+  - token Debot: https://app.debot.ai/token/solana/81YswkVmBVYgZAGJWM7oZydhTXJyGN9X5fc6RUkacurv
+- **[reject 55.2]** · CURV · @RelayVanguardX · 2026-12-06T15:52:10Z — MC $0, LP $0, tuổi mint 436.2p, delay 387.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129604823947334057
+  - token Debot: https://app.debot.ai/token/solana/81YswkVmBVYgZAGJWM7oZydhTXJyGN9X5fc6RUkacurv
+- **[reject 69.4]** · 2027 · @RelayVanguardX · 2026-12-06T15:48:46Z — MC $81.1K, LP $19.9K, tuổi mint 5668.0p, delay 5619.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129603966774460537
+  - token Debot: https://app.debot.ai/token/solana/E34jN7HCA9HMxicogDF2pp46TxKJHRZqPDtZYJfyuzV1
+- **[reject 68.3]** · 2027 · @RelayVanguardX · 2026-12-06T15:48:46Z — MC $-895, LP $-104, tuổi mint 5671.2p, delay 5619.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129603966774460537
+  - token Debot: https://app.debot.ai/token/solana/E34jN7HCA9HMxicogDF2pp46TxKJHRZqPDtZYJfyuzV1
+- **[reject 66.1]** · Doomcat · @RelayVanguardX · 2026-12-06T15:47:05Z — MC $1, LP $12.9K, tuổi mint 18514.1p, delay 18463.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129603543489183813
+  - token Debot: https://app.debot.ai/token/solana/EiQ1JvEUZCXN5kQi2UdS4CdQapidqC7MCXd5sRTPpump
+- **[reject 68.6]** · Doomcat · @RelayVanguardX · 2026-12-06T15:47:05Z — MC $0, LP $0, tuổi mint 18517.3p, delay 18463.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129603543489183813
+  - token Debot: https://app.debot.ai/token/solana/EiQ1JvEUZCXN5kQi2UdS4CdQapidqC7MCXd5sRTPpump
+- **[reject 62.2]** · Clavicular · @Gutta_sol · 2026-12-06T15:45:53Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 40.8p
+  - bài X: https://x.com/Gutta_sol/status/2129603240866021377
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Gutta_sol · 2026-12-06T15:45:53Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 40.8p
+  - bài X: https://x.com/Gutta_sol/status/2129603240866021377
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 81.1]** · ARC · @RelayVanguardX · 2026-12-06T15:45:15Z — MC $20.6K, LP $8.5K, tuổi mint 2853.4p, delay 2800.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129603081612509325
+  - token Debot: https://app.debot.ai/token/solana/GURDk6ek4cTUfEqwaw1dxKc2LDRUW2VyNmpz1W9Ximgn
+- **[reject 81.1]** · ARC · @RelayVanguardX · 2026-12-06T15:45:15Z — MC $0, LP $0, tuổi mint 2856.5p, delay 2800.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129603081612509325
+  - token Debot: https://app.debot.ai/token/solana/GURDk6ek4cTUfEqwaw1dxKc2LDRUW2VyNmpz1W9Ximgn
+- **[reject 57.8]** · GNOCCHI · @Dex_creator1 · 2026-12-06T15:42:52Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 9.7p
+  - bài X: https://x.com/Dex_creator1/status/2129602484096348315
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Dex_creator1 · 2026-12-06T15:42:52Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 9.7p
+  - bài X: https://x.com/Dex_creator1/status/2129602484096348315
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 57.8]** · GNOCCHI · @Dex_creator1 · 2026-12-06T15:42:05Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 8.9p
+  - bài X: https://x.com/Dex_creator1/status/2129602283004662211
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Dex_creator1 · 2026-12-06T15:42:05Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 8.9p
+  - bài X: https://x.com/Dex_creator1/status/2129602283004662211
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 57.8]** · GNOCCHI · @Dex_creator1 · 2026-12-06T15:38:39Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 5.5p
+  - bài X: https://x.com/Dex_creator1/status/2129601422496788972
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Dex_creator1 · 2026-12-06T15:38:39Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 5.5p
+  - bài X: https://x.com/Dex_creator1/status/2129601422496788972
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 61.0]** · Shill · @RelayVanguardX · 2026-12-06T15:38:33Z — MC $8.9K, LP $0, tuổi mint 537.0p, delay 477.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129601397654266006
+  - token Debot: https://app.debot.ai/token/solana/B765qDxhJ2CLYP9atQaQYdSKLWDtS6XVixv4Pfj52Q4t
+- **[reject 66.7]** · Shill · @RelayVanguardX · 2026-12-06T15:38:33Z — MC $16.7K, LP $0, tuổi mint 540.1p, delay 477.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129601397654266006
+  - token Debot: https://app.debot.ai/token/solana/B765qDxhJ2CLYP9atQaQYdSKLWDtS6XVixv4Pfj52Q4t
+- **[reject 57.8]** · GNOCCHI · @Dex_trader0 · 2026-12-06T15:38:21Z — MC $30.8K, LP $11.1K, tuổi mint 66.4p, delay 5.2p
+  - bài X: https://x.com/Dex_trader0/status/2129601345334481147
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 58.3]** · GNOCCHI · @Dex_trader0 · 2026-12-06T15:38:21Z — MC $-209470, LP $-45802, tuổi mint 69.5p, delay 5.2p
+  - bài X: https://x.com/Dex_trader0/status/2129601345334481147
+  - token Debot: https://app.debot.ai/token/solana/7yvWTmLJjV7UXqaAK3csGYVAwNJj3LrZBU86Qk1Wpump
+- **[reject 34.4]** · UNKN · @RelayVanguardX · 2026-12-06T15:36:55Z — MC $1.4K, LP $20.6K, tuổi mint 1213.6p, delay 1152.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129600984985038870
+  - token Debot: https://app.debot.ai/token/solana/H2xZNz84xkWYzJFpijvdpcekT27B3j2rVBmcqmVTBAGS
+- **[reject 32.8]** · UNKN · @RelayVanguardX · 2026-12-06T15:36:55Z — MC $321.0K, LP $3.2K, tuổi mint 1216.8p, delay 1152.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129600984985038870
+  - token Debot: https://app.debot.ai/token/solana/H2xZNz84xkWYzJFpijvdpcekT27B3j2rVBmcqmVTBAGS
+- **[reject 62.2]** · Clavicular · @Gutta_sol · 2026-12-06T15:36:09Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 31.1p
+  - bài X: https://x.com/Gutta_sol/status/2129600790025441664
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Gutta_sol · 2026-12-06T15:36:09Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 31.1p
+  - bài X: https://x.com/Gutta_sol/status/2129600790025441664
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.0]** · GEP · @RelayVanguardX · 2026-12-06T15:35:05Z — MC $9, LP $24.0K, tuổi mint 953.4p, delay 890.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129600524467175741
+  - token Debot: https://app.debot.ai/token/solana/7MCgTZTZzFg9SoBy566UfWE32r94sNQ79ML3oJuKpump
+- **[reject 57.0]** · GEP · @RelayVanguardX · 2026-12-06T15:35:05Z — MC $0, LP $0, tuổi mint 956.5p, delay 890.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129600524467175741
+  - token Debot: https://app.debot.ai/token/solana/7MCgTZTZzFg9SoBy566UfWE32r94sNQ79ML3oJuKpump
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:33:25Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 28.3p
+  - bài X: https://x.com/Dex_trader0/status/2129600104185417973
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:33:25Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 28.3p
+  - bài X: https://x.com/Dex_trader0/status/2129600104185417973
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 66.7]** · Satmaxxing · @RelayVanguardX · 2026-12-06T15:33:16Z — MC $2.9K, LP $0, tuổi mint 68.0p, delay 3.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129600064934859189
+  - token Debot: https://app.debot.ai/token/solana/CRdHQxxC76XgtcD2wF5WPwormMgdLBrn2LijrzaGpump
+- **[reject 64.3]** · Satmaxxing · @RelayVanguardX · 2026-12-06T15:33:16Z — MC $0, LP $0, tuổi mint 71.1p, delay 3.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129600064934859189
+  - token Debot: https://app.debot.ai/token/solana/CRdHQxxC76XgtcD2wF5WPwormMgdLBrn2LijrzaGpump
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:31:50Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 26.7p
+  - bài X: https://x.com/Dex_trader0/status/2129599703708770409
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:31:50Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 26.7p
+  - bài X: https://x.com/Dex_trader0/status/2129599703708770409
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:30:49Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 25.7p
+  - bài X: https://x.com/Kim_chi056/status/2129599451258135035
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:30:49Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 25.7p
+  - bài X: https://x.com/Kim_chi056/status/2129599451258135035
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:30:05Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 25.0p
+  - bài X: https://x.com/Dex_trader0/status/2129599264590553339
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:30:05Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 25.0p
+  - bài X: https://x.com/Dex_trader0/status/2129599264590553339
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 68.3]** · Speter · @RelayVanguardX · 2026-12-06T15:29:45Z — MC $44.3K, LP $12.9K, tuổi mint 3334.1p, delay 3266.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129599181476200511
+  - token Debot: https://app.debot.ai/token/solana/FirtzLWYUwoSPMZ5MQsSFfggzpH2vWD6KMwryV69pump
+- **[reject 70.0]** · Speter · @RelayVanguardX · 2026-12-06T15:29:45Z — MC $-74681, LP $-15127, tuổi mint 3337.2p, delay 3266.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129599181476200511
+  - token Debot: https://app.debot.ai/token/solana/FirtzLWYUwoSPMZ5MQsSFfggzpH2vWD6KMwryV69pump
+- **[reject 50.0]** · Fisch · @lord_of_sol9 · 2026-12-06T15:28:43Z — MC $3.8K, LP $1, tuổi mint 82.0p, delay 11.1p
+  - bài X: https://x.com/lord_of_sol9/status/2129598921680789978
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.0]** · Fisch · @lord_of_sol9 · 2026-12-06T15:28:43Z — MC $0, LP $0, tuổi mint 85.1p, delay 11.1p
+  - bài X: https://x.com/lord_of_sol9/status/2129598921680789978
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.8]** · BUNKERS · @RelayVanguardX · 2026-12-06T15:28:06Z — MC $1.9K, LP $0, tuổi mint 76.4p, delay 6.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129598766487625939
+  - token Debot: https://app.debot.ai/token/solana/67hY6Q24XwKcZxY3dnTNyCRnHJVzkJqCk8fYGxEHpump
+- **[reject 50.8]** · BUNKERS · @RelayVanguardX · 2026-12-06T15:28:06Z — MC $0, LP $0, tuổi mint 79.5p, delay 6.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129598766487625939
+  - token Debot: https://app.debot.ai/token/solana/67hY6Q24XwKcZxY3dnTNyCRnHJVzkJqCk8fYGxEHpump
+- **[reject 50.0]** · Fisch · @Dex_trader0 · 2026-12-06T15:28:06Z — MC $3.8K, LP $1, tuổi mint 82.0p, delay 10.5p
+  - bài X: https://x.com/Dex_trader0/status/2129598765149393329
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.0]** · Fisch · @Dex_trader0 · 2026-12-06T15:28:06Z — MC $0, LP $0, tuổi mint 85.1p, delay 10.5p
+  - bài X: https://x.com/Dex_trader0/status/2129598765149393329
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.0]** · Fisch · @lord_of_sol9 · 2026-12-06T15:27:10Z — MC $3.8K, LP $1, tuổi mint 82.0p, delay 9.6p
+  - bài X: https://x.com/lord_of_sol9/status/2129598532139012225
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.0]** · Fisch · @lord_of_sol9 · 2026-12-06T15:27:10Z — MC $0, LP $0, tuổi mint 85.1p, delay 9.6p
+  - bài X: https://x.com/lord_of_sol9/status/2129598532139012225
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.0]** · Fisch · @Dex_trader0 · 2026-12-06T15:26:16Z — MC $3.8K, LP $1, tuổi mint 82.0p, delay 8.7p
+  - bài X: https://x.com/Dex_trader0/status/2129598305814421687
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 50.0]** · Fisch · @Dex_trader0 · 2026-12-06T15:26:16Z — MC $0, LP $0, tuổi mint 85.1p, delay 8.7p
+  - bài X: https://x.com/Dex_trader0/status/2129598305814421687
+  - token Debot: https://app.debot.ai/token/solana/5Lc1jGP9kEsUjsNJuM4aWexepP8rgQ1oqceN8dQUgDHQ
+- **[reject 57.0]** · QTC · @RelayVanguardX · 2026-12-06T15:24:41Z — MC $1.3K, LP $1.3K, tuổi mint 80.2p, delay 7.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129597908055953483
+  - token Debot: https://app.debot.ai/token/solana/5qPwtG9ott27cCrihw2Z4oFe427q7rMQEVLiXfjKpump
+- **[reject 57.0]** · QTC · @RelayVanguardX · 2026-12-06T15:24:41Z — MC $0, LP $0, tuổi mint 83.4p, delay 7.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129597908055953483
+  - token Debot: https://app.debot.ai/token/solana/5qPwtG9ott27cCrihw2Z4oFe427q7rMQEVLiXfjKpump
+- **[reject 62.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:23:20Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 18.2p
+  - bài X: https://x.com/Kim_chi056/status/2129597565184438329
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:23:20Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 18.2p
+  - bài X: https://x.com/Kim_chi056/status/2129597565184438329
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:22:45Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 17.6p
+  - bài X: https://x.com/Dex_trader0/status/2129597421084876949
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:22:45Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 17.6p
+  - bài X: https://x.com/Dex_trader0/status/2129597421084876949
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:22:41Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 17.6p
+  - bài X: https://x.com/Kim_chi056/status/2129597402935861725
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:22:41Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 17.6p
+  - bài X: https://x.com/Kim_chi056/status/2129597402935861725
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 68.9]** · Orion · @Kim_chi056 · 2026-12-06T15:21:53Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 88.2p
+  - bài X: https://x.com/Kim_chi056/status/2129597200267137462
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Kim_chi056 · 2026-12-06T15:21:53Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 88.2p
+  - bài X: https://x.com/Kim_chi056/status/2129597200267137462
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:20:45Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 15.7p
+  - bài X: https://x.com/Dex_trader0/status/2129596915822317982
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:20:45Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 15.7p
+  - bài X: https://x.com/Dex_trader0/status/2129596915822317982
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:19:58Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 14.9p
+  - bài X: https://x.com/Kim_chi056/status/2129596717083381896
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:19:58Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 14.9p
+  - bài X: https://x.com/Kim_chi056/status/2129596717083381896
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:19:20Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 14.2p
+  - bài X: https://x.com/Kim_chi056/status/2129596558412743028
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Kim_chi056 · 2026-12-06T15:19:20Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 14.2p
+  - bài X: https://x.com/Kim_chi056/status/2129596558412743028
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 68.9]** · Orion · @Dex_creator1 · 2026-12-06T15:19:03Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 85.3p
+  - bài X: https://x.com/Dex_creator1/status/2129596488376312260
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Dex_creator1 · 2026-12-06T15:19:03Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 85.3p
+  - bài X: https://x.com/Dex_creator1/status/2129596488376312260
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:17:37Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 12.5p
+  - bài X: https://x.com/Dex_trader0/status/2129596127238390256
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:17:37Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 12.5p
+  - bài X: https://x.com/Dex_trader0/status/2129596127238390256
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 62.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:16:08Z — MC $85.2K, LP $29.3K, tuổi mint 94.4p, delay 11.0p
+  - bài X: https://x.com/Dex_trader0/status/2129595756268937321
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 57.2]** · Clavicular · @Dex_trader0 · 2026-12-06T15:16:08Z — MC $-502449, LP $-79069, tuổi mint 97.5p, delay 11.0p
+  - bài X: https://x.com/Dex_trader0/status/2129595756268937321
+  - token Debot: https://app.debot.ai/token/solana/GAWeYM4GnXRam7onRPD6R3ReoQz6S88Prt99YwNWpump
+- **[reject 68.9]** · Orion · @diablotrencher · 2026-12-06T15:11:56Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 78.2p
+  - bài X: https://x.com/diablotrencher/status/2129594697932820659
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @diablotrencher · 2026-12-06T15:11:56Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 78.2p
+  - bài X: https://x.com/diablotrencher/status/2129594697932820659
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 57.1]** · STRKMARKET · @RelayVanguardX · 2026-12-06T15:09:21Z — MC $7.6K, LP $0, tuổi mint 140.9p, delay 52.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129594049376166237
+  - token Debot: https://app.debot.ai/token/solana/jp6VePbmeRvcY2NfUxGBuddidTbH8MMWvtBdo1Mstrk
+- **[reject 57.1]** · STRKMARKET · @RelayVanguardX · 2026-12-06T15:09:21Z — MC $13.9K, LP $0, tuổi mint 144.0p, delay 52.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129594049376166237
+  - token Debot: https://app.debot.ai/token/solana/jp6VePbmeRvcY2NfUxGBuddidTbH8MMWvtBdo1Mstrk
+- **[reject 28.4]** · SPCAT · @RelayVanguardX · 2026-12-06T15:05:57Z — MC $23.8K, LP $0, tuổi mint 5603.0p, delay 5511.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129593192228311543
+  - token Debot: https://app.debot.ai/token/solana/C7BBFC3jDRVqd6CHK2bSujzZKxhwB16xhqFKU2Erz6zC
+- **[reject 28.4]** · SPCAT · @RelayVanguardX · 2026-12-06T15:05:57Z — MC $0, LP $0, tuổi mint 5606.1p, delay 5511.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129593192228311543
+  - token Debot: https://app.debot.ai/token/solana/C7BBFC3jDRVqd6CHK2bSujzZKxhwB16xhqFKU2Erz6zC
+- **[reject 50.0]** · Clavicular · @Dex_trader0 · 2026-12-06T15:04:29Z — MC $4.4K, LP $1, tuổi mint 102.8p, delay 7.7p
+  - bài X: https://x.com/Dex_trader0/status/2129592824479744087
+  - token Debot: https://app.debot.ai/token/solana/7PXv3SEeDpzwxWhkB7wEHzk5NJ8CfuWkqa3fKwzB1sXL
+- **[reject 50.0]** · Clavicular · @Dex_trader0 · 2026-12-06T15:04:29Z — MC $0, LP $0, tuổi mint 105.9p, delay 7.7p
+  - bài X: https://x.com/Dex_trader0/status/2129592824479744087
+  - token Debot: https://app.debot.ai/token/solana/7PXv3SEeDpzwxWhkB7wEHzk5NJ8CfuWkqa3fKwzB1sXL
+- **[reject 56.7]** · FALCON · @RelayVanguardX · 2026-12-06T15:04:21Z — MC $22.3K, LP $10.1K, tuổi mint 2837.9p, delay 2744.3p
+  - bài X: https://x.com/RelayVanguardX/status/2129592789663133767
+  - token Debot: https://app.debot.ai/token/solana/3JpsrHbm6VXMLfqctxeRp65JULFVyjYXJB1Zxcq8pump
+- **[reject 54.7]** · FALCON · @RelayVanguardX · 2026-12-06T15:04:21Z — MC $0, LP $0, tuổi mint 2841.1p, delay 2744.3p
+  - bài X: https://x.com/RelayVanguardX/status/2129592789663133767
+  - token Debot: https://app.debot.ai/token/solana/3JpsrHbm6VXMLfqctxeRp65JULFVyjYXJB1Zxcq8pump
+- **[reject 68.9]** · Orion · @memesniper14 · 2026-12-06T15:04:01Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 70.3p
+  - bài X: https://x.com/memesniper14/status/2129592705290493970
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @memesniper14 · 2026-12-06T15:04:01Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 70.3p
+  - bài X: https://x.com/memesniper14/status/2129592705290493970
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 50.0]** · Clavicular · @Dex_trader0 · 2026-12-06T15:03:07Z — MC $4.4K, LP $1, tuổi mint 102.8p, delay 6.3p
+  - bài X: https://x.com/Dex_trader0/status/2129592478886162891
+  - token Debot: https://app.debot.ai/token/solana/7PXv3SEeDpzwxWhkB7wEHzk5NJ8CfuWkqa3fKwzB1sXL
+- **[reject 50.0]** · Clavicular · @Dex_trader0 · 2026-12-06T15:03:07Z — MC $0, LP $0, tuổi mint 105.9p, delay 6.3p
+  - bài X: https://x.com/Dex_trader0/status/2129592478886162891
+  - token Debot: https://app.debot.ai/token/solana/7PXv3SEeDpzwxWhkB7wEHzk5NJ8CfuWkqa3fKwzB1sXL
+- **[reject 68.9]** · Orion · @diablotrencher · 2026-12-06T15:02:03Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 68.3p
+  - bài X: https://x.com/diablotrencher/status/2129592209942933633
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @diablotrencher · 2026-12-06T15:02:03Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 68.3p
+  - bài X: https://x.com/diablotrencher/status/2129592209942933633
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @diablotrencher · 2026-12-06T15:01:54Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 68.2p
+  - bài X: https://x.com/diablotrencher/status/2129592174568435899
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @diablotrencher · 2026-12-06T15:01:54Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 68.2p
+  - bài X: https://x.com/diablotrencher/status/2129592174568435899
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @diablotrencher · 2026-12-06T15:01:40Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 67.9p
+  - bài X: https://x.com/diablotrencher/status/2129592115755892813
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @diablotrencher · 2026-12-06T15:01:40Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 67.9p
+  - bài X: https://x.com/diablotrencher/status/2129592115755892813
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @diablotrencher · 2026-12-06T15:01:36Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 67.9p
+  - bài X: https://x.com/diablotrencher/status/2129592095497470204
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @diablotrencher · 2026-12-06T15:01:36Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 67.9p
+  - bài X: https://x.com/diablotrencher/status/2129592095497470204
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @memesniper14 · 2026-12-06T14:58:23Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 64.7p
+  - bài X: https://x.com/memesniper14/status/2129591288936972450
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @memesniper14 · 2026-12-06T14:58:23Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 64.7p
+  - bài X: https://x.com/memesniper14/status/2129591288936972450
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 58.1]** · TOWL · @Kim_chi056 · 2026-12-06T14:56:37Z — MC $2.6K, LP $2.3K, tuổi mint 109.4p, delay 6.4p
+  - bài X: https://x.com/Kim_chi056/status/2129590840876282304
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 56.1]** · TOWL · @Kim_chi056 · 2026-12-06T14:56:37Z — MC $-364, LP $-317, tuổi mint 112.6p, delay 6.4p
+  - bài X: https://x.com/Kim_chi056/status/2129590840876282304
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 58.1]** · TOWL · @Dex_trader0 · 2026-12-06T14:56:07Z — MC $2.6K, LP $2.3K, tuổi mint 109.4p, delay 5.9p
+  - bài X: https://x.com/Dex_trader0/status/2129590717630607747
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 56.1]** · TOWL · @Dex_trader0 · 2026-12-06T14:56:07Z — MC $-364, LP $-317, tuổi mint 112.6p, delay 5.9p
+  - bài X: https://x.com/Dex_trader0/status/2129590717630607747
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 58.1]** · TOWL · @Kim_chi056 · 2026-12-06T14:54:45Z — MC $2.6K, LP $2.3K, tuổi mint 109.4p, delay 4.6p
+  - bài X: https://x.com/Kim_chi056/status/2129590372238045614
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 56.1]** · TOWL · @Kim_chi056 · 2026-12-06T14:54:45Z — MC $-364, LP $-317, tuổi mint 112.6p, delay 4.6p
+  - bài X: https://x.com/Kim_chi056/status/2129590372238045614
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 58.1]** · TOWL · @Dex_trader0 · 2026-12-06T14:54:14Z — MC $2.6K, LP $2.3K, tuổi mint 109.4p, delay 4.0p
+  - bài X: https://x.com/Dex_trader0/status/2129590243745476821
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 56.1]** · TOWL · @Dex_trader0 · 2026-12-06T14:54:14Z — MC $-364, LP $-317, tuổi mint 112.6p, delay 4.0p
+  - bài X: https://x.com/Dex_trader0/status/2129590243745476821
+  - token Debot: https://app.debot.ai/token/solana/E3rsobwwG2KPNb2byVju4QFKmAJicCeCyLFECfrppump
+- **[reject 68.9]** · Orion · @Dex_trader0 · 2026-12-06T14:51:36Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 57.9p
+  - bài X: https://x.com/Dex_trader0/status/2129589579728433428
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Dex_trader0 · 2026-12-06T14:51:36Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 57.9p
+  - bài X: https://x.com/Dex_trader0/status/2129589579728433428
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @Dex_trader0 · 2026-12-06T14:50:46Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 57.0p
+  - bài X: https://x.com/Dex_trader0/status/2129589369296363661
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Dex_trader0 · 2026-12-06T14:50:46Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 57.0p
+  - bài X: https://x.com/Dex_trader0/status/2129589369296363661
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @Dex_trader0 · 2026-12-06T14:50:20Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 56.6p
+  - bài X: https://x.com/Dex_trader0/status/2129589263746646296
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Dex_trader0 · 2026-12-06T14:50:20Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 56.6p
+  - bài X: https://x.com/Dex_trader0/status/2129589263746646296
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.9]** · Orion · @Dex_trader0 · 2026-12-06T14:49:22Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 55.6p
+  - bài X: https://x.com/Dex_trader0/status/2129589019855999096
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Dex_trader0 · 2026-12-06T14:49:22Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 55.6p
+  - bài X: https://x.com/Dex_trader0/status/2129589019855999096
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 57.8]** · Jesus · @RelayVanguardX · 2026-12-06T14:48:46Z — MC $177.3K, LP $47.2K, tuổi mint 3844.6p, delay 3735.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129588868215181363
+  - token Debot: https://app.debot.ai/token/solana/4nudep46jxo3zfFX17dtVGDSrw2PGGHuVioxXLbypump
+- **[reject 57.8]** · Jesus · @RelayVanguardX · 2026-12-06T14:48:46Z — MC $-5924, LP $-809, tuổi mint 3847.8p, delay 3735.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129588868215181363
+  - token Debot: https://app.debot.ai/token/solana/4nudep46jxo3zfFX17dtVGDSrw2PGGHuVioxXLbypump
+- **[reject 56.4]** · PQSB · @A33on_ · 2026-12-06T14:48:22Z — MC $1.3K, LP $1.4K, tuổi mint 174.4p, delay 63.2p
+  - bài X: https://x.com/A33on_/status/2129588765089796408
+  - token Debot: https://app.debot.ai/token/solana/HgxcLkijvfGmUzinUiLUWLGKSF85zXmazztftC92pump
+- **[reject 56.4]** · PQSB · @A33on_ · 2026-12-06T14:48:22Z — MC $0, LP $0, tuổi mint 177.6p, delay 63.2p
+  - bài X: https://x.com/A33on_/status/2129588765089796408
+  - token Debot: https://app.debot.ai/token/solana/HgxcLkijvfGmUzinUiLUWLGKSF85zXmazztftC92pump
+- **[reject 57.0]** · SUNBLEP · @Gutta_sol · 2026-12-06T14:48:16Z — MC $1.4K, LP $1.5K, tuổi mint 146.7p, delay 37.0p
+  - bài X: https://x.com/Gutta_sol/status/2129588740414742886
+  - token Debot: https://app.debot.ai/token/solana/FXheY2ZC7NPhqqjaek6GjMUFaXutDgtq1Qmgv5hpump
+- **[reject 57.0]** · SUNBLEP · @Gutta_sol · 2026-12-06T14:48:16Z — MC $0, LP $0, tuổi mint 149.9p, delay 37.0p
+  - bài X: https://x.com/Gutta_sol/status/2129588740414742886
+  - token Debot: https://app.debot.ai/token/solana/FXheY2ZC7NPhqqjaek6GjMUFaXutDgtq1Qmgv5hpump
+- **[reject 55.8]** · Mjolnir · @Dex_trader0 · 2026-12-06T14:47:01Z — MC $5.8K, LP $1, tuổi mint 120.2p, delay 7.5p
+  - bài X: https://x.com/Dex_trader0/status/2129588426962071861
+  - token Debot: https://app.debot.ai/token/solana/APMpbHa8xtd2Sr7La56bdUvugeTdVZp4MUBVwNCqpump
+- **[reject 55.8]** · Mjolnir · @Dex_trader0 · 2026-12-06T14:47:01Z — MC $0, LP $0, tuổi mint 123.3p, delay 7.5p
+  - bài X: https://x.com/Dex_trader0/status/2129588426962071861
+  - token Debot: https://app.debot.ai/token/solana/APMpbHa8xtd2Sr7La56bdUvugeTdVZp4MUBVwNCqpump
+- **[reject 59.3]** · ACRUX · @RelayVanguardX · 2026-12-06T14:43:28Z — MC $50.8K, LP $12.9K, tuổi mint 27337.8p, delay 27223.3p
+  - bài X: https://x.com/RelayVanguardX/status/2129587535261089795
+  - token Debot: https://app.debot.ai/token/solana/7Evw4uxTxLGGEFEvXLUNYyc1J7PnFk9EYwTUFagARUX
+- **[reject 59.3]** · ACRUX · @RelayVanguardX · 2026-12-06T14:43:28Z — MC $0, LP $0, tuổi mint 27341.0p, delay 27223.3p
+  - bài X: https://x.com/RelayVanguardX/status/2129587535261089795
+  - token Debot: https://app.debot.ai/token/solana/7Evw4uxTxLGGEFEvXLUNYyc1J7PnFk9EYwTUFagARUX
+- **[reject 57.0]** · SUNBLEP · @Gutta_sol · 2026-12-06T14:42:51Z — MC $1.4K, LP $1.5K, tuổi mint 146.7p, delay 31.6p
+  - bài X: https://x.com/Gutta_sol/status/2129587378243178926
+  - token Debot: https://app.debot.ai/token/solana/FXheY2ZC7NPhqqjaek6GjMUFaXutDgtq1Qmgv5hpump
+- **[reject 57.0]** · SUNBLEP · @Gutta_sol · 2026-12-06T14:42:51Z — MC $0, LP $0, tuổi mint 149.9p, delay 31.6p
+  - bài X: https://x.com/Gutta_sol/status/2129587378243178926
+  - token Debot: https://app.debot.ai/token/solana/FXheY2ZC7NPhqqjaek6GjMUFaXutDgtq1Qmgv5hpump
+- **[reject 61.0]** · Banana · @Kim_chi056 · 2026-12-06T14:42:41Z — MC $1.7K, LP $1.6K, tuổi mint 228.6p, delay 111.5p
+  - bài X: https://x.com/Kim_chi056/status/2129587334975041547
+  - token Debot: https://app.debot.ai/token/solana/7Feem5zEhWhPeW1eTYZBVe8fJmVUqkM9j4pvQUURRDS6
+- **[reject 62.8]** · Banana · @Kim_chi056 · 2026-12-06T14:42:41Z — MC $0, LP $0, tuổi mint 231.7p, delay 111.5p
+  - bài X: https://x.com/Kim_chi056/status/2129587334975041547
+  - token Debot: https://app.debot.ai/token/solana/7Feem5zEhWhPeW1eTYZBVe8fJmVUqkM9j4pvQUURRDS6
+- **[reject 61.0]** · Banana · @lord_of_sol9 · 2026-12-06T14:41:53Z — MC $1.7K, LP $1.6K, tuổi mint 228.6p, delay 110.7p
+  - bài X: https://x.com/lord_of_sol9/status/2129587133757395338
+  - token Debot: https://app.debot.ai/token/solana/7Feem5zEhWhPeW1eTYZBVe8fJmVUqkM9j4pvQUURRDS6
+- **[reject 62.8]** · Banana · @lord_of_sol9 · 2026-12-06T14:41:53Z — MC $0, LP $0, tuổi mint 231.7p, delay 110.7p
+  - bài X: https://x.com/lord_of_sol9/status/2129587133757395338
+  - token Debot: https://app.debot.ai/token/solana/7Feem5zEhWhPeW1eTYZBVe8fJmVUqkM9j4pvQUURRDS6
+- **[reject 61.0]** · Banana · @Kim_chi056 · 2026-12-06T14:41:44Z — MC $1.7K, LP $1.6K, tuổi mint 228.6p, delay 110.6p
+  - bài X: https://x.com/Kim_chi056/status/2129587098391134477
+  - token Debot: https://app.debot.ai/token/solana/7Feem5zEhWhPeW1eTYZBVe8fJmVUqkM9j4pvQUURRDS6
+- **[reject 62.8]** · Banana · @Kim_chi056 · 2026-12-06T14:41:44Z — MC $0, LP $0, tuổi mint 231.7p, delay 110.6p
+  - bài X: https://x.com/Kim_chi056/status/2129587098391134477
+  - token Debot: https://app.debot.ai/token/solana/7Feem5zEhWhPeW1eTYZBVe8fJmVUqkM9j4pvQUURRDS6
+- **[reject 61.0]** · Banana · @lord_of_sol9 · 2026-12-06T14:41:17Z — MC $1.7K, LP $1.6K, tuổi mint 228.6p, delay 110.1p
+  - bài X: https://x.com/lord_of_sol9/status/2129586985484595242
+  - token Debot: https://app.debot.ai/token/solana/7Feem5zEhWhPeW1eTYZBVe8fJmVUqkM9j4pvQUURRDS6
+- **[reject 62.8]** · Banana · @lord_of_sol9 · 2026-12-06T14:41:17Z — MC $0, LP $0, tuổi mint 231.7p, delay 110.1p
+  - bài X: https://x.com/lord_of_sol9/status/2129586985484595242
+  - token Debot: https://app.debot.ai/token/solana/7Feem5zEhWhPeW1eTYZBVe8fJmVUqkM9j4pvQUURRDS6
+- **[reject 68.3]** · POOPALOT · @Kim_chi056 · 2026-12-06T14:41:00Z — MC $3.0K, LP $0, tuổi mint 142.5p, delay 23.8p
+  - bài X: https://x.com/Kim_chi056/status/2129586911098372152
+  - token Debot: https://app.debot.ai/token/solana/71RnjNJ6bu897qTgNpg4byKc6uTxLXwwiz264yuhXv4B
+- **[reject 64.3]** · POOPALOT · @Kim_chi056 · 2026-12-06T14:41:00Z — MC $0, LP $0, tuổi mint 145.7p, delay 23.8p
+  - bài X: https://x.com/Kim_chi056/status/2129586911098372152
+  - token Debot: https://app.debot.ai/token/solana/71RnjNJ6bu897qTgNpg4byKc6uTxLXwwiz264yuhXv4B
+- **[reject 61.0]** · Banana · @Dex_trader0 · 2026-12-06T14:40:58Z — MC $1.7K, LP $1.6K, tuổi mint 228.6p, delay 109.8p
+  - bài X: https://x.com/Dex_trader0/status/2129586904257405194
+  - token Debot: https://app.debot.ai/token/solana/7Feem5zEhWhPeW1eTYZBVe8fJmVUqkM9j4pvQUURRDS6
+- **[reject 62.8]** · Banana · @Dex_trader0 · 2026-12-06T14:40:58Z — MC $0, LP $0, tuổi mint 231.7p, delay 109.8p
+  - bài X: https://x.com/Dex_trader0/status/2129586904257405194
+  - token Debot: https://app.debot.ai/token/solana/7Feem5zEhWhPeW1eTYZBVe8fJmVUqkM9j4pvQUURRDS6
+- **[reject 59.3]** · Orion · @Dex_trader0 · 2026-12-06T14:40:58Z — MC $1.4K, LP $1.5K, tuổi mint 154.5p, delay 35.8p
+  - bài X: https://x.com/Dex_trader0/status/2129586903527666170
+  - token Debot: https://app.debot.ai/token/solana/5tKa8eRJwZGdjjYV9z3X7yETyARwNF37iw8xqMwFpump
+- **[reject 61.0]** · Orion · @Dex_trader0 · 2026-12-06T14:40:58Z — MC $0, LP $0, tuổi mint 157.7p, delay 35.8p
+  - bài X: https://x.com/Dex_trader0/status/2129586903527666170
+  - token Debot: https://app.debot.ai/token/solana/5tKa8eRJwZGdjjYV9z3X7yETyARwNF37iw8xqMwFpump
+- **[reject 61.0]** · Banana · @Dex_trader0 · 2026-12-06T14:38:38Z — MC $1.7K, LP $1.6K, tuổi mint 228.6p, delay 107.5p
+  - bài X: https://x.com/Dex_trader0/status/2129586316899717609
+  - token Debot: https://app.debot.ai/token/solana/7Feem5zEhWhPeW1eTYZBVe8fJmVUqkM9j4pvQUURRDS6
+- **[reject 62.8]** · Banana · @Dex_trader0 · 2026-12-06T14:38:38Z — MC $0, LP $0, tuổi mint 231.7p, delay 107.5p
+  - bài X: https://x.com/Dex_trader0/status/2129586316899717609
+  - token Debot: https://app.debot.ai/token/solana/7Feem5zEhWhPeW1eTYZBVe8fJmVUqkM9j4pvQUURRDS6
+- **[reject 57.0]** · SUNBLEP · @RelayVanguardX · 2026-12-06T14:38:05Z — MC $1.4K, LP $1.5K, tuổi mint 146.7p, delay 26.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129586179888586851
+  - token Debot: https://app.debot.ai/token/solana/FXheY2ZC7NPhqqjaek6GjMUFaXutDgtq1Qmgv5hpump
+- **[reject 57.0]** · SUNBLEP · @RelayVanguardX · 2026-12-06T14:38:05Z — MC $0, LP $0, tuổi mint 149.9p, delay 26.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129586179888586851
+  - token Debot: https://app.debot.ai/token/solana/FXheY2ZC7NPhqqjaek6GjMUFaXutDgtq1Qmgv5hpump
+- **[reject 39.5]** · FLIPIF · @RelayVanguardX · 2026-12-06T14:36:15Z — MC $124.1K, LP $22.7K, tuổi mint 36386.1p, delay 36264.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129585719442362587
+  - token Debot: https://app.debot.ai/token/solana/5jLj1jr2BtTBL8czd6xdpYoFkEqyG89W3bz5Jq6Mpump
+- **[reject 39.5]** · FLIPIF · @RelayVanguardX · 2026-12-06T14:36:15Z — MC $0, LP $0, tuổi mint 36389.3p, delay 36264.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129585719442362587
+  - token Debot: https://app.debot.ai/token/solana/5jLj1jr2BtTBL8czd6xdpYoFkEqyG89W3bz5Jq6Mpump
+- **[reject 32.1]** · QCG · @RelayVanguardX · 2026-12-06T14:34:40Z — MC $22.2K, LP $11.4K, tuổi mint 4159.4p, delay 4036.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129585320270413828
+  - token Debot: https://app.debot.ai/token/solana/7WbTdX5VFjLTy1AynDoMPTryeTo94hovXxkBitghpump
+- **[reject 32.1]** · QCG · @RelayVanguardX · 2026-12-06T14:34:40Z — MC $0, LP $0, tuổi mint 4162.5p, delay 4036.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129585320270413828
+  - token Debot: https://app.debot.ai/token/solana/7WbTdX5VFjLTy1AynDoMPTryeTo94hovXxkBitghpump
+- **[reject 65.0]** · Grinch · @RelayVanguardX · 2026-12-06T14:31:12Z — MC $34.9K, LP $11.4K, tuổi mint 7784.2p, delay 7657.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129584445388906606
+  - token Debot: https://app.debot.ai/token/solana/ANsAMz6DySYCU9wa1jr4iaUjybDPEkY441BGhTWRpump
+- **[reject 68.9]** · Grinch · @RelayVanguardX · 2026-12-06T14:31:12Z — MC $27.5K, LP $4.8K, tuổi mint 7787.4p, delay 7657.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129584445388906606
+  - token Debot: https://app.debot.ai/token/solana/ANsAMz6DySYCU9wa1jr4iaUjybDPEkY441BGhTWRpump
+- **[reject 52.3]** · Robert · @Vexon_09 · 2026-12-06T14:31:09Z — MC $2.2K, LP $0, tuổi mint 135.5p, delay 6.9p
+  - bài X: https://x.com/Vexon_09/status/2129584435372626150
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Vexon_09 · 2026-12-06T14:31:09Z — MC $0, LP $0, tuổi mint 138.7p, delay 6.9p
+  - bài X: https://x.com/Vexon_09/status/2129584435372626150
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Dex_trader0 · 2026-12-06T14:30:33Z — MC $2.2K, LP $0, tuổi mint 135.5p, delay 6.3p
+  - bài X: https://x.com/Dex_trader0/status/2129584281211031617
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Dex_trader0 · 2026-12-06T14:30:33Z — MC $0, LP $0, tuổi mint 138.7p, delay 6.3p
+  - bài X: https://x.com/Dex_trader0/status/2129584281211031617
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Kim_chi056 · 2026-12-06T14:29:36Z — MC $2.2K, LP $0, tuổi mint 135.5p, delay 5.4p
+  - bài X: https://x.com/Kim_chi056/status/2129584043314360476
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Kim_chi056 · 2026-12-06T14:29:36Z — MC $0, LP $0, tuổi mint 138.7p, delay 5.4p
+  - bài X: https://x.com/Kim_chi056/status/2129584043314360476
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Vexon_09 · 2026-12-06T14:29:28Z — MC $2.2K, LP $0, tuổi mint 135.5p, delay 5.2p
+  - bài X: https://x.com/Vexon_09/status/2129584010489745857
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Vexon_09 · 2026-12-06T14:29:28Z — MC $0, LP $0, tuổi mint 138.7p, delay 5.2p
+  - bài X: https://x.com/Vexon_09/status/2129584010489745857
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 46.5]** · HIGH · @RelayVanguardX · 2026-12-06T14:29:24Z — MC $138.4K, LP $27.6K, tuổi mint 47489.1p, delay 47360.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129583993351762218
+  - token Debot: https://app.debot.ai/token/solana/7ymF66Z6VhgNiwadtVhjTtT6U7iQRpSxeiRrhfufhigh
+- **[reject 46.1]** · HIGH · @RelayVanguardX · 2026-12-06T14:29:24Z — MC $24.3K, LP $5.1K, tuổi mint 47492.2p, delay 47360.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129583993351762218
+  - token Debot: https://app.debot.ai/token/solana/7ymF66Z6VhgNiwadtVhjTtT6U7iQRpSxeiRrhfufhigh
+- **[reject 56.4]** · BNUT · @Gutta_sol · 2026-12-06T14:29:16Z — MC $1.4K, LP $1.4K, tuổi mint 150.6p, delay 20.1p
+  - bài X: https://x.com/Gutta_sol/status/2129583960422330578
+  - token Debot: https://app.debot.ai/token/solana/8AhqLbqkZwTdk4FhDtc4hME1nSxT3waXC6bdnH7tpump
+- **[reject 56.4]** · BNUT · @Gutta_sol · 2026-12-06T14:29:16Z — MC $0, LP $0, tuổi mint 153.8p, delay 20.1p
+  - bài X: https://x.com/Gutta_sol/status/2129583960422330578
+  - token Debot: https://app.debot.ai/token/solana/8AhqLbqkZwTdk4FhDtc4hME1nSxT3waXC6bdnH7tpump
+- **[reject 52.3]** · Robert · @Dex_trader0 · 2026-12-06T14:28:35Z — MC $2.2K, LP $0, tuổi mint 135.5p, delay 4.4p
+  - bài X: https://x.com/Dex_trader0/status/2129583789223403721
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 52.3]** · Robert · @Dex_trader0 · 2026-12-06T14:28:35Z — MC $0, LP $0, tuổi mint 138.7p, delay 4.4p
+  - bài X: https://x.com/Dex_trader0/status/2129583789223403721
+  - token Debot: https://app.debot.ai/token/solana/41m8SAf4F9YgWQvVFcZ6ADqSMJ6HTkRCbLGuq3RLpump
+- **[reject 56.4]** · BNUT · @Gutta_sol · 2026-12-06T14:28:12Z — MC $1.4K, LP $1.4K, tuổi mint 150.6p, delay 19.0p
+  - bài X: https://x.com/Gutta_sol/status/2129583691613511961
+  - token Debot: https://app.debot.ai/token/solana/8AhqLbqkZwTdk4FhDtc4hME1nSxT3waXC6bdnH7tpump
+- **[reject 56.4]** · BNUT · @Gutta_sol · 2026-12-06T14:28:12Z — MC $0, LP $0, tuổi mint 153.8p, delay 19.0p
+  - bài X: https://x.com/Gutta_sol/status/2129583691613511961
+  - token Debot: https://app.debot.ai/token/solana/8AhqLbqkZwTdk4FhDtc4hME1nSxT3waXC6bdnH7tpump
+- **[reject 59.3]** · Orion · @A33on_ · 2026-12-06T14:27:57Z — MC $1.4K, LP $1.5K, tuổi mint 154.5p, delay 22.7p
+  - bài X: https://x.com/A33on_/status/2129583629957276032
+  - token Debot: https://app.debot.ai/token/solana/5tKa8eRJwZGdjjYV9z3X7yETyARwNF37iw8xqMwFpump
+- **[reject 61.0]** · Orion · @A33on_ · 2026-12-06T14:27:57Z — MC $0, LP $0, tuổi mint 157.7p, delay 22.7p
+  - bài X: https://x.com/A33on_/status/2129583629957276032
+  - token Debot: https://app.debot.ai/token/solana/5tKa8eRJwZGdjjYV9z3X7yETyARwNF37iw8xqMwFpump
+- **[reject 52.2]** · Quanticular · @RelayVanguardX · 2026-12-06T14:27:48Z — MC $27.9K, LP $10.8K, tuổi mint 1534.5p, delay 1404.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129583592976363943
+  - token Debot: https://app.debot.ai/token/solana/jk1gN3Yx4LRpchpd1ntT9cjFYnZuCXvARw4MaUrroZr
+- **[reject 54.4]** · Quanticular · @RelayVanguardX · 2026-12-06T14:27:48Z — MC $31.3K, LP $5.6K, tuổi mint 1537.7p, delay 1404.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129583592976363943
+  - token Debot: https://app.debot.ai/token/solana/jk1gN3Yx4LRpchpd1ntT9cjFYnZuCXvARw4MaUrroZr
+- **[reject 68.9]** · Orion · @Kim_chi056 · 2026-12-06T14:26:54Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 33.2p
+  - bài X: https://x.com/Kim_chi056/status/2129583365724737652
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @Kim_chi056 · 2026-12-06T14:26:54Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 33.2p
+  - bài X: https://x.com/Kim_chi056/status/2129583365724737652
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 68.3]** · POOPALOT · @Vexon_09 · 2026-12-06T14:26:07Z — MC $3.0K, LP $0, tuổi mint 142.5p, delay 8.9p
+  - bài X: https://x.com/Vexon_09/status/2129583166973514034
+  - token Debot: https://app.debot.ai/token/solana/71RnjNJ6bu897qTgNpg4byKc6uTxLXwwiz264yuhXv4B
+- **[reject 64.3]** · POOPALOT · @Vexon_09 · 2026-12-06T14:26:07Z — MC $0, LP $0, tuổi mint 145.7p, delay 8.9p
+  - bài X: https://x.com/Vexon_09/status/2129583166973514034
+  - token Debot: https://app.debot.ai/token/solana/71RnjNJ6bu897qTgNpg4byKc6uTxLXwwiz264yuhXv4B
+- **[reject 56.7]** · MINER · @RelayVanguardX · 2026-12-06T14:26:01Z — MC $2.4K, LP $2.2K, tuổi mint 134.2p, delay 2.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129583140327068005
+  - token Debot: https://app.debot.ai/token/solana/5AYMFBZwmVES9e3zZXxm7EcAy7fUeK8qQ7kWECWTpump
+- **[reject 56.7]** · MINER · @RelayVanguardX · 2026-12-06T14:26:01Z — MC $-552, LP $-403, tuổi mint 137.4p, delay 2.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129583140327068005
+  - token Debot: https://app.debot.ai/token/solana/5AYMFBZwmVES9e3zZXxm7EcAy7fUeK8qQ7kWECWTpump
+- **[reject 68.3]** · POOPALOT · @Vexon_09 · 2026-12-06T14:25:30Z — MC $3.0K, LP $0, tuổi mint 142.5p, delay 8.3p
+  - bài X: https://x.com/Vexon_09/status/2129583014191448405
+  - token Debot: https://app.debot.ai/token/solana/71RnjNJ6bu897qTgNpg4byKc6uTxLXwwiz264yuhXv4B
+- **[reject 64.3]** · POOPALOT · @Vexon_09 · 2026-12-06T14:25:30Z — MC $0, LP $0, tuổi mint 145.7p, delay 8.3p
+  - bài X: https://x.com/Vexon_09/status/2129583014191448405
+  - token Debot: https://app.debot.ai/token/solana/71RnjNJ6bu897qTgNpg4byKc6uTxLXwwiz264yuhXv4B
+- **[reject 54.4]** · ELON · @RelayVanguardX · 2026-12-06T14:24:08Z — MC $15.2K, LP $9.4K, tuổi mint 3617.9p, delay 3483.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129582669348438059
+  - token Debot: https://app.debot.ai/token/solana/DERgiqWBynxd5sXLKqka1zqwDhFWREzgYBhk1piLpump
+- **[reject 56.4]** · ELON · @RelayVanguardX · 2026-12-06T14:24:08Z — MC $0, LP $0, tuổi mint 3621.1p, delay 3483.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129582669348438059
+  - token Debot: https://app.debot.ai/token/solana/DERgiqWBynxd5sXLKqka1zqwDhFWREzgYBhk1piLpump
+- **[reject 53.1]** · Stories · @RelayVanguardX · 2026-12-06T14:20:41Z — MC $7000.0K, LP $0, tuổi mint 35993.2p, delay 35856.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129581798669553689
+  - token Debot: https://app.debot.ai/token/solana/9AsedYw9mCCCa7mFpQ97QDAcJ1sGtYxx9G9REcYupump
+- **[reject 46.9]** · Stories · @RelayVanguardX · 2026-12-06T14:20:41Z — MC $7000.0K, LP $0, tuổi mint 35996.3p, delay 35856.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129581798669553689
+  - token Debot: https://app.debot.ai/token/solana/9AsedYw9mCCCa7mFpQ97QDAcJ1sGtYxx9G9REcYupump
+- **[reject 68.9]** · Orion · @RelayVanguardX · 2026-12-06T13:59:54Z — MC $31.0K, LP $11.6K, tuổi mint 164.4p, delay 6.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129576567743316057
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 66.7]** · Orion · @RelayVanguardX · 2026-12-06T13:59:54Z — MC $105.7K, LP $19.7K, tuổi mint 167.6p, delay 6.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129576567743316057
+  - token Debot: https://app.debot.ai/token/solana/J1pJaqLDdwZQgauEuRMagr97B4CGK4mqczcRN93PKR7q
+- **[reject 73.3]** · BALUN · @RelayVanguardX · 2026-12-06T13:46:27Z — MC $54.4K, LP $15.2K, tuổi mint 5785.6p, delay 5613.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129573184231842164
+  - token Debot: https://app.debot.ai/token/solana/Gq5eW7Mog4tAizybKLjdkZqtpp4XpWbVzCNEeBuvVnxz
+- **[reject 73.3]** · BALUN · @RelayVanguardX · 2026-12-06T13:46:27Z — MC $4.3K, LP $646, tuổi mint 5788.7p, delay 5613.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129573184231842164
+  - token Debot: https://app.debot.ai/token/solana/Gq5eW7Mog4tAizybKLjdkZqtpp4XpWbVzCNEeBuvVnxz
+- **[reject 53.3]** · POLYBEAR · @RelayVanguardX · 2026-12-06T13:44:47Z — MC $25.8K, LP $28.9K, tuổi mint 1357.4p, delay 1184.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129572766420738211
+  - token Debot: https://app.debot.ai/token/solana/CFNunHXyEyAMn5VBHfgh4iUuePCdeuCc2rTG8Ppopump
+- **[reject 58.9]** · POLYBEAR · @RelayVanguardX · 2026-12-06T13:44:47Z — MC $60.4K, LP $9.6K, tuổi mint 1360.5p, delay 1184.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129572766420738211
+  - token Debot: https://app.debot.ai/token/solana/CFNunHXyEyAMn5VBHfgh4iUuePCdeuCc2rTG8Ppopump
+- **[reject 61.1]** · nSAI · @RelayVanguardX · 2026-12-06T13:42:57Z — MC $653.3K, LP $54.0K, tuổi mint 15988.4p, delay 15813.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129572303591588301
+  - token Debot: https://app.debot.ai/token/solana/7k35PSHkzijfRN6FyCFJFCYpi2nNisnQFFCgtTj8hjXY
+- **[reject 60.0]** · nSAI · @RelayVanguardX · 2026-12-06T13:42:57Z — MC $-139079, LP $-5950, tuổi mint 15991.5p, delay 15813.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129572303591588301
+  - token Debot: https://app.debot.ai/token/solana/7k35PSHkzijfRN6FyCFJFCYpi2nNisnQFFCgtTj8hjXY
+- **[reject 48.3]** · X · @RelayVanguardX · 2026-12-06T13:41:07Z — MC $49.7K, LP $17.3K, tuổi mint 34250.4p, delay 34073.3p
+  - bài X: https://x.com/RelayVanguardX/status/2129571842247778731
+  - token Debot: https://app.debot.ai/token/solana/6y2JbkgTZgcU46fwku5Yf1pudfZ6Zt6nZoES411Cpump
+- **[reject 48.3]** · X · @RelayVanguardX · 2026-12-06T13:41:07Z — MC $0, LP $0, tuổi mint 34253.6p, delay 34073.3p
+  - bài X: https://x.com/RelayVanguardX/status/2129571842247778731
+  - token Debot: https://app.debot.ai/token/solana/6y2JbkgTZgcU46fwku5Yf1pudfZ6Zt6nZoES411Cpump
+- **[reject 52.8]** · PAID · @RelayVanguardX · 2026-12-06T13:37:28Z — MC $201, LP $217.4K, tuổi mint 117917.9p, delay 117737.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129570923808510448
+  - token Debot: https://app.debot.ai/token/solana/98kfF7rmsg1QDUEoCqNE7g7M1FdrTt92TEp2CLzypump
+- **[reject 53.5]** · PAID · @RelayVanguardX · 2026-12-06T13:37:28Z — MC $0, LP $0, tuổi mint 117921.1p, delay 117737.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129570923808510448
+  - token Debot: https://app.debot.ai/token/solana/98kfF7rmsg1QDUEoCqNE7g7M1FdrTt92TEp2CLzypump
+- **[reject 40.6]** · HYPE · @RelayVanguardX · 2026-12-06T13:35:45Z — MC $68.0K, LP $6686.9K, tuổi mint 607607.7p, delay 607425.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129570490301702526
+  - token Debot: https://app.debot.ai/token/solana/98sMhvDwXj1RQi5c5Mndm3vPe9cBqPrbLaufMXFNMh5g
+- **[reject 40.6]** · HYPE · @RelayVanguardX · 2026-12-06T13:35:45Z — MC $-1915, LP $2.7K, tuổi mint 607610.8p, delay 607425.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129570490301702526
+  - token Debot: https://app.debot.ai/token/solana/98sMhvDwXj1RQi5c5Mndm3vPe9cBqPrbLaufMXFNMh5g
+- **[reject 23.3]** · ZCAT · @RelayVanguardX · 2026-12-06T13:33:50Z — MC $15663.6K, LP $855.0K, tuổi mint 140708.4p, delay 140523.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129570009383141596
+  - token Debot: https://app.debot.ai/token/solana/HcRLc9VDgjLeK154xDawfb1dmVJ98DoSqcwTHGqiDeJR
+- **[reject 23.9]** · ZCAT · @RelayVanguardX · 2026-12-06T13:33:50Z — MC $5430.6K, LP $158.5K, tuổi mint 140711.6p, delay 140523.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129570009383141596
+  - token Debot: https://app.debot.ai/token/solana/HcRLc9VDgjLeK154xDawfb1dmVJ98DoSqcwTHGqiDeJR
+- **[reject 30.9]** · GTECH · @RelayVanguardX · 2026-12-06T13:31:58Z — MC $58.8K, LP $14.8K, tuổi mint 6334.8p, delay 6148.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129569540832989286
+  - token Debot: https://app.debot.ai/token/solana/71CoU7PbaTVvgznGCdyN7CBmneM6JUVoVodpehMUc1QD
+- **[reject 30.9]** · GTECH · @RelayVanguardX · 2026-12-06T13:31:58Z — MC $0, LP $0, tuổi mint 6337.9p, delay 6148.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129569540832989286
+  - token Debot: https://app.debot.ai/token/solana/71CoU7PbaTVvgznGCdyN7CBmneM6JUVoVodpehMUc1QD
+- **[reject 41.9]** · SEXYANIMAL · @RelayVanguardX · 2026-12-06T13:30:14Z — MC $120.0K, LP $21.9K, tuổi mint 14877.7p, delay 14689.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129569103681634606
+  - token Debot: https://app.debot.ai/token/solana/9hTjkeV6TqqXZEXZZdjXzaFSBqgbC9pCeWaGDfBbpump
+- **[reject 41.9]** · SEXYANIMAL · @RelayVanguardX · 2026-12-06T13:30:14Z — MC $0, LP $0, tuổi mint 14880.9p, delay 14689.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129569103681634606
+  - token Debot: https://app.debot.ai/token/solana/9hTjkeV6TqqXZEXZZdjXzaFSBqgbC9pCeWaGDfBbpump
+- **[reject 26.7]** · STONK · @RelayVanguardX · 2026-12-06T13:28:21Z — MC $37349.1K, LP $2650.1K, tuổi mint 195691.1p, delay 195501.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129568630715384143
+  - token Debot: https://app.debot.ai/token/solana/6GmAFSYs4gk3FDao5FzzySQpPZaWsa4rUJHacpMpUNgx
+- **[reject 26.7]** · STONK · @RelayVanguardX · 2026-12-06T13:28:21Z — MC $-60152, LP $-1272, tuổi mint 195694.2p, delay 195501.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129568630715384143
+  - token Debot: https://app.debot.ai/token/solana/6GmAFSYs4gk3FDao5FzzySQpPZaWsa4rUJHacpMpUNgx
+- **[reject 73.3]** · FALQ · @RelayVanguardX · 2026-12-06T13:26:43Z — MC $26.6K, LP $10.2K, tuổi mint 3981.2p, delay 3789.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129568219115720726
+  - token Debot: https://app.debot.ai/token/solana/Fp2Gh2eG6LzEdmVUhdi9abSSmW3tfMmtgJmJgcj2pump
+- **[reject 78.9]** · FALQ · @RelayVanguardX · 2026-12-06T13:26:43Z — MC $438, LP $25, tuổi mint 3984.3p, delay 3789.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129568219115720726
+  - token Debot: https://app.debot.ai/token/solana/Fp2Gh2eG6LzEdmVUhdi9abSSmW3tfMmtgJmJgcj2pump
+- **[reject 86.4]** · CUTELABA · @RelayVanguardX · 2026-12-06T13:24:47Z — MC $50.4K, LP $13.7K, tuổi mint 1753.2p, delay 1559.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129567731322408989
+  - token Debot: https://app.debot.ai/token/solana/2Pz6LrCxYTiPcFoUBtwtpVCyFxhz1edB1UAwfokBpump
+- **[reject 86.4]** · CUTELABA · @RelayVanguardX · 2026-12-06T13:24:47Z — MC $0, LP $0, tuổi mint 1756.4p, delay 1559.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129567731322408989
+  - token Debot: https://app.debot.ai/token/solana/2Pz6LrCxYTiPcFoUBtwtpVCyFxhz1edB1UAwfokBpump
+- **[reject 77.8]** · Wow · @RelayVanguardX · 2026-12-06T13:21:18Z — MC $48.8K, LP $15.5K, tuổi mint 21542.7p, delay 21345.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129566857447256104
+  - token Debot: https://app.debot.ai/token/solana/4jPVfKpDNzZ9WrVrPoDBAGPsVcu8zbkN2WUw5GiCpump
+- **[reject 72.2]** · Wow · @RelayVanguardX · 2026-12-06T13:21:18Z — MC $-54133, LP $-9055, tuổi mint 21545.8p, delay 21345.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129566857447256104
+  - token Debot: https://app.debot.ai/token/solana/4jPVfKpDNzZ9WrVrPoDBAGPsVcu8zbkN2WUw5GiCpump
+- **[reject 52.2]** · LPQC · @RelayVanguardX · 2026-12-06T13:16:08Z — MC $69.9K, LP $18.2K, tuổi mint 2599.5p, delay 2397.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129565554876842111
+  - token Debot: https://app.debot.ai/token/solana/6UAfpWxmzmGqaFn6fswKKQtVua7PpCzZ9a9cAC8uwnKZ
+- **[reject 53.3]** · LPQC · @RelayVanguardX · 2026-12-06T13:16:08Z — MC $-242023, LP $-31931, tuổi mint 2602.6p, delay 2397.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129565554876842111
+  - token Debot: https://app.debot.ai/token/solana/6UAfpWxmzmGqaFn6fswKKQtVua7PpCzZ9a9cAC8uwnKZ
+- **[reject 40.7]** · GREENDILDO · @RelayVanguardX · 2026-12-06T13:12:57Z — MC $50.2K, LP $18.2K, tuổi mint 34419.2p, delay 34213.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129564752938668281
+  - token Debot: https://app.debot.ai/token/solana/DiCKhrU3jpUXk1UvxtPGTCZTx91Pfy1H4UALXY8diLdo
+- **[reject 40.6]** · GREENDILDO · @RelayVanguardX · 2026-12-06T13:12:57Z — MC $4.5K, LP $1.3K, tuổi mint 34422.4p, delay 34213.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129564752938668281
+  - token Debot: https://app.debot.ai/token/solana/DiCKhrU3jpUXk1UvxtPGTCZTx91Pfy1H4UALXY8diLdo
+- **[reject 59.4]** · WASTED · @RelayVanguardX · 2026-12-06T13:09:31Z — MC $730, LP $61.6K, tuổi mint 53188.3p, delay 52980.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129563888475570178
+  - token Debot: https://app.debot.ai/token/solana/GexThZHgaswpAQ7Fi8QrHFubjPimUNSYhJiAA7XZpump
+- **[reject 57.2]** · WASTED · @RelayVanguardX · 2026-12-06T13:09:31Z — MC $-22190, LP $-2082, tuổi mint 53191.5p, delay 52980.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129563888475570178
+  - token Debot: https://app.debot.ai/token/solana/GexThZHgaswpAQ7Fi8QrHFubjPimUNSYhJiAA7XZpump
+- **[reject 58.9]** · BITGOIN · @RelayVanguardX · 2026-12-06T13:07:39Z — MC $1.1K, LP $20.7K, tuổi mint 12592.4p, delay 12381.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129563420546507076
+  - token Debot: https://app.debot.ai/token/solana/6XGHv8KvqJg5Kekr8zydwmpHrJhWSARJZKJNTHJ97UyQ
+- **[reject 52.2]** · BITGOIN · @RelayVanguardX · 2026-12-06T13:07:39Z — MC $-63029, LP $-9524, tuổi mint 12595.5p, delay 12381.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129563420546507076
+  - token Debot: https://app.debot.ai/token/solana/6XGHv8KvqJg5Kekr8zydwmpHrJhWSARJZKJNTHJ97UyQ
+- **[reject 52.2]** · Quanticular · @RelayVanguardX · 2026-12-06T12:59:15Z — MC $27.9K, LP $10.8K, tuổi mint 1534.5p, delay 1315.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129561304851419524
+  - token Debot: https://app.debot.ai/token/solana/jk1gN3Yx4LRpchpd1ntT9cjFYnZuCXvARw4MaUrroZr
+- **[reject 54.4]** · Quanticular · @RelayVanguardX · 2026-12-06T12:59:15Z — MC $31.3K, LP $5.6K, tuổi mint 1537.7p, delay 1315.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129561304851419524
+  - token Debot: https://app.debot.ai/token/solana/jk1gN3Yx4LRpchpd1ntT9cjFYnZuCXvARw4MaUrroZr
+- **[reject 50.0]** · MSTR · @RelayVanguardX · 2026-12-06T12:52:20Z — MC $23.5K, LP $11.2K, tuổi mint 1090.8p, delay 865.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129559565750419813
+  - token Debot: https://app.debot.ai/token/solana/67fexaAq6t4eLbSQQKPpz5RTJ6stwX2vhM2B7pTopump
+- **[reject 50.0]** · MSTR · @RelayVanguardX · 2026-12-06T12:52:20Z — MC $0, LP $0, tuổi mint 1093.9p, delay 865.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129559565750419813
+  - token Debot: https://app.debot.ai/token/solana/67fexaAq6t4eLbSQQKPpz5RTJ6stwX2vhM2B7pTopump
+- **[reject 63.3]** · qCAT · @RelayVanguardX · 2026-12-06T12:50:34Z — MC $13.2K, LP $8.0K, tuổi mint 2595.5p, delay 2367.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129559122005709232
+  - token Debot: https://app.debot.ai/token/solana/7iy7U61EYgaQz8RYTnCHJnPq275tFRXTJJPj5t6R3Cd9
+- **[reject 63.3]** · qCAT · @RelayVanguardX · 2026-12-06T12:50:34Z — MC $0, LP $0, tuổi mint 2598.7p, delay 2367.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129559122005709232
+  - token Debot: https://app.debot.ai/token/solana/7iy7U61EYgaQz8RYTnCHJnPq275tFRXTJJPj5t6R3Cd9
+- **[reject 71.1]** · FIONA · @RelayVanguardX · 2026-12-06T12:48:49Z — MC $191, LP $81.7K, tuổi mint 27220.5p, delay 26990.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129558680089821567
+  - token Debot: https://app.debot.ai/token/solana/B34nXKzCgsJb9ChLuSHPRpXLE3WFSWyeT8Cqkzzmpump
+- **[reject 68.9]** · FIONA · @RelayVanguardX · 2026-12-06T12:48:49Z — MC $-19600, LP $-2150, tuổi mint 27223.6p, delay 26990.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129558680089821567
+  - token Debot: https://app.debot.ai/token/solana/B34nXKzCgsJb9ChLuSHPRpXLE3WFSWyeT8Cqkzzmpump
+- **[reject 67.4]** · hello · @RelayVanguardX · 2026-12-06T12:45:20Z — MC $66.4K, LP $20.5K, tuổi mint 32590.5p, delay 32357.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129557802574037317
+  - token Debot: https://app.debot.ai/token/solana/2Lw9FQA1iAwg5Wo1NTh8GTs3zmVQc7XHGBbexqZgqtWJ
+- **[reject 68.9]** · hello · @RelayVanguardX · 2026-12-06T12:45:20Z — MC $14.4K, LP $2.5K, tuổi mint 32593.7p, delay 32357.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129557802574037317
+  - token Debot: https://app.debot.ai/token/solana/2Lw9FQA1iAwg5Wo1NTh8GTs3zmVQc7XHGBbexqZgqtWJ
+- **[reject 49.4]** · Dopameme · @RelayVanguardX · 2026-12-06T12:41:39Z — MC $14.2K, LP $7.1K, tuổi mint 416.7p, delay 179.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129556876849242214
+  - token Debot: https://app.debot.ai/token/solana/HaCBNGr9qRwopKTVp5vdY4ZpL1pPc87wvS9Nsmgkpump
+- **[reject 51.2]** · Dopameme · @RelayVanguardX · 2026-12-06T12:41:39Z — MC $0, LP $0, tuổi mint 419.8p, delay 179.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129556876849242214
+  - token Debot: https://app.debot.ai/token/solana/HaCBNGr9qRwopKTVp5vdY4ZpL1pPc87wvS9Nsmgkpump
+- **[reject 74.6]** · LTCE · @RelayVanguardX · 2026-12-06T12:39:50Z — MC $22.5K, LP $0, tuổi mint 2538.5p, delay 2299.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129556421935026294
+  - token Debot: https://app.debot.ai/token/solana/F9P2ZBWDrqprDdijQMWkY87FuEdLeDH1Eg2iBcFypump
+- **[reject 74.6]** · LTCE · @RelayVanguardX · 2026-12-06T12:39:50Z — MC $837, LP $0, tuổi mint 2541.6p, delay 2299.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129556421935026294
+  - token Debot: https://app.debot.ai/token/solana/F9P2ZBWDrqprDdijQMWkY87FuEdLeDH1Eg2iBcFypump
+- **[reject 69.4]** · 2027 · @RelayVanguardX · 2026-12-06T12:38:03Z — MC $81.1K, LP $19.9K, tuổi mint 5668.0p, delay 5428.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129555970904727596
+  - token Debot: https://app.debot.ai/token/solana/E34jN7HCA9HMxicogDF2pp46TxKJHRZqPDtZYJfyuzV1
+- **[reject 68.3]** · 2027 · @RelayVanguardX · 2026-12-06T12:38:03Z — MC $-895, LP $-104, tuổi mint 5671.2p, delay 5428.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129555970904727596
+  - token Debot: https://app.debot.ai/token/solana/E34jN7HCA9HMxicogDF2pp46TxKJHRZqPDtZYJfyuzV1
+- **[reject 67.2]** · Marvin · @RelayVanguardX · 2026-12-06T12:36:12Z — MC $994, LP $52.6K, tuổi mint 29576.9p, delay 29334.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129555504968204337
+  - token Debot: https://app.debot.ai/token/solana/HkRQ6Qcadi5yuoNpZdA1Q7yVF3r7LdEmAw1aKkSxpump
+- **[reject 67.2]** · Marvin · @RelayVanguardX · 2026-12-06T12:36:12Z — MC $-24989, LP $-2875, tuổi mint 29580.0p, delay 29334.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129555504968204337
+  - token Debot: https://app.debot.ai/token/solana/HkRQ6Qcadi5yuoNpZdA1Q7yVF3r7LdEmAw1aKkSxpump
+- **[reject 69.8]** · enu · @RelayVanguardX · 2026-12-06T12:34:27Z — MC $1, LP $11.4K, tuổi mint 23949.9p, delay 23705.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129555064519807223
+  - token Debot: https://app.debot.ai/token/solana/9msLfYfXBrSbrApCZAPuPMCNmPqNtEL1VPKh1AEYpump
+- **[reject 69.8]** · enu · @RelayVanguardX · 2026-12-06T12:34:27Z — MC $0, LP $0, tuổi mint 23953.0p, delay 23705.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129555064519807223
+  - token Debot: https://app.debot.ai/token/solana/9msLfYfXBrSbrApCZAPuPMCNmPqNtEL1VPKh1AEYpump
+- **[reject 81.7]** · Oscar · @RelayVanguardX · 2026-12-06T12:32:47Z — MC $24.1K, LP $9.2K, tuổi mint 1039.5p, delay 793.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129554646872023243
+  - token Debot: https://app.debot.ai/token/solana/94qLLqCr19BjKvZnpN3ga6VeTToqNfmK27mCNutxpump
+- **[reject 81.1]** · Oscar · @RelayVanguardX · 2026-12-06T12:32:47Z — MC $-34909, LP $-7800, tuổi mint 1042.6p, delay 793.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129554646872023243
+  - token Debot: https://app.debot.ai/token/solana/94qLLqCr19BjKvZnpN3ga6VeTToqNfmK27mCNutxpump
+- **[reject 72.1]** · LOR · @RelayVanguardX · 2026-12-06T12:31:03Z — MC $104.1K, LP $20.4K, tuổi mint 2576.1p, delay 2328.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129554210605895984
+  - token Debot: https://app.debot.ai/token/solana/FL5YCLMoDVeA92FdanbvJRUJNzU9n7qVEezbngWDpump
+- **[reject 69.4]** · LOR · @RelayVanguardX · 2026-12-06T12:31:03Z — MC $-29834, LP $-2279, tuổi mint 2579.2p, delay 2328.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129554210605895984
+  - token Debot: https://app.debot.ai/token/solana/FL5YCLMoDVeA92FdanbvJRUJNzU9n7qVEezbngWDpump
+- **[reject 64.4]** · Elonmas · @RelayVanguardX · 2026-12-06T12:25:58Z — MC $27.1K, LP $12.5K, tuổi mint 15100.0p, delay 14847.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129552932546789508
+  - token Debot: https://app.debot.ai/token/solana/6B5X3keXJ4J8LLvswa2mbqMhrRDbt85Jo88sbB6apump
+- **[reject 60.6]** · Elonmas · @RelayVanguardX · 2026-12-06T12:25:58Z — MC $38.1K, LP $8.8K, tuổi mint 15103.2p, delay 14847.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129552932546789508
+  - token Debot: https://app.debot.ai/token/solana/6B5X3keXJ4J8LLvswa2mbqMhrRDbt85Jo88sbB6apump
+- **[reject 68.3]** · Speter · @RelayVanguardX · 2026-12-06T12:24:14Z — MC $44.3K, LP $12.9K, tuổi mint 3334.1p, delay 3080.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129552493923504583
+  - token Debot: https://app.debot.ai/token/solana/FirtzLWYUwoSPMZ5MQsSFfggzpH2vWD6KMwryV69pump
+- **[reject 70.0]** · Speter · @RelayVanguardX · 2026-12-06T12:24:14Z — MC $-74681, LP $-15127, tuổi mint 3337.2p, delay 3080.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129552493923504583
+  - token Debot: https://app.debot.ai/token/solana/FirtzLWYUwoSPMZ5MQsSFfggzpH2vWD6KMwryV69pump
+- **[reject 51.2]** · MrBeast · @RelayVanguardX · 2026-12-06T12:22:31Z — MC $1.2K, LP $1.2K, tuổi mint 1311.5p, delay 1055.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129552062069485976
+  - token Debot: https://app.debot.ai/token/solana/HmUpR6agyLMXxGxKrLjj5wCi1yh9hP8ueEm2yddxpump
+- **[reject 51.2]** · MrBeast · @RelayVanguardX · 2026-12-06T12:22:31Z — MC $0, LP $0, tuổi mint 1314.6p, delay 1055.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129552062069485976
+  - token Debot: https://app.debot.ai/token/solana/HmUpR6agyLMXxGxKrLjj5wCi1yh9hP8ueEm2yddxpump
+- **[reject 58.3]** · クマ · @RelayVanguardX · 2026-12-06T12:20:43Z — MC $195, LP $5.0K, tuổi mint 471.3p, delay 213.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129551608682045786
+  - token Debot: https://app.debot.ai/token/solana/21Xeb6AaeknrBuQxL72QtK6foWxAmxtiB9Bjagonpump
+- **[reject 57.2]** · クマ · @RelayVanguardX · 2026-12-06T12:20:43Z — MC $-2126, LP $-1117, tuổi mint 474.4p, delay 213.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129551608682045786
+  - token Debot: https://app.debot.ai/token/solana/21Xeb6AaeknrBuQxL72QtK6foWxAmxtiB9Bjagonpump
+- **[reject 53.9]** · guy · @RelayVanguardX · 2026-12-06T12:19:02Z — MC $36.7K, LP $16.4K, tuổi mint 954.7p, delay 694.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129551187078770702
+  - token Debot: https://app.debot.ai/token/solana/gyTSukXeqfo8Cjn7RuM4KCRH4cYWgBrxGodPiN1pump
+- **[reject 57.8]** · guy · @RelayVanguardX · 2026-12-06T12:19:02Z — MC $15.1K, LP $3.2K, tuổi mint 957.8p, delay 694.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129551187078770702
+  - token Debot: https://app.debot.ai/token/solana/gyTSukXeqfo8Cjn7RuM4KCRH4cYWgBrxGodPiN1pump
+- **[reject 72.2]** · 🟢 · @RelayVanguardX · 2026-12-06T12:17:28Z — MC $131.2K, LP $37.3K, tuổi mint 9923.6p, delay 9662.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129550790352388396
+  - token Debot: https://app.debot.ai/token/solana/G4wWqsmXAaadNr1WaQrbjCxhnfmix8ngFTTHg6NEak7E
+- **[reject 66.7]** · 🟢 · @RelayVanguardX · 2026-12-06T12:17:28Z — MC $-86151, LP $-12234, tuổi mint 9926.7p, delay 9662.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129550790352388396
+  - token Debot: https://app.debot.ai/token/solana/G4wWqsmXAaadNr1WaQrbjCxhnfmix8ngFTTHg6NEak7E
+- **[reject 55.0]** · PRV · @RelayVanguardX · 2026-12-06T12:15:51Z — MC $1, LP $27.9K, tuổi mint 19101.7p, delay 18838.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129550384804868608
+  - token Debot: https://app.debot.ai/token/solana/GKg5RfhuCVprXSyESwpNznuzrWD5mCmjeg1eb1LejyZP
+- **[reject 56.1]** · PRV · @RelayVanguardX · 2026-12-06T12:15:51Z — MC $57.5K, LP $5.4K, tuổi mint 19104.9p, delay 18838.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129550384804868608
+  - token Debot: https://app.debot.ai/token/solana/GKg5RfhuCVprXSyESwpNznuzrWD5mCmjeg1eb1LejyZP
+- **[reject 58.3]** · Pinu · @RelayVanguardX · 2026-12-06T12:14:06Z — MC $31.2K, LP $13.0K, tuổi mint 699.5p, delay 434.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129549942385459562
+  - token Debot: https://app.debot.ai/token/solana/GocXFZi8bRbybVKwC6AwbDJFYba5e4XrN7Yeorbupump
+- **[reject 58.3]** · Pinu · @RelayVanguardX · 2026-12-06T12:14:06Z — MC $-30179, LP $-6681, tuổi mint 702.7p, delay 434.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129549942385459562
+  - token Debot: https://app.debot.ai/token/solana/GocXFZi8bRbybVKwC6AwbDJFYba5e4XrN7Yeorbupump
+- **[reject 56.7]** · FALCON · @RelayVanguardX · 2026-12-06T12:12:21Z — MC $22.3K, LP $10.1K, tuổi mint 2837.9p, delay 2572.3p
+  - bài X: https://x.com/RelayVanguardX/status/2129549505645400169
+  - token Debot: https://app.debot.ai/token/solana/3JpsrHbm6VXMLfqctxeRp65JULFVyjYXJB1Zxcq8pump
+- **[reject 54.7]** · FALCON · @RelayVanguardX · 2026-12-06T12:12:21Z — MC $0, LP $0, tuổi mint 2841.1p, delay 2572.3p
+  - bài X: https://x.com/RelayVanguardX/status/2129549505645400169
+  - token Debot: https://app.debot.ai/token/solana/3JpsrHbm6VXMLfqctxeRp65JULFVyjYXJB1Zxcq8pump
+- **[reject 53.1]** · Stories · @RelayVanguardX · 2026-12-06T12:05:27Z — MC $7000.0K, LP $0, tuổi mint 35993.2p, delay 35721.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129547768071127459
+  - token Debot: https://app.debot.ai/token/solana/9AsedYw9mCCCa7mFpQ97QDAcJ1sGtYxx9G9REcYupump
+- **[reject 46.9]** · Stories · @RelayVanguardX · 2026-12-06T12:05:27Z — MC $7000.0K, LP $0, tuổi mint 35996.3p, delay 35721.2p
+  - bài X: https://x.com/RelayVanguardX/status/2129547768071127459
+  - token Debot: https://app.debot.ai/token/solana/9AsedYw9mCCCa7mFpQ97QDAcJ1sGtYxx9G9REcYupump
+- **[reject 70.0]** · OFFCUT · @RelayVanguardX · 2026-12-06T11:58:39Z — MC $16.4K, LP $8.6K, tuổi mint 6924.1p, delay 6643.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129546056329281601
+  - token Debot: https://app.debot.ai/token/solana/Debu7uyAvPXCugLVR9p8UPfhnP3iMiEw63dJJfBNpump
+- **[reject 68.3]** · OFFCUT · @RelayVanguardX · 2026-12-06T11:58:39Z — MC $-770, LP $-237, tuổi mint 6927.2p, delay 6643.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129546056329281601
+  - token Debot: https://app.debot.ai/token/solana/Debu7uyAvPXCugLVR9p8UPfhnP3iMiEw63dJJfBNpump
+- **[reject 77.9]** · QRAFT · @RelayVanguardX · 2026-12-06T11:57:03Z — MC $60.2K, LP $16.1K, tuổi mint 4160.9p, delay 3879.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129545653458186516
+  - token Debot: https://app.debot.ai/token/solana/9dCzFJWJPH66qAahKNBKYyQPv58h8KwK2wbrX7qraft
+- **[reject 77.9]** · QRAFT · @RelayVanguardX · 2026-12-06T11:57:03Z — MC $0, LP $0, tuổi mint 4164.0p, delay 3879.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129545653458186516
+  - token Debot: https://app.debot.ai/token/solana/9dCzFJWJPH66qAahKNBKYyQPv58h8KwK2wbrX7qraft
+- **[reject 60.5]** · jobcat · @RelayVanguardX · 2026-12-06T11:55:26Z — MC $17.4K, LP $7.8K, tuổi mint 4562.4p, delay 4278.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129545247470629248
+  - token Debot: https://app.debot.ai/token/solana/BPdGcPUifTceGDjobvzZwEqE9x7AZW1ovBNioh4Mpump
+- **[reject 64.4]** · jobcat · @RelayVanguardX · 2026-12-06T11:55:26Z — MC $2.5K, LP $938, tuổi mint 4565.6p, delay 4278.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129545247470629248
+  - token Debot: https://app.debot.ai/token/solana/BPdGcPUifTceGDjobvzZwEqE9x7AZW1ovBNioh4Mpump
+- **[reject 62.8]** · DOOMSDAY · @RelayVanguardX · 2026-12-06T11:53:36Z — MC $298.0K, LP $52.9K, tuổi mint 36970.1p, delay 36684.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129544784523993302
+  - token Debot: https://app.debot.ai/token/solana/zK42Ztz6TdFUgd1f7cULoJMduX2B91auZpFK7hvpump
+- **[reject 62.8]** · DOOMSDAY · @RelayVanguardX · 2026-12-06T11:53:36Z — MC $-17673, LP $-1548, tuổi mint 36973.2p, delay 36684.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129544784523993302
+  - token Debot: https://app.debot.ai/token/solana/zK42Ztz6TdFUgd1f7cULoJMduX2B91auZpFK7hvpump
+- **[reject 55.6]** · GATO · @RelayVanguardX · 2026-12-06T11:51:52Z — MC $660.1K, LP $93.6K, tuổi mint 148573.2p, delay 148286.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129544350296383737
+  - token Debot: https://app.debot.ai/token/solana/HsprHxBRgiVaQdRf3TnKNuZZtaX9JUSPgMFdAkk6pump
+- **[reject 56.7]** · GATO · @RelayVanguardX · 2026-12-06T11:51:52Z — MC $108.1K, LP $6.5K, tuổi mint 148576.3p, delay 148286.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129544350296383737
+  - token Debot: https://app.debot.ai/token/solana/HsprHxBRgiVaQdRf3TnKNuZZtaX9JUSPgMFdAkk6pump
+- **[reject 64.4]** · balistik · @RelayVanguardX · 2026-12-06T11:50:08Z — MC $13.0K, LP $0, tuổi mint 3007.5p, delay 2718.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129543911643226341
+  - token Debot: https://app.debot.ai/token/solana/2E8GsgzUVDCTG32pgK2SLMQD8eTWmghGPsBWrieZpump
+- **[reject 64.4]** · balistik · @RelayVanguardX · 2026-12-06T11:50:08Z — MC $0, LP $0, tuổi mint 3010.7p, delay 2718.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129543911643226341
+  - token Debot: https://app.debot.ai/token/solana/2E8GsgzUVDCTG32pgK2SLMQD8eTWmghGPsBWrieZpump
+- **[reject 40.7]** · WIFRINGS · @RelayVanguardX · 2026-12-06T11:46:48Z — MC $16.9K, LP $9.8K, tuổi mint 12608.2p, delay 12316.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129543073893892507
+  - token Debot: https://app.debot.ai/token/solana/2dcceYSJ5v1jhHyE1pM7eHTVkZC3cBwh7vC2vWmgtT2g
+- **[reject 40.7]** · WIFRINGS · @RelayVanguardX · 2026-12-06T11:46:48Z — MC $0, LP $0, tuổi mint 12611.4p, delay 12316.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129543073893892507
+  - token Debot: https://app.debot.ai/token/solana/2dcceYSJ5v1jhHyE1pM7eHTVkZC3cBwh7vC2vWmgtT2g
+- **[reject 70.0]** · PMC · @RelayVanguardX · 2026-12-06T11:41:24Z — MC $107.5K, LP $22.5K, tuổi mint 755.4p, delay 457.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129541716399272278
+  - token Debot: https://app.debot.ai/token/solana/GviMXQYgpdkTZJix1WDUxyhx8z8BoTMGfwWMis27pump
+- **[reject 70.0]** · PMC · @RelayVanguardX · 2026-12-06T11:41:24Z — MC $186.4K, LP $19.9K, tuổi mint 758.5p, delay 457.7p
+  - bài X: https://x.com/RelayVanguardX/status/2129541716399272278
+  - token Debot: https://app.debot.ai/token/solana/GviMXQYgpdkTZJix1WDUxyhx8z8BoTMGfwWMis27pump
+- **[reject 52.2]** · Wilbur · @RelayVanguardX · 2026-12-06T11:39:45Z — MC $8.3K, LP $5.1K, tuổi mint 47773.0p, delay 47473.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129541301255442486
+  - token Debot: https://app.debot.ai/token/solana/3JjR5dBYA8xwUEyEnHV3m3aNvRFcsMztyowQmsRtpump
+- **[reject 48.3]** · Wilbur · @RelayVanguardX · 2026-12-06T11:39:45Z — MC $-5429, LP $-2077, tuổi mint 47776.1p, delay 47473.6p
+  - bài X: https://x.com/RelayVanguardX/status/2129541301255442486
+  - token Debot: https://app.debot.ai/token/solana/3JjR5dBYA8xwUEyEnHV3m3aNvRFcsMztyowQmsRtpump
+- **[reject 47.7]** · INU · @RelayVanguardX · 2026-12-06T11:36:04Z — MC $2.2K, LP $3.7K, tuổi mint 1037.0p, delay 733.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129540371243737269
+  - token Debot: https://app.debot.ai/token/solana/6juxiR5EEgjLB7z3aAFdDaSknzVLMA73ekBNcD1kKrmK
+- **[reject 47.7]** · INU · @RelayVanguardX · 2026-12-06T11:36:04Z — MC $0, LP $0, tuổi mint 1040.2p, delay 733.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129540371243737269
+  - token Debot: https://app.debot.ai/token/solana/6juxiR5EEgjLB7z3aAFdDaSknzVLMA73ekBNcD1kKrmK
+- **[reject 45.3]** · BEASTGAMES · @RelayVanguardX · 2026-12-06T11:34:15Z — MC $34.1K, LP $16.1K, tuổi mint 15685.1p, delay 15380.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129539914618269817
+  - token Debot: https://app.debot.ai/token/solana/ErfdcsXZSZHZYkT35jZRG7nBW4uLE5vAZP3gUtenpump
+- **[reject 45.3]** · BEASTGAMES · @RelayVanguardX · 2026-12-06T11:34:15Z — MC $0, LP $0, tuổi mint 15688.2p, delay 15380.1p
+  - bài X: https://x.com/RelayVanguardX/status/2129539914618269817
+  - token Debot: https://app.debot.ai/token/solana/ErfdcsXZSZHZYkT35jZRG7nBW4uLE5vAZP3gUtenpump
+- **[reject 72.8]** · GROKAMI · @RelayVanguardX · 2026-12-06T11:29:03Z — MC $134.6K, LP $25.9K, tuổi mint 6707.0p, delay 6396.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129538608121999853
+  - token Debot: https://app.debot.ai/token/solana/AUpmNmDVaBs5LZSef978pMwLmWSDXXjcxH23cC9kpump
+- **[reject 73.3]** · GROKAMI · @RelayVanguardX · 2026-12-06T11:29:03Z — MC $-11643, LP $-1527, tuổi mint 6710.1p, delay 6396.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129538608121999853
+  - token Debot: https://app.debot.ai/token/solana/AUpmNmDVaBs5LZSef978pMwLmWSDXXjcxH23cC9kpump
+- **[reject 60.6]** · 9LIVES · @RelayVanguardX · 2026-12-06T11:25:40Z — MC $48, LP $20.7K, tuổi mint 30334.5p, delay 30021.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129537755701285004
+  - token Debot: https://app.debot.ai/token/solana/6iUizCbYh4nCWBcpK7DwZpR9PFcjnrkMcS48fE5wpump
+- **[reject 62.8]** · 9LIVES · @RelayVanguardX · 2026-12-06T11:25:40Z — MC $0, LP $0, tuổi mint 30337.7p, delay 30021.0p
+  - bài X: https://x.com/RelayVanguardX/status/2129537755701285004
+  - token Debot: https://app.debot.ai/token/solana/6iUizCbYh4nCWBcpK7DwZpR9PFcjnrkMcS48fE5wpump
+- **[reject 55.6]** · Impeach · @RelayVanguardX · 2026-12-06T11:23:53Z — MC $118.5K, LP $29.7K, tuổi mint 47247.2p, delay 46931.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129537308466774263
+  - token Debot: https://app.debot.ai/token/solana/F2xQeTCTqnczXxXQaBWAfDpUnpxn4wQHRPSqvUYJpump
+- **[reject 56.4]** · Impeach · @RelayVanguardX · 2026-12-06T11:23:53Z — MC $0, LP $0, tuổi mint 47250.3p, delay 46931.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129537308466774263
+  - token Debot: https://app.debot.ai/token/solana/F2xQeTCTqnczXxXQaBWAfDpUnpxn4wQHRPSqvUYJpump
+- **[reject 68.9]** · murph · @RelayVanguardX · 2026-12-06T11:22:11Z — MC $149.8K, LP $27.5K, tuổi mint 20090.5p, delay 19773.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129536880328724637
+  - token Debot: https://app.debot.ai/token/solana/BwgcBr42Zw5GsYQTiepwTng1pU2FRDK9oMvgj3tipump
+- **[reject 68.6]** · murph · @RelayVanguardX · 2026-12-06T11:22:11Z — MC $0, LP $0, tuổi mint 20093.6p, delay 19773.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129536880328724637
+  - token Debot: https://app.debot.ai/token/solana/BwgcBr42Zw5GsYQTiepwTng1pU2FRDK9oMvgj3tipump
+- **[reject 43.3]** · BEANCAT · @RelayVanguardX · 2026-12-06T11:20:31Z — MC $254.9K, LP $32.9K, tuổi mint 12898.5p, delay 12579.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129536460319539368
+  - token Debot: https://app.debot.ai/token/solana/3gVoT2jMFisyEWMrrpZQRA4m7gsRPZgFpU7gdqrkpump
+- **[reject 43.3]** · BEANCAT · @RelayVanguardX · 2026-12-06T11:20:31Z — MC $0, LP $0, tuổi mint 12901.7p, delay 12579.8p
+  - bài X: https://x.com/RelayVanguardX/status/2129536460319539368
+  - token Debot: https://app.debot.ai/token/solana/3gVoT2jMFisyEWMrrpZQRA4m7gsRPZgFpU7gdqrkpump
+- **[reject 73.3]** · ANANTA · @RelayVanguardX · 2026-12-06T11:18:45Z — MC $34.5K, LP $11.4K, tuổi mint 2474.0p, delay 2153.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129536016490881353
+  - token Debot: https://app.debot.ai/token/solana/CM4cFGCYbhHv8vYHD6A9toPHnk875cr74MN8FVoipump
+- **[reject 74.4]** · ANANTA · @RelayVanguardX · 2026-12-06T11:18:45Z — MC $8.4K, LP $1.5K, tuổi mint 2477.2p, delay 2153.5p
+  - bài X: https://x.com/RelayVanguardX/status/2129536016490881353
+  - token Debot: https://app.debot.ai/token/solana/CM4cFGCYbhHv8vYHD6A9toPHnk875cr74MN8FVoipump
+- **[reject 51.1]** · QST · @RelayVanguardX · 2026-12-06T11:15:23Z — MC $493, LP $218.3K, tuổi mint 935856.3p, delay 935532.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129535167710543955
+  - token Debot: https://app.debot.ai/token/solana/AUuCEHQ7sm2i5GmaHrpE961voWcTY8U6mgrkhcV7pump
+- **[reject 52.8]** · QST · @RelayVanguardX · 2026-12-06T11:15:23Z — MC $354.2K, LP $9.2K, tuổi mint 935859.5p, delay 935532.4p
+  - bài X: https://x.com/RelayVanguardX/status/2129535167710543955
+  - token Debot: https://app.debot.ai/token/solana/AUuCEHQ7sm2i5GmaHrpE961voWcTY8U6mgrkhcV7pump
+- **[reject 78.9]** · Zpepe · @RelayVanguardX · 2026-12-06T11:13:30Z — MC $117.3K, LP $22.8K, tuổi mint 3745.8p, delay 3419.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129534694157124083
+  - token Debot: https://app.debot.ai/token/solana/EFUXB51cysVms5T4Qc8h8xGJL8CVGLKv3UHgDSLsguYU
+- **[reject 78.9]** · Zpepe · @RelayVanguardX · 2026-12-06T11:13:30Z — MC $90.2K, LP $9.9K, tuổi mint 3748.9p, delay 3419.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129534694157124083
+  - token Debot: https://app.debot.ai/token/solana/EFUXB51cysVms5T4Qc8h8xGJL8CVGLKv3UHgDSLsguYU
+- **[reject 57.0]** · SPIKE · @RelayVanguardX · 2026-12-06T10:51:17Z — MC $1.4K, LP $2.8K, tuổi mint 602.0p, delay 253.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129529104793808900
+  - token Debot: https://app.debot.ai/token/solana/3NdixJ2JfQmboEig5yPNsug9opVvVrKFBu8ShTivpump
+- **[reject 57.0]** · SPIKE · @RelayVanguardX · 2026-12-06T10:51:17Z — MC $0, LP $0, tuổi mint 605.1p, delay 253.9p
+  - bài X: https://x.com/RelayVanguardX/status/2129529104793808900
+  - token Debot: https://app.debot.ai/token/solana/3NdixJ2JfQmboEig5yPNsug9opVvVrKFBu8ShTivpump
+
+## Ghi chú
+- Ngưỡng lọc vẫn là heuristic chưa kiểm chứng cho tới khi ledger đủ case đo được; "reject" = vi phạm ít nhất một cổng (ví dụ V/MC, V/L, LP locked, insider cluster, tuổi mint, delay gọi), "incomplete" = thiếu reading cho một cổng.
+- Danh sách này là kết quả bộ lọc chỉ đọc, không phải khuyến nghị mua; phần đo mật độ nhắc tên (P7) vẫn chưa chạy vì cần token X API riêng.

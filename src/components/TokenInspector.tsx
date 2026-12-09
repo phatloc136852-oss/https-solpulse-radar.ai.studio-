@@ -1,0 +1,481 @@
+import {
+  CheckCircle2,
+  Clock,
+  Copy,
+  ExternalLink,
+  Heart,
+  MessageCircle,
+  Repeat2,
+  ShieldAlert,
+  ShieldCheck,
+  Users,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { useState } from 'react';
+import type { FilterCriteria, KolProfile, MonitoredToken } from '../shared/types';
+import { formatAge, formatPriceUsd, formatTimeAgo, formatUsd } from '../utils/format';
+
+interface TokenInspectorProps {
+  token: MonitoredToken | null;
+  kols: KolProfile[];
+  criteria: FilterCriteria;
+  onClose: () => void;
+  onOverrideKol: (handle: string, override: 'trusted' | 'bot' | null) => Promise<void>;
+}
+
+function GateRow({
+  title,
+  target,
+  actual,
+  pass,
+}: {
+  title: string;
+  target: string;
+  actual: string;
+  pass: boolean | null;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 py-2.5 border-b border-white/[0.06] last:border-b-0">
+      <div>
+        <p className="text-xs font-medium text-slate-200">{title}</p>
+        <p className="text-[11px] text-slate-500">Ngưỡng: {target}</p>
+      </div>
+      <div className="flex items-center gap-2 text-right">
+        <span className="text-xs font-mono-tabular text-slate-200">{actual}</span>
+        {pass === true ? (
+          <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+        ) : pass === false ? (
+          <XCircle className="h-4 w-4 text-rose-400 shrink-0" />
+        ) : (
+          <Clock className="h-4 w-4 text-slate-500 shrink-0" />
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function TokenInspector({
+  token,
+  kols,
+  criteria,
+  onClose,
+  onOverrideKol,
+}: TokenInspectorProps) {
+  const [copied, setCopied] = useState(false);
+
+  if (!token) return null;
+
+  const kolMap = new Map(kols.map((k) => [k.handle, k]));
+
+  const copyMint = () => {
+    void navigator.clipboard?.writeText(token.mint);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end bg-black/60 backdrop-blur-[2px]">
+      <div
+        className="fixed inset-0"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-white/10 bg-[#0E131E] text-slate-100 shadow-2xl">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-4">
+          <div className="flex items-center gap-3 min-w-0">
+            {token.imageUrl ? (
+              <img
+                src={token.imageUrl}
+                alt={token.symbol}
+                referrerPolicy="no-referrer"
+                className="h-10 w-10 rounded-lg object-cover bg-slate-800 shrink-0"
+              />
+            ) : (
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-800 text-sm font-bold text-slate-200 shrink-0">
+                {token.symbol.slice(0, 2).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2 className="font-display text-lg font-bold text-slate-50 truncate">
+                  ${token.symbol}
+                </h2>
+                <span className="text-xs text-slate-400 truncate">{token.name}</span>
+              </div>
+              <div className="mt-0.5 flex items-center gap-2 text-xs font-mono-tabular text-slate-400">
+                <span className="truncate max-w-[260px]">{token.mint}</span>
+                <button
+                  type="button"
+                  onClick={copyMint}
+                  className="text-slate-400 hover:text-emerald-400 transition-colors"
+                >
+                  {copied ? 'Đã chép' : <Copy className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md p-1.5 text-slate-400 hover:bg-white/5 hover:text-slate-100 transition-colors"
+            aria-label="Đóng chi tiết"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+          {/* Quick Action Links */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <a
+              href={token.debotUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 transition-colors"
+            >
+              <span>Mở Debot</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+            <a
+              href={token.dexUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors"
+            >
+              <span>Mở DexScreener</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+            <a
+              href={`https://gmgn.ai/sol/token/${token.mint}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs font-medium text-amber-300 hover:bg-amber-500/20 transition-colors"
+            >
+              <span>Mở GMGN</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+            <a
+              href={`https://solscan.io/token/${token.mint}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors"
+            >
+              <span>Solscan</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
+
+          {/* 5-Gate Evaluation Breakdown */}
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="font-display text-sm font-semibold text-slate-100">
+                Thẩm định 5 cổng điều kiện
+              </h3>
+              <span
+                className={`text-xs font-semibold ${
+                  token.gates.overallStatus === 'matched'
+                    ? 'text-emerald-400'
+                    : token.gates.overallStatus === 'partial'
+                      ? 'text-amber-400'
+                      : 'text-slate-400'
+                }`}
+              >
+                {token.gates.passCount}/{token.gates.totalGates} cổng đạt
+              </span>
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-[#111723] px-4">
+              <GateRow
+                title="1. Vốn hóa (Market Cap)"
+                target={`${formatUsd(criteria.mcMin)} – ${formatUsd(criteria.mcMax)}`}
+                actual={formatUsd(token.liveMc)}
+                pass={token.gates.mcPass}
+              />
+              <GateRow
+                title="2. Tuổi token"
+                target={`${formatAge(criteria.ageMinMinutes)} – ${formatAge(criteria.ageMaxMinutes)}`}
+                actual={formatAge(token.liveAgeMinutes)}
+                pass={token.gates.agePass}
+              />
+              <GateRow
+                title="3. Số lượng Holders"
+                target={`≥ ${criteria.minHolders} người`}
+                actual={
+                  token.holders !== null
+                    ? `${token.holders.toLocaleString('en-US')} (${token.holdersSource ?? 'on-chain'})`
+                    : 'Chưa có dữ liệu'
+                }
+                pass={token.gates.holdersPass}
+              />
+              <GateRow
+                title="4. Người gọi X không phải Bot"
+                target={`Không phải bot · ≥ ${criteria.minFollowers} followers`}
+                actual={
+                  token.bestCaller
+                    ? `@${token.bestCaller} (${kolMap.get(token.bestCaller)?.verdict === 'bot' ? 'Bot' : 'KOL'})`
+                    : 'Chưa có người gọi'
+                }
+                pass={token.gates.nonBotPass}
+              />
+              <GateRow
+                title="5. Tương tác bài gọi trên X"
+                target={`≥ ${criteria.minInteractions} tương tác · ≥ ${criteria.minViews} lượt xem`}
+                actual={
+                  token.calls.some((c) => c.engagementLoaded)
+                    ? `${Math.max(0, ...token.calls.map((c) => c.totalInteractions ?? 0))} tương tác`
+                    : 'Đang kiểm tra...'
+                }
+                pass={token.gates.engagementPass}
+              />
+            </div>
+          </div>
+
+          {/* Multi-Call RollingCAIndex Breakdown */}
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="font-display text-sm font-semibold text-slate-100">
+                Phân tích đa tài khoản (Cửa sổ 90 phút)
+              </h3>
+              <span
+                className={`text-xs font-semibold ${
+                  token.signal.tier === 'independent_confirmation'
+                    ? 'text-sky-400'
+                    : token.signal.tier === 'borderline'
+                      ? 'text-amber-400'
+                      : token.signal.tier === 'co_blast'
+                        ? 'text-rose-400'
+                        : 'text-slate-400'
+                }`}
+              >
+                {token.signal.tier === 'independent_confirmation'
+                  ? 'Xác nhận độc lập'
+                  : token.signal.tier === 'borderline'
+                    ? 'Chưa rõ ràng (Borderline)'
+                    : token.signal.tier === 'co_blast'
+                      ? 'Co-blast (Bị chặn)'
+                      : 'Đơn nguồn'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 rounded-lg border border-white/10 bg-[#111723] p-4 text-xs">
+              <div>
+                <span className="block text-slate-500">Tài khoản gốc</span>
+                <span className="mt-0.5 block font-mono-tabular text-slate-100">
+                  {token.signal.rawDistinctAccounts.length}
+                </span>
+              </div>
+              <div>
+                <span className="block text-slate-500">Nguồn sau gộp cụm</span>
+                <span className="mt-0.5 block font-mono-tabular text-slate-100">
+                  {token.signal.effectiveIndependentSources.length}
+                </span>
+              </div>
+              <div>
+                <span className="block text-slate-500">Độ giãn (Spread)</span>
+                <span className="mt-0.5 block font-mono-tabular text-slate-100">
+                  {token.signal.spreadMinutes} phút
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* On-chain & Liquidity Snapshot */}
+          <div>
+            <h3 className="font-display text-sm font-semibold text-slate-100 mb-2">
+              Chỉ số thị trường &amp; On-chain
+            </h3>
+            <div className="grid grid-cols-3 gap-3 rounded-lg border border-white/10 bg-[#111723] p-4 text-xs">
+              <div>
+                <span className="block text-slate-500">Giá USD</span>
+                <span className="mt-0.5 block font-mono-tabular text-slate-100">
+                  {formatPriceUsd(token.priceUsd)}
+                </span>
+              </div>
+              <div>
+                <span className="block text-slate-500">Thanh khoản (LP)</span>
+                <span className="mt-0.5 block font-mono-tabular text-slate-100">
+                  {formatUsd(token.liveLp)}
+                </span>
+              </div>
+              <div>
+                <span className="block text-slate-500">Volume 24h</span>
+                <span className="mt-0.5 block font-mono-tabular text-slate-100">
+                  {formatUsd(token.volume24h)}
+                </span>
+              </div>
+              <div>
+                <span className="block text-slate-500">Top 10 Holders</span>
+                <span className="mt-0.5 block font-mono-tabular text-slate-100">
+                  {token.top10Pct !== null ? `${token.top10Pct}%` : '—'}
+                </span>
+              </div>
+              <div>
+                <span className="block text-slate-500">Khóa LP</span>
+                <span className="mt-0.5 block font-mono-tabular text-slate-100">
+                  {token.lpLockedPct !== null ? `${token.lpLockedPct.toFixed(1)}%` : '—'}
+                </span>
+              </div>
+              <div>
+                <span className="block text-slate-500">Mua / Bán 24h</span>
+                <span className="mt-0.5 block font-mono-tabular text-slate-100">
+                  {token.buys24h !== null ? `${token.buys24h} / ${token.sells24h ?? 0}` : '—'}
+                </span>
+              </div>
+              <div>
+                <span className="block text-slate-500">Ví KOL (GMGN)</span>
+                <span className="mt-0.5 block font-mono-tabular text-amber-300">
+                  {token.gmgnRenownedCount != null ? token.gmgnRenownedCount : '—'}
+                </span>
+              </div>
+              <div>
+                <span className="block text-slate-500">Smart Money (GMGN)</span>
+                <span className="mt-0.5 block font-mono-tabular text-sky-300">
+                  {token.gmgnSmartDegenCount != null ? token.gmgnSmartDegenCount : '—'}
+                </span>
+              </div>
+              <div>
+                <span className="block text-slate-500">Rug / Bundler (GMGN)</span>
+                <span className="mt-0.5 block font-mono-tabular text-slate-100">
+                  {token.gmgnRugRatio != null || token.gmgnBundlerRate != null
+                    ? `${token.gmgnRugRatio != null ? `${(token.gmgnRugRatio * 100).toFixed(0)}%` : '—'} / ${token.gmgnBundlerRate != null ? `${(token.gmgnBundlerRate * 100).toFixed(0)}%` : '—'}`
+                    : '—'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* X Call Posts */}
+          <div>
+            <h3 className="font-display text-sm font-semibold text-slate-100 mb-2">
+              Các bài đăng gọi ca trên X ({token.calls.length})
+            </h3>
+            <div className="space-y-3">
+              {token.calls.length === 0 ? (
+                <div className="rounded-lg border border-white/10 bg-[#111723] p-4 text-xs text-slate-400">
+                  Token được phát hiện trực tiếp trên DexScreener và chưa có bài gọi trên X.
+                </div>
+              ) : (
+                token.calls.map((call) => {
+                  const kol = kolMap.get(call.handle);
+                  const isBot = kol?.verdict === 'bot';
+
+                  return (
+                    <div
+                      key={call.tweetId}
+                      className="rounded-lg border border-white/10 bg-[#111723] p-4 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-slate-100">
+                              @{call.handle}
+                            </span>
+                            {isBot ? (
+                              <span className="inline-flex items-center gap-1 text-xs text-rose-400">
+                                <ShieldAlert className="h-3.5 w-3.5" />
+                                Bot ({kol?.botScore ?? 80}/100)
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
+                                <ShieldCheck className="h-3.5 w-3.5" />
+                                KOL ({kol?.followers?.toLocaleString('en-US') ?? '—'} flw)
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-500 font-mono-tabular">
+                            Đăng lúc {formatTimeAgo(call.calledAt)}
+                            {call.delayMinutes !== null ? ` · Delay ${call.delayMinutes.toFixed(1)}p` : ''}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onOverrideKol(
+                                call.handle,
+                                kol?.manualOverride === 'trusted' ? null : 'trusted'
+                              )
+                            }
+                            className={`rounded px-2 py-1 text-[11px] font-medium border transition-colors ${
+                              kol?.manualOverride === 'trusted'
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                : 'border-white/10 text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            Tin cậy
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onOverrideKol(
+                                call.handle,
+                                kol?.manualOverride === 'bot' ? null : 'bot'
+                              )
+                            }
+                            className={`rounded px-2 py-1 text-[11px] font-medium border transition-colors ${
+                              kol?.manualOverride === 'bot'
+                                ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                                : 'border-white/10 text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            Chặn Bot
+                          </button>
+                        </div>
+                      </div>
+
+                      {call.text && (
+                        <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap break-words">
+                          {call.text}
+                        </p>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06] text-xs font-mono-tabular text-slate-400">
+                        {call.engagementLoaded ? (
+                          <div className="flex items-center gap-4">
+                            <span className="inline-flex items-center gap-1">
+                              <Heart className="h-3.5 w-3.5 text-rose-400" />
+                              {call.likes ?? 0}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <Repeat2 className="h-3.5 w-3.5 text-emerald-400" />
+                              {call.retweets ?? 0}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <MessageCircle className="h-3.5 w-3.5 text-sky-400" />
+                              {call.replies ?? 0}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <Users className="h-3.5 w-3.5 text-slate-400" />
+                              {(call.views ?? 0).toLocaleString('en-US')} xem
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-500">Chưa nạp tương tác bài X</span>
+                        )}
+
+                        <a
+                          href={call.tweetUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300"
+                        >
+                          <span>Xem bài gốc</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  );
+}

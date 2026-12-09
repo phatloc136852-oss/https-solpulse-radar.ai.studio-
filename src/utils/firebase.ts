@@ -1,0 +1,665 @@
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type Auth,
+  type User,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getDocs,
+  getFirestore,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type Firestore,
+} from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
+import type {
+  FilterCriteria,
+  KolHunterSource,
+  PaperTradeConfig,
+  PaperTradePosition,
+} from '../shared/types';
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId: string | undefined;
+    email: string | null | undefined;
+    emailVerified: boolean | undefined;
+    isAnonymous: boolean | undefined;
+    tenantId: string | null | undefined;
+    providerInfo: Array<{
+      providerId: string;
+      displayName: string | null;
+      email: string | null;
+      photoUrl: string | null;
+    }>;
+  };
+}
+
+const app: FirebaseApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+export const auth: Auth = getAuth(app);
+export const db: Firestore = getFirestore(
+  app,
+  firebaseConfig.firestoreDatabaseId || '(default)'
+);
+
+const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData.map((provider) => ({
+          providerId: provider.providerId,
+          displayName: provider.displayName,
+          email: provider.email,
+          photoUrl: provider.photoURL,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export async function testFirestoreConnection(): Promise<boolean> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Vui lòng kiểm tra cấu hình Firebase hoặc kết nối mạng.');
+    }
+    return false;
+  }
+}
+
+export function subscribeAuth(callback: (user: User | null) => void): () => void {
+  return onAuthStateChanged(auth, callback);
+}
+
+export async function signInWithGoogle(): Promise<User> {
+  const cred = await signInWithPopup(auth, googleProvider);
+  return cred.user;
+}
+
+export async function signOutFirebase(): Promise<void> {
+  await signOut(auth);
+}
+
+export async function upsertUserProfile(user: User): Promise<void> {
+  if (!user.emailVerified) return;
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  const email = (user.email || '').slice(0, 254);
+  const displayName = (user.displayName || email.split('@')[0] || 'Operator').slice(0, 120);
+
+  try {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      await setDoc(ref, {
+        uid: user.uid,
+        email,
+        displayName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        email,
+        displayName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export interface CloudTradeSyncState {
+  status: PaperTradePosition['status'];
+  hash: string;
+}
+
+export interface LoadedCloudState {
+  paperConfig: Partial<PaperTradeConfig> | null;
+  paperPositions: PaperTradePosition[];
+  tradeSyncMap: Map<string, CloudTradeSyncState>;
+  radarCriteria: Partial<FilterCriteria> | null;
+  hunterSources: Array<{
+    id: string;
+    kind: 'telegram_channel' | 'dex_keyword_search';
+    label: string;
+    target: string;
+    enabled: boolean;
+  }>;
+  sourceSyncMap: Map<string, string>;
+}
+
+const SOLANA_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+function sanitizeTradeId(id: string): string {
+  const cleaned = id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  return cleaned || `pt_${Date.now()}`;
+}
+
+export function hashPaperPosition(pos: PaperTradePosition): string {
+  return JSON.stringify([
+    pos.status,
+    pos.currentPriceUsd,
+    pos.currentMc,
+    pos.currentChangePct,
+    pos.netPnlPct,
+    pos.netPnlSol,
+    pos.maxPeakPct,
+    pos.maxDrawdownPct,
+    pos.closedAt,
+    pos.exitPriceUsd,
+    pos.exitMc,
+    pos.closeReason,
+  ]);
+}
+
+function hashHunterSource(s: {
+  id: string;
+  label: string;
+  enabled: boolean;
+}): string {
+  return JSON.stringify([s.id, s.label, s.enabled]);
+}
+
+export async function loadCloudState(uid: string): Promise<LoadedCloudState> {
+  const tradeSyncMap = new Map<string, CloudTradeSyncState>();
+  const sourceSyncMap = new Map<string, string>();
+  let paperConfig: Partial<PaperTradeConfig> | null = null;
+  let radarCriteria: Partial<FilterCriteria> | null = null;
+  const paperPositions: PaperTradePosition[] = [];
+  const hunterSources: LoadedCloudState['hunterSources'] = [];
+
+  try {
+    const configSnap = await getDoc(doc(db, 'users', uid, 'paperConfig', 'default'));
+    if (configSnap.exists()) {
+      const d = configSnap.data();
+      paperConfig = {
+        enabled: typeof d.enabled === 'boolean' ? d.enabled : undefined,
+        buyAmountSol: typeof d.buyAmountSol === 'number' ? d.buyAmountSol : undefined,
+        takeProfitPct: typeof d.takeProfitPct === 'number' ? d.takeProfitPct : undefined,
+        stopLossPct: typeof d.stopLossPct === 'number' ? d.stopLossPct : undefined,
+        slippageFeePct: typeof d.slippageFeePct === 'number' ? d.slippageFeePct : undefined,
+        triggerMode:
+          d.triggerMode === 'five_gates' || d.triggerMode === 'all_alerts'
+            ? d.triggerMode
+            : undefined,
+        maxHoldHours: typeof d.maxHoldHours === 'number' ? d.maxHoldHours : undefined,
+      };
+    }
+
+    const criteriaSnap = await getDoc(doc(db, 'users', uid, 'radarCriteria', 'default'));
+    if (criteriaSnap.exists()) {
+      const d = criteriaSnap.data();
+      radarCriteria = {
+        mcMin: typeof d.mcMin === 'number' ? d.mcMin : undefined,
+        mcMax: typeof d.mcMax === 'number' ? d.mcMax : undefined,
+        ageMinMinutes: typeof d.ageMinMinutes === 'number' ? d.ageMinMinutes : undefined,
+        ageMaxMinutes: typeof d.ageMaxMinutes === 'number' ? d.ageMaxMinutes : undefined,
+        minHolders: typeof d.minHolders === 'number' ? d.minHolders : undefined,
+        minInteractions: typeof d.minInteractions === 'number' ? d.minInteractions : undefined,
+        minFollowers: typeof d.minFollowers === 'number' ? d.minFollowers : undefined,
+        excludeBots: typeof d.excludeBots === 'boolean' ? d.excludeBots : undefined,
+      };
+    }
+
+    const tradesQuery = query(
+      collection(db, 'users', uid, 'paperTrades'),
+      where('ownerId', '==', uid),
+      limit(200)
+    );
+    const tradesSnap = await getDocs(tradesQuery);
+    for (const docSnap of tradesSnap.docs) {
+      const d = docSnap.data();
+      if (
+        typeof d.id !== 'string' ||
+        typeof d.mint !== 'string' ||
+        typeof d.entryPriceUsd !== 'number' ||
+        d.entryPriceUsd <= 0
+      ) {
+        continue;
+      }
+      const pos: PaperTradePosition = {
+        id: d.id,
+        mint: d.mint,
+        symbol: String(d.symbol || ''),
+        name: String(d.name || ''),
+        imageUrl: typeof d.imageUrl === 'string' ? d.imageUrl : null,
+        dexUrl: String(d.dexUrl || ''),
+        alertId: String(d.alertId || ''),
+        alertKind: d.alertKind === 'multi_call' ? 'multi_call' : 'five_gates',
+        caller: String(d.caller || 'unknown'),
+        callerFollowers: typeof d.callerFollowers === 'number' ? d.callerFollowers : null,
+        interactions: typeof d.interactions === 'number' ? d.interactions : 0,
+        status:
+          d.status === 'tp_hit' ||
+          d.status === 'sl_hit' ||
+          d.status === 'timeout' ||
+          d.status === 'manual_closed'
+            ? d.status
+            : 'open',
+        openedAt: String(d.openedAt || new Date().toISOString()),
+        closedAt: typeof d.closedAt === 'string' ? d.closedAt : null,
+        amountSol: typeof d.amountSol === 'number' ? d.amountSol : 1,
+        entryPriceUsd: d.entryPriceUsd,
+        entryMc: typeof d.entryMc === 'number' ? d.entryMc : 0,
+        entryLp: typeof d.entryLp === 'number' ? d.entryLp : null,
+        entryHolders: typeof d.entryHolders === 'number' ? d.entryHolders : 0,
+        entryAgeMinutes: typeof d.entryAgeMinutes === 'number' ? d.entryAgeMinutes : 0,
+        gmgnKolCount: typeof d.gmgnKolCount === 'number' ? d.gmgnKolCount : null,
+        gmgnSmartMoneyCount: typeof d.gmgnSmartMoneyCount === 'number' ? d.gmgnSmartMoneyCount : null,
+        gmgnBundlerRate: typeof d.gmgnBundlerRate === 'number' ? d.gmgnBundlerRate : null,
+        currentPriceUsd:
+          typeof d.currentPriceUsd === 'number' && d.currentPriceUsd > 0
+            ? d.currentPriceUsd
+            : d.entryPriceUsd,
+        currentMc: typeof d.currentMc === 'number' ? d.currentMc : 0,
+        exitPriceUsd: typeof d.exitPriceUsd === 'number' ? d.exitPriceUsd : null,
+        exitMc: typeof d.exitMc === 'number' ? d.exitMc : null,
+        currentChangePct: typeof d.currentChangePct === 'number' ? d.currentChangePct : 0,
+        netPnlPct: typeof d.netPnlPct === 'number' ? d.netPnlPct : 0,
+        netPnlSol: typeof d.netPnlSol === 'number' ? d.netPnlSol : 0,
+        maxPeakPct: typeof d.maxPeakPct === 'number' ? d.maxPeakPct : 0,
+        maxDrawdownPct: typeof d.maxDrawdownPct === 'number' ? d.maxDrawdownPct : 0,
+        lastCheckedAt: String(d.lastCheckedAt || d.openedAt || new Date().toISOString()),
+        closeReason: typeof d.closeReason === 'string' ? d.closeReason : null,
+      };
+      paperPositions.push(pos);
+      tradeSyncMap.set(sanitizeTradeId(pos.id), {
+        status: pos.status,
+        hash: hashPaperPosition(pos),
+      });
+    }
+
+    const sourcesQuery = query(
+      collection(db, 'users', uid, 'hunterSources'),
+      where('ownerId', '==', uid),
+      limit(100)
+    );
+    const sourcesSnap = await getDocs(sourcesQuery);
+    for (const docSnap of sourcesSnap.docs) {
+      const d = docSnap.data();
+      if (d.kind !== 'telegram_channel' && d.kind !== 'dex_keyword_search') continue;
+      if (typeof d.id !== 'string' || typeof d.target !== 'string') continue;
+      const item = {
+        id: d.id,
+        kind: d.kind as 'telegram_channel' | 'dex_keyword_search',
+        label: String(d.label || d.target).slice(0, 120),
+        target: d.target.slice(0, 120),
+        enabled: typeof d.enabled === 'boolean' ? d.enabled : true,
+      };
+      hunterSources.push(item);
+      sourceSyncMap.set(sanitizeTradeId(item.id), hashHunterSource(item));
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${uid}`);
+  }
+
+  return {
+    paperConfig,
+    paperPositions,
+    tradeSyncMap,
+    radarCriteria,
+    hunterSources,
+    sourceSyncMap,
+  };
+}
+
+function clampNum(val: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(val)) return fallback;
+  return Math.min(max, Math.max(min, val));
+}
+
+export async function savePaperConfigToCloud(
+  uid: string,
+  cfg: PaperTradeConfig
+): Promise<void> {
+  const path = `users/${uid}/paperConfig/default`;
+  const ref = doc(db, 'users', uid, 'paperConfig', 'default');
+  const payload = {
+    ownerId: uid,
+    enabled: Boolean(cfg.enabled),
+    buyAmountSol: clampNum(cfg.buyAmountSol, 0.05, 100, 1),
+    takeProfitPct: clampNum(cfg.takeProfitPct, 1, 1000, 20),
+    stopLossPct: clampNum(cfg.stopLossPct, 1, 95, 10),
+    slippageFeePct: clampNum(cfg.slippageFeePct, 0, 20, 0),
+    triggerMode: cfg.triggerMode === 'all_alerts' ? 'all_alerts' : 'five_gates',
+    maxHoldHours: clampNum(Math.round(cfg.maxHoldHours), 1, 168, 24),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      await setDoc(ref, payload);
+    } else {
+      await updateDoc(ref, {
+        enabled: payload.enabled,
+        buyAmountSol: payload.buyAmountSol,
+        takeProfitPct: payload.takeProfitPct,
+        stopLossPct: payload.stopLossPct,
+        slippageFeePct: payload.slippageFeePct,
+        triggerMode: payload.triggerMode,
+        maxHoldHours: payload.maxHoldHours,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function saveRadarCriteriaToCloud(
+  uid: string,
+  crit: FilterCriteria
+): Promise<void> {
+  const path = `users/${uid}/radarCriteria/default`;
+  const ref = doc(db, 'users', uid, 'radarCriteria', 'default');
+  const mcMin = clampNum(crit.mcMin, 0, 100_000_000, 35_000);
+  const mcMax = clampNum(crit.mcMax, mcMin, 1_000_000_000, Math.max(mcMin, 250_000));
+  const ageMinMinutes = clampNum(crit.ageMinMinutes, 0, 100_000, 360);
+  const ageMaxMinutes = clampNum(
+    crit.ageMaxMinutes,
+    ageMinMinutes,
+    500_000,
+    Math.max(ageMinMinutes, 10_080)
+  );
+  const payload = {
+    ownerId: uid,
+    mcMin,
+    mcMax,
+    ageMinMinutes,
+    ageMaxMinutes,
+    minHolders: clampNum(crit.minHolders, 0, 1_000_000, 420),
+    minInteractions: clampNum(crit.minInteractions, 0, 1_000_000, 3),
+    minFollowers: clampNum(crit.minFollowers, 0, 100_000_000, 1000),
+    excludeBots: Boolean(crit.excludeBots),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      await setDoc(ref, payload);
+    } else {
+      await updateDoc(ref, {
+        mcMin: payload.mcMin,
+        mcMax: payload.mcMax,
+        ageMinMinutes: payload.ageMinMinutes,
+        ageMaxMinutes: payload.ageMaxMinutes,
+        minHolders: payload.minHolders,
+        minInteractions: payload.minInteractions,
+        minFollowers: payload.minFollowers,
+        excludeBots: payload.excludeBots,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function syncPaperPositionsToCloud(
+  uid: string,
+  positions: PaperTradePosition[],
+  tradeSyncMap: Map<string, CloudTradeSyncState>
+): Promise<void> {
+  const recent = positions.slice(0, 200);
+  for (const pos of recent) {
+    if (!SOLANA_MINT_RE.test(pos.mint)) continue;
+    if (!(pos.entryPriceUsd > 0) || !(pos.currentPriceUsd > 0)) continue;
+
+    const docId = sanitizeTradeId(pos.id);
+    if (!VALID_ID_RE.test(docId)) continue;
+
+    const nextHash = hashPaperPosition(pos);
+    const prev = tradeSyncMap.get(docId);
+
+    // Terminal state lock: closed trades in cloud cannot be mutated
+    if (prev && prev.status !== 'open') continue;
+    if (prev && prev.hash === nextHash) continue;
+
+    const ref = doc(db, 'users', uid, 'paperTrades', docId);
+    const path = `users/${uid}/paperTrades/${docId}`;
+
+    try {
+      let existsOpen = prev?.status === 'open';
+      if (!prev) {
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          const existingStatus = String(snap.data().status || 'open') as PaperTradePosition['status'];
+          if (existingStatus !== 'open') {
+            tradeSyncMap.set(docId, { status: existingStatus, hash: nextHash });
+            continue;
+          }
+          existsOpen = true;
+        }
+      }
+
+      if (!existsOpen) {
+        const createDoc: Record<string, unknown> = {
+          ownerId: uid,
+          id: docId,
+          mint: pos.mint,
+          symbol: (pos.symbol || 'UNKNOWN').slice(0, 32),
+          name: (pos.name || pos.symbol || 'Unknown Token').slice(0, 160),
+          imageUrl: pos.imageUrl ? pos.imageUrl.slice(0, 1000) : null,
+          dexUrl: (pos.dexUrl || `https://dexscreener.com/solana/${pos.mint}`).slice(0, 512),
+          alertId: (pos.alertId || docId).slice(0, 160),
+          alertKind: pos.alertKind === 'multi_call' ? 'multi_call' : 'five_gates',
+          caller: (pos.caller || 'unknown').slice(0, 256),
+          callerFollowers: typeof pos.callerFollowers === 'number' ? pos.callerFollowers : null,
+          interactions: Math.max(0, Number(pos.interactions) || 0),
+          status: pos.status,
+          openedAt: (pos.openedAt || new Date().toISOString()).slice(0, 64),
+          closedAt: pos.closedAt ? pos.closedAt.slice(0, 64) : null,
+          amountSol: clampNum(pos.amountSol, 0.05, 100, 1),
+          entryPriceUsd: pos.entryPriceUsd,
+          entryMc: Math.max(0, Number(pos.entryMc) || 0),
+          entryLp: typeof pos.entryLp === 'number' ? pos.entryLp : null,
+          entryHolders: Math.max(0, Number(pos.entryHolders) || 0),
+          entryAgeMinutes: Math.max(0, Number(pos.entryAgeMinutes) || 0),
+          gmgnKolCount: typeof pos.gmgnKolCount === 'number' ? pos.gmgnKolCount : null,
+          gmgnSmartMoneyCount:
+            typeof pos.gmgnSmartMoneyCount === 'number' ? pos.gmgnSmartMoneyCount : null,
+          gmgnBundlerRate: typeof pos.gmgnBundlerRate === 'number' ? pos.gmgnBundlerRate : null,
+          currentPriceUsd: pos.currentPriceUsd,
+          currentMc: Math.max(0, Number(pos.currentMc) || 0),
+          exitPriceUsd: typeof pos.exitPriceUsd === 'number' ? pos.exitPriceUsd : null,
+          exitMc: typeof pos.exitMc === 'number' ? pos.exitMc : null,
+          currentChangePct: Number(pos.currentChangePct) || 0,
+          netPnlPct: Number(pos.netPnlPct) || 0,
+          netPnlSol: Number(pos.netPnlSol) || 0,
+          maxPeakPct: Number(pos.maxPeakPct) || 0,
+          maxDrawdownPct: Number(pos.maxDrawdownPct) || 0,
+          lastCheckedAt: (pos.lastCheckedAt || new Date().toISOString()).slice(0, 64),
+          closeReason: pos.closeReason ? pos.closeReason.slice(0, 200) : null,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(ref, createDoc);
+      } else if (pos.status === 'open') {
+        await updateDoc(ref, {
+          currentPriceUsd: pos.currentPriceUsd,
+          currentMc: Math.max(0, Number(pos.currentMc) || 0),
+          currentChangePct: Number(pos.currentChangePct) || 0,
+          netPnlPct: Number(pos.netPnlPct) || 0,
+          netPnlSol: Number(pos.netPnlSol) || 0,
+          maxPeakPct: Number(pos.maxPeakPct) || 0,
+          maxDrawdownPct: Number(pos.maxDrawdownPct) || 0,
+          lastCheckedAt: (pos.lastCheckedAt || new Date().toISOString()).slice(0, 64),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(ref, {
+          status: pos.status,
+          closedAt: (pos.closedAt || new Date().toISOString()).slice(0, 64),
+          currentPriceUsd: pos.currentPriceUsd,
+          currentMc: Math.max(0, Number(pos.currentMc) || 0),
+          exitPriceUsd:
+            typeof pos.exitPriceUsd === 'number' ? pos.exitPriceUsd : pos.currentPriceUsd,
+          exitMc: typeof pos.exitMc === 'number' ? pos.exitMc : Math.max(0, Number(pos.currentMc) || 0),
+          currentChangePct: Number(pos.currentChangePct) || 0,
+          netPnlPct: Number(pos.netPnlPct) || 0,
+          netPnlSol: Number(pos.netPnlSol) || 0,
+          maxPeakPct: Number(pos.maxPeakPct) || 0,
+          maxDrawdownPct: Number(pos.maxDrawdownPct) || 0,
+          lastCheckedAt: (pos.lastCheckedAt || new Date().toISOString()).slice(0, 64),
+          closeReason: pos.closeReason ? pos.closeReason.slice(0, 200) : null,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      tradeSyncMap.set(docId, { status: pos.status, hash: nextHash });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+  }
+}
+
+export async function clearPaperTradesInCloud(
+  uid: string,
+  knownIds: string[] = []
+): Promise<void> {
+  const path = `users/${uid}/paperTrades`;
+  try {
+    const idsToDelete = new Set(knownIds.map((id) => sanitizeTradeId(id)));
+    const q = query(
+      collection(db, 'users', uid, 'paperTrades'),
+      where('ownerId', '==', uid),
+      limit(250)
+    );
+    const snap = await getDocs(q);
+    for (const d of snap.docs) {
+      idsToDelete.add(d.id);
+    }
+
+    const list = Array.from(idsToDelete).filter((id) => VALID_ID_RE.test(id));
+    for (let i = 0; i < list.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const id of list.slice(i, i + 400)) {
+        batch.delete(doc(db, 'users', uid, 'paperTrades', id));
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function syncHunterSourcesToCloud(
+  uid: string,
+  sources: KolHunterSource[],
+  sourceSyncMap: Map<string, string>
+): Promise<void> {
+  const custom = sources.filter(
+    (s) =>
+      !s.builtIn &&
+      (s.kind === 'telegram_channel' || s.kind === 'dex_keyword_search') &&
+      Boolean(s.target.trim())
+  );
+
+  const activeIds = new Set<string>();
+  for (const s of custom) {
+    const docId = sanitizeTradeId(s.id);
+    if (!VALID_ID_RE.test(docId)) continue;
+    activeIds.add(docId);
+
+    const normalized = {
+      id: docId,
+      kind: s.kind as 'telegram_channel' | 'dex_keyword_search',
+      label: (s.label || s.target).slice(0, 120),
+      target: s.target.slice(0, 120),
+      enabled: Boolean(s.enabled),
+    };
+    const nextHash = hashHunterSource(normalized);
+    if (sourceSyncMap.get(docId) === nextHash) continue;
+
+    const ref = doc(db, 'users', uid, 'hunterSources', docId);
+    const path = `users/${uid}/hunterSources/${docId}`;
+    try {
+      const prevKnown = sourceSyncMap.has(docId);
+      const exists = prevKnown ? true : (await getDoc(ref)).exists();
+      if (!exists) {
+        await setDoc(ref, {
+          ownerId: uid,
+          id: normalized.id,
+          kind: normalized.kind,
+          label: normalized.label,
+          target: normalized.target,
+          enabled: normalized.enabled,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(ref, {
+          label: normalized.label,
+          enabled: normalized.enabled,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      sourceSyncMap.set(docId, nextHash);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+  }
+
+  for (const existingId of Array.from(sourceSyncMap.keys())) {
+    if (!activeIds.has(existingId)) {
+      try {
+        await deleteDoc(doc(db, 'users', uid, 'hunterSources', existingId));
+        sourceSyncMap.delete(existingId);
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.DELETE,
+          `users/${uid}/hunterSources/${existingId}`
+        );
+      }
+    }
+  }
+}

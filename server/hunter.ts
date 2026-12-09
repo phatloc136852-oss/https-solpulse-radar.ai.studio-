@@ -1,0 +1,943 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { DiscoverySourceKind, FilterCriteria, KolHunterSource } from '../src/shared/types.ts';
+import {
+  fetchGmgnCalloutGlobal,
+  fetchGmgnSolanaRank,
+  hasGmgnApiKey,
+} from './gmgn.ts';
+import { fetchDexScreenerBatch } from './liveFetcher.ts';
+
+const REQUEST_TIMEOUT_MS = 8000;
+
+const RESERVED_X_HANDLES = new Set([
+  'i',
+  'intent',
+  'search',
+  'hashtag',
+  'home',
+  'explore',
+  'share',
+  'compose',
+  'settings',
+  'tos',
+  'privacy',
+  'notifications',
+  'messages',
+]);
+
+export interface HuntedSignalCandidate {
+  mint: string;
+  symbolHint?: string;
+  handle: string;
+  tweetId: string | null;
+  tweetUrl: string | null;
+  calledAt: string;
+  mcAtCall?: number | null;
+  text: string | null;
+  discoveredVia: DiscoverySourceKind;
+  sourceId: string;
+  likes?: number | null;
+  retweets?: number | null;
+  replies?: number | null;
+  views?: number | null;
+  authorFollowers?: number | null;
+  authorFollowing?: number | null;
+  authorName?: string | null;
+  authorAvatar?: string | null;
+  authorVerified?: boolean;
+  authorBio?: string | null;
+  authorJoined?: string | null;
+}
+
+export function getDefaultHunterSources(): KolHunterSource[] {
+  const hasXKey = Boolean(process.env.TWITTERAPI_IO_KEY || process.env.X_BEARER_TOKEN);
+  const hasGmgn = hasGmgnApiKey();
+  const gmgnMissingMsg =
+    'Chưa có GMGN_API_KEY trong file .env (thư mục gốc) hoặc biến môi trường server';
+
+  return [
+    {
+      id: 'builtin-gmgn-smart-rank',
+      kind: 'gmgn_smart_rank',
+      label: 'GMGN Solana KOL & Smart Money Rank',
+      target: 'SOL Rank · Lọc MC/Tuổi/Holders · Xếp hạng Ví KOL',
+      builtIn: true,
+      enabled: hasGmgn,
+      status: hasGmgn ? 'active' : 'needs_key',
+      lastRunAt: null,
+      lastError: hasGmgn ? null : gmgnMissingMsg,
+      discoveredKolsCount: 0,
+      discoveredCasCount: 0,
+    },
+    {
+      id: 'builtin-gmgn-callout',
+      kind: 'gmgn_kol_feed',
+      label: 'GMGN Global Callouts (Kèo gọi real-time)',
+      target: 'Solana Live Callouts · Kèm @X & Thesis',
+      builtIn: true,
+      enabled: hasGmgn,
+      status: hasGmgn ? 'active' : 'needs_key',
+      lastRunAt: null,
+      lastError: hasGmgn ? null : gmgnMissingMsg,
+      discoveredKolsCount: 0,
+      discoveredCasCount: 0,
+    },
+    {
+      id: 'builtin-dex-x-feed',
+      kind: 'dex_x_feed',
+      label: 'DexScreener X-Call & CTO Feed',
+      target: 'CTO · Profiles · Boosts (Solana)',
+      builtIn: true,
+      enabled: true,
+      status: 'active',
+      lastRunAt: null,
+      lastError: null,
+      discoveredKolsCount: 0,
+      discoveredCasCount: 0,
+    },
+    {
+      id: 'builtin-gecko-solana',
+      kind: 'gecko_solana_feed',
+      label: 'GeckoTerminal Trending & New Pools',
+      target: 'Solana Trending + New Pools → X Socials',
+      builtIn: true,
+      enabled: true,
+      status: 'active',
+      lastRunAt: null,
+      lastError: null,
+      discoveredKolsCount: 0,
+      discoveredCasCount: 0,
+    },
+    {
+      id: 'builtin-dex-kw-pump',
+      kind: 'dex_keyword_search',
+      label: 'DexScreener Social Sweep (Xoay vòng từ khóa)',
+      target: 'pump,cto,sol,ai,meme,cat,dog,pepe',
+      builtIn: true,
+      enabled: true,
+      status: 'active',
+      lastRunAt: null,
+      lastError: null,
+      discoveredKolsCount: 0,
+      discoveredCasCount: 0,
+    },
+    {
+      id: 'builtin-x-search-api',
+      kind: 'x_search_api',
+      label: 'X Search API (Từ khóa CA Solana)',
+      target: '("pump" OR "dexscreener.com/solana")',
+      builtIn: true,
+      enabled: hasXKey,
+      status: hasXKey ? 'active' : 'needs_key',
+      lastRunAt: null,
+      lastError: hasXKey
+        ? null
+        : 'Chưa cấu hình biến môi trường X_BEARER_TOKEN hoặc TWITTERAPI_IO_KEY trên server',
+      discoveredKolsCount: 0,
+      discoveredCasCount: 0,
+    },
+  ];
+}
+
+export function loadHunterSources(persistPath: string): KolHunterSource[] {
+  const defaults = getDefaultHunterSources();
+  try {
+    if (!fs.existsSync(persistPath)) return defaults;
+    const raw = fs.readFileSync(persistPath, 'utf8');
+    const parsed = JSON.parse(raw) as KolHunterSource[];
+    if (!Array.isArray(parsed) || parsed.length === 0) return defaults;
+
+    const hasXKey = Boolean(process.env.TWITTERAPI_IO_KEY || process.env.X_BEARER_TOKEN);
+    const hasGmgn = hasGmgnApiKey();
+    const gmgnMissingMsg =
+      'Chưa có GMGN_API_KEY trong file .env (thư mục gốc) hoặc biến môi trường server';
+
+    const byId = new Map<string, KolHunterSource>();
+    for (const d of defaults) byId.set(d.id, d);
+    for (const item of parsed) {
+      if (!item || typeof item.id !== 'string' || typeof item.kind !== 'string') continue;
+      if (item.id === 'builtin-dex-kw-pump' && item.target === 'pump') {
+        byId.set(item.id, {
+          ...item,
+          label: 'DexScreener Social Sweep (Xoay vòng từ khóa)',
+          target: 'pump,cto,sol,ai,meme,cat,dog,pepe',
+        });
+      } else if (item.id === 'builtin-gmgn-smart-rank' || item.id === 'builtin-gmgn-callout') {
+        const shouldAutoEnable =
+          hasGmgn && (item.status === 'needs_key' ? true : item.enabled);
+        byId.set(item.id, {
+          ...item,
+          enabled: shouldAutoEnable,
+          status: hasGmgn ? (shouldAutoEnable ? 'active' : 'idle') : 'needs_key',
+          lastError: hasGmgn
+            ? item.status === 'needs_key'
+              ? null
+              : item.lastError
+            : gmgnMissingMsg,
+        });
+      } else if (item.id === 'builtin-x-search-api') {
+        byId.set(item.id, {
+          ...item,
+          enabled: hasXKey ? item.enabled : false,
+          status: hasXKey ? (item.enabled ? 'active' : 'idle') : 'needs_key',
+          lastError: hasXKey
+            ? item.lastError
+            : 'Chưa cấu hình biến môi trường X_BEARER_TOKEN hoặc TWITTERAPI_IO_KEY trên server',
+        });
+      } else {
+        byId.set(item.id, item);
+      }
+    }
+    return Array.from(byId.values());
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveHunterSources(persistPath: string, sources: KolHunterSource[]): void {
+  try {
+    const dir = path.dirname(persistPath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const tmpPath = `${persistPath}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(sources, null, 2), 'utf8');
+    fs.renameSync(tmpPath, persistPath);
+  } catch {
+    // Non-fatal persistence error
+  }
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {}
+): Promise<Response | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'SolPulseRadar/1.0',
+        ...(init.headers || {}),
+      },
+    });
+    return res;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function extractXHandleOrStatus(rawUrl: string): {
+  handle: string;
+  tweetId: string | null;
+  tweetUrl: string | null;
+} | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host !== 'x.com' && host !== 'twitter.com') return null;
+
+    const statusMatch = parsed.pathname.match(/^\/([A-Za-z0-9_]{1,30})\/status\/(\d+)/);
+    if (statusMatch) {
+      const handle = statusMatch[1];
+      const tweetId = statusMatch[2];
+      if (RESERVED_X_HANDLES.has(handle.toLowerCase())) return null;
+      return {
+        handle,
+        tweetId,
+        tweetUrl: `https://x.com/${handle}/status/${tweetId}`,
+      };
+    }
+
+    const profileMatch = parsed.pathname.match(/^\/([A-Za-z0-9_]{1,30})\/?$/);
+    if (profileMatch) {
+      const handle = profileMatch[1];
+      if (RESERVED_X_HANDLES.has(handle.toLowerCase())) return null;
+      return {
+        handle,
+        tweetId: null,
+        tweetUrl: null,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function parseFlexibleXRef(rawInput: string | null | undefined): {
+  handle: string;
+  tweetId: string | null;
+  tweetUrl: string | null;
+} | null {
+  if (!rawInput) return null;
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    return extractXHandleOrStatus(trimmed);
+  }
+
+  const handle = trimmed.replace(/^@/, '');
+  if (!/^[A-Za-z0-9_]{1,30}$/.test(handle) || RESERVED_X_HANDLES.has(handle.toLowerCase())) {
+    return null;
+  }
+  return {
+    handle,
+    tweetId: null,
+    tweetUrl: `https://x.com/${handle}`,
+  };
+}
+
+export async function runGmgnRankHunterSource(
+  sourceId: string,
+  criteria: FilterCriteria
+): Promise<{
+  candidates: HuntedSignalCandidate[];
+  error: string | null;
+  needsKey?: boolean;
+}> {
+  const rankRes = await fetchGmgnSolanaRank(criteria);
+  if (rankRes.needsKey || rankRes.error) {
+    return { candidates: [], error: rankRes.error, needsKey: rankRes.needsKey };
+  }
+
+  const candidates: HuntedSignalCandidate[] = [];
+  const seenKeys = new Set<string>();
+  const nowIso = new Date().toISOString();
+
+  for (const snap of rankRes.snapshots) {
+    const parsedX = parseFlexibleXRef(snap.twitterRaw);
+    if (!parsedX) continue;
+
+    const key = `${snap.mint}:${parsedX.handle.toLowerCase()}:${parsedX.tweetId ?? 'profile'}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    const summaryParts: string[] = [];
+    if ((snap.renownedCount ?? 0) > 0) summaryParts.push(`${snap.renownedCount} ví KOL`);
+    if ((snap.smartDegenCount ?? 0) > 0) summaryParts.push(`${snap.smartDegenCount} Smart Money`);
+
+    candidates.push({
+      mint: snap.mint,
+      symbolHint: snap.symbol || undefined,
+      handle: parsedX.handle,
+      tweetId: parsedX.tweetId,
+      tweetUrl: parsedX.tweetUrl ?? `https://x.com/${parsedX.handle}`,
+      calledAt: nowIso,
+      mcAtCall: snap.marketCap,
+      text: summaryParts.length > 0 ? `GMGN Rank: ${summaryParts.join(' · ')}` : null,
+      discoveredVia: 'gmgn_smart_rank',
+      sourceId,
+    });
+  }
+
+  return { candidates, error: null };
+}
+
+export async function runGmgnCalloutHunterSource(
+  sourceId: string
+): Promise<{
+  candidates: HuntedSignalCandidate[];
+  error: string | null;
+  needsKey?: boolean;
+}> {
+  const calloutRes = await fetchGmgnCalloutGlobal();
+  if (calloutRes.needsKey || calloutRes.error) {
+    return { candidates: [], error: calloutRes.error, needsKey: calloutRes.needsKey };
+  }
+
+  const candidates: HuntedSignalCandidate[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const entry of calloutRes.entries) {
+    const parsedX = parseFlexibleXRef(entry.twitterRaw);
+    if (!parsedX) continue;
+
+    const key = `${entry.mint}:${parsedX.handle.toLowerCase()}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    const badgePrefix = entry.isKol ? '[GMGN KOL] ' : '';
+    const thesis = entry.thesis ? `${badgePrefix}${entry.thesis}` : entry.isKol ? 'GMGN Verified KOL Callout' : null;
+
+    candidates.push({
+      mint: entry.mint,
+      symbolHint: entry.symbol || undefined,
+      handle: parsedX.handle,
+      tweetId: parsedX.tweetId,
+      tweetUrl: parsedX.tweetUrl ?? `https://x.com/${parsedX.handle}`,
+      calledAt: entry.createdAtIso,
+      mcAtCall: entry.callMc,
+      text: thesis,
+      discoveredVia: 'gmgn_kol_feed',
+      sourceId,
+    });
+  }
+
+  return { candidates, error: null };
+}
+
+interface DexFeedEntry {
+  chainId?: string;
+  tokenAddress?: string;
+  links?: Array<{ type?: string; label?: string; url?: string }>;
+}
+
+export async function runDexXFeedSource(
+  sourceId: string
+): Promise<{ candidates: HuntedSignalCandidate[]; error: string | null }> {
+  const endpoints = [
+    'https://api.dexscreener.com/community-takeovers/latest/v1',
+    'https://api.dexscreener.com/token-profiles/latest/v1',
+    'https://api.dexscreener.com/token-boosts/latest/v1',
+    'https://api.dexscreener.com/token-boosts/top/v1',
+  ];
+
+  const responses = await Promise.all(
+    endpoints.map(async (url) => {
+      const res = await fetchWithTimeout(url, { headers: { Accept: 'application/json' } });
+      if (!res || !res.ok) return null;
+      try {
+        return (await res.json()) as DexFeedEntry[];
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  const okCount = responses.filter((r) => Array.isArray(r)).length;
+  if (okCount === 0) {
+    return { candidates: [], error: 'Không kết nối được API DexScreener.' };
+  }
+
+  const seenKeys = new Set<string>();
+  const candidates: HuntedSignalCandidate[] = [];
+  const nowIso = new Date().toISOString();
+
+  for (const list of responses) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (item.chainId !== 'solana' || !item.tokenAddress) continue;
+      if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(item.tokenAddress)) continue;
+      if (!Array.isArray(item.links)) continue;
+
+      for (const link of item.links) {
+        if (!link.url) continue;
+        const parsedX = extractXHandleOrStatus(link.url);
+        if (!parsedX) continue;
+        // Prioritize real tweet status links, also allow direct profile handles
+        const key = `${item.tokenAddress}:${parsedX.handle.toLowerCase()}:${parsedX.tweetId ?? 'profile'}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+
+        candidates.push({
+          mint: item.tokenAddress,
+          handle: parsedX.handle,
+          tweetId: parsedX.tweetId,
+          tweetUrl: parsedX.tweetUrl ?? `https://x.com/${parsedX.handle}`,
+          calledAt: nowIso,
+          text: null,
+          discoveredVia: 'dex_x_feed',
+          sourceId,
+        });
+      }
+    }
+  }
+
+  return { candidates: candidates.slice(0, 90), error: null };
+}
+
+interface GeckoPoolListResponse {
+  included?: Array<{
+    type?: string;
+    attributes?: {
+      address?: string;
+      symbol?: string;
+    };
+  }>;
+}
+
+export async function runGeckoSolanaFeedSource(
+  sourceId: string
+): Promise<{ candidates: HuntedSignalCandidate[]; error: string | null }> {
+  const endpoints = [
+    'https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?include=base_token',
+    'https://api.geckoterminal.com/api/v2/networks/solana/new_pools?include=base_token',
+  ];
+
+  const responses = await Promise.all(
+    endpoints.map(async (url) => {
+      const res = await fetchWithTimeout(url, { headers: { Accept: 'application/json' } });
+      if (!res || !res.ok) return null;
+      try {
+        return (await res.json()) as GeckoPoolListResponse;
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  const okCount = responses.filter(Boolean).length;
+  if (okCount === 0) {
+    return { candidates: [], error: 'Không kết nối được API GeckoTerminal.' };
+  }
+
+  const mintSet = new Set<string>();
+  for (const resp of responses) {
+    for (const inc of resp?.included ?? []) {
+      const addr = inc?.attributes?.address;
+      if (inc?.type === 'token' && addr && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)) {
+        mintSet.add(addr);
+      }
+    }
+  }
+
+  const mints = Array.from(mintSet).slice(0, 60);
+  if (mints.length === 0) {
+    return { candidates: [], error: null };
+  }
+
+  const dexMap = await fetchDexScreenerBatch(mints);
+  const candidates: HuntedSignalCandidate[] = [];
+  const seenKeys = new Set<string>();
+  const nowIso = new Date().toISOString();
+
+  for (const [mint, pair] of dexMap.entries()) {
+    const socials = pair.info?.socials ?? [];
+    for (const s of socials) {
+      if (!s.url) continue;
+      const parsedX = extractXHandleOrStatus(s.url);
+      if (!parsedX) continue;
+      const key = `${mint}:${parsedX.handle.toLowerCase()}:${parsedX.tweetId ?? 'profile'}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
+      candidates.push({
+        mint,
+        symbolHint: pair.baseToken?.symbol,
+        handle: parsedX.handle,
+        tweetId: parsedX.tweetId,
+        tweetUrl: parsedX.tweetUrl ?? `https://x.com/${parsedX.handle}`,
+        calledAt: nowIso,
+        text: null,
+        discoveredVia: 'gecko_solana_feed',
+        sourceId,
+      });
+    }
+  }
+
+  return { candidates, error: null };
+}
+
+interface DexSearchResponse {
+  pairs?: Array<{
+    chainId?: string;
+    baseToken?: { address?: string; symbol?: string };
+    marketCap?: number;
+    fdv?: number;
+    info?: {
+      socials?: Array<{ type?: string; url?: string }>;
+    };
+  }>;
+}
+
+let keywordCursor = 0;
+
+export async function runDexKeywordSource(
+  sourceId: string,
+  keywordExpr: string
+): Promise<{ candidates: HuntedSignalCandidate[]; error: string | null }> {
+  const tokens = keywordExpr
+    .split(',')
+    .map((k) => k.trim())
+    .filter((k) => /^[A-Za-z0-9 _-]{2,40}$/.test(k));
+  if (tokens.length === 0) {
+    return { candidates: [], error: 'Từ khóa tìm kiếm không hợp lệ.' };
+  }
+
+  // Rotate through up to 2 keywords per run so continuous polling sweeps broad Solana pairs
+  const activeKeywords: string[] = [];
+  const batchLen = Math.min(2, tokens.length);
+  for (let i = 0; i < batchLen; i++) {
+    activeKeywords.push(tokens[(keywordCursor + i) % tokens.length]);
+  }
+  keywordCursor = (keywordCursor + batchLen) % tokens.length;
+
+  const searchResults = await Promise.all(
+    activeKeywords.map(async (kw) => {
+      const url = `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(kw)}`;
+      const res = await fetchWithTimeout(url, { headers: { Accept: 'application/json' } });
+      if (!res || !res.ok) return null;
+      try {
+        return (await res.json()) as DexSearchResponse;
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  if (searchResults.every((r) => r === null)) {
+    return { candidates: [], error: 'DexScreener Search không phản hồi.' };
+  }
+
+  const candidates: HuntedSignalCandidate[] = [];
+  const seenKeys = new Set<string>();
+  const nowIso = new Date().toISOString();
+
+  for (const data of searchResults) {
+    const pairs = Array.isArray(data?.pairs) ? data.pairs : [];
+    for (const pair of pairs) {
+      if (pair.chainId !== 'solana' || !pair.baseToken?.address) continue;
+      const mint = pair.baseToken.address;
+      if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) continue;
+
+      const socials = pair.info?.socials ?? [];
+      for (const s of socials) {
+        if (!s.url) continue;
+        const parsedX = extractXHandleOrStatus(s.url);
+        if (!parsedX) continue;
+        const key = `${mint}:${parsedX.handle.toLowerCase()}:${parsedX.tweetId ?? 'profile'}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+
+        candidates.push({
+          mint,
+          symbolHint: pair.baseToken.symbol,
+          handle: parsedX.handle,
+          tweetId: parsedX.tweetId,
+          tweetUrl: parsedX.tweetUrl ?? `https://x.com/${parsedX.handle}`,
+          calledAt: nowIso,
+          text: null,
+          discoveredVia: 'dex_x_feed',
+          sourceId,
+        });
+      }
+    }
+  }
+
+  return { candidates: candidates.slice(0, 60), error: null };
+}
+
+function decodeBasicEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+}
+
+export function normalizeTelegramSlug(rawInput: string): string | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+  let slug = trimmed;
+  if (trimmed.startsWith('@')) {
+    slug = trimmed.slice(1);
+  } else if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const u = new URL(trimmed);
+      const host = u.hostname.toLowerCase();
+      if (host !== 't.me' && host !== 'telegram.me') return null;
+      const parts = u.pathname.split('/').filter(Boolean);
+      slug = parts[0] === 's' ? (parts[1] ?? '') : (parts[0] ?? '');
+    } catch {
+      return null;
+    }
+  }
+  if (!/^[A-Za-z0-9_]{4,40}$/.test(slug)) return null;
+  return slug;
+}
+
+export async function runTelegramChannelSource(
+  sourceId: string,
+  channelSlug: string
+): Promise<{ candidates: HuntedSignalCandidate[]; error: string | null }> {
+  const slug = normalizeTelegramSlug(channelSlug);
+  if (!slug) {
+    return { candidates: [], error: 'Tên kênh Telegram công khai không hợp lệ.' };
+  }
+
+  // Hardcoded https://t.me/s/ prefix prevents SSRF to arbitrary hosts
+  const url = `https://t.me/s/${encodeURIComponent(slug)}`;
+  const res = await fetchWithTimeout(url, {
+    headers: {
+      Accept: 'text/html',
+      'User-Agent': 'Mozilla/5.0 (compatible; SolPulseRadar/1.0)',
+    },
+  });
+  if (!res || !res.ok) {
+    return { candidates: [], error: `Không tải được xem trước công khai t.me/s/${slug}.` };
+  }
+
+  const html = await res.text();
+  if (!html.includes('tgme_widget_message_wrap')) {
+    return {
+      candidates: [],
+      error: `Kênh @${slug} không bật xem trước công khai (t.me/s) hoặc chưa có bài đăng.`,
+    };
+  }
+
+  const blocks = html.split('tgme_widget_message_wrap').slice(1);
+  const candidates: HuntedSignalCandidate[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const block of blocks.slice(-40)) {
+    const dtMatch = block.match(/datetime="([^"]+)"/);
+    const calledAt =
+      dtMatch && Number.isFinite(Date.parse(dtMatch[1]))
+        ? new Date(Date.parse(dtMatch[1])).toISOString()
+        : new Date().toISOString();
+
+    const textBlockMatch = block.match(/tgme_widget_message_text[^>]*>([\s\S]*?)<\/div>/);
+    const rawSegment = textBlockMatch ? textBlockMatch[1] : block;
+    const decoded = decodeBasicEntities(rawSegment);
+
+    // Extract Solana mints in message text or dexscreener/debot/pump URLs
+    const mints = Array.from(
+      new Set(decoded.match(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g) ?? [])
+    ).filter((m) => !m.startsWith('http') && /[a-z]/.test(m) && /[A-Z0-9]/.test(m));
+
+    if (mints.length === 0) continue;
+
+    // Extract X tweet status URLs or @handles in message
+    const xStatusMatches = Array.from(
+      decoded.matchAll(/https?:\/\/(?:x|twitter)\.com\/([A-Za-z0-9_]{1,30})\/status\/(\d+)/gi)
+    );
+    const xHandleMentions = Array.from(decoded.matchAll(/@([A-Za-z0-9_]{3,30})\b/g))
+      .map((m) => m[1])
+      .filter((h) => h.toLowerCase() !== slug.toLowerCase() && !RESERVED_X_HANDLES.has(h.toLowerCase()));
+
+    const cleanText = decoded.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 280);
+
+    for (const mint of mints.slice(0, 3)) {
+      if (xStatusMatches.length > 0) {
+        for (const xm of xStatusMatches.slice(0, 3)) {
+          const handle = xm[1];
+          const tweetId = xm[2];
+          if (RESERVED_X_HANDLES.has(handle.toLowerCase())) continue;
+          const key = `${mint}:${handle.toLowerCase()}:${tweetId}`;
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+
+          candidates.push({
+            mint,
+            handle,
+            tweetId,
+            tweetUrl: `https://x.com/${handle}/status/${tweetId}`,
+            calledAt,
+            text: cleanText,
+            discoveredVia: 'telegram_channel',
+            sourceId,
+          });
+        }
+      } else if (xHandleMentions.length > 0) {
+        const handle = xHandleMentions[0];
+        const key = `${mint}:${handle.toLowerCase()}:tg`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+
+        candidates.push({
+          mint,
+          handle,
+          tweetId: null,
+          tweetUrl: `https://x.com/${handle}`,
+          calledAt,
+          text: cleanText,
+          discoveredVia: 'telegram_channel',
+          sourceId,
+        });
+      }
+    }
+  }
+
+  return { candidates, error: null };
+}
+
+interface TwitterApiIoResponse {
+  tweets?: Array<{
+    id?: string;
+    url?: string;
+    text?: string;
+    createdAt?: string;
+    likeCount?: number;
+    retweetCount?: number;
+    replyCount?: number;
+    viewCount?: number;
+    author?: {
+      userName?: string;
+      name?: string;
+      profilePicture?: string;
+      followers?: number;
+      following?: number;
+      isBlueVerified?: boolean;
+      description?: string;
+      createdAt?: string;
+    };
+  }>;
+}
+
+interface XApiV2Response {
+  data?: Array<{
+    id: string;
+    text: string;
+    author_id: string;
+    created_at?: string;
+    public_metrics?: {
+      like_count?: number;
+      retweet_count?: number;
+      reply_count?: number;
+      impression_count?: number;
+    };
+  }>;
+  includes?: {
+    users?: Array<{
+      id: string;
+      username: string;
+      name: string;
+      profile_image_url?: string;
+      verified?: boolean;
+      description?: string;
+      created_at?: string;
+      public_metrics?: {
+        followers_count?: number;
+        following_count?: number;
+      };
+    }>;
+  };
+}
+
+export async function runXSearchApiSource(
+  sourceId: string,
+  query: string
+): Promise<{
+  candidates: HuntedSignalCandidate[];
+  error: string | null;
+  needsKey?: boolean;
+}> {
+  const twitterIoKey = process.env.TWITTERAPI_IO_KEY?.trim();
+  const xBearer = process.env.X_BEARER_TOKEN?.trim();
+
+  if (!twitterIoKey && !xBearer) {
+    return {
+      candidates: [],
+      needsKey: true,
+      error: 'Chưa cấu hình biến môi trường X_BEARER_TOKEN hoặc TWITTERAPI_IO_KEY trên server',
+    };
+  }
+
+  const candidates: HuntedSignalCandidate[] = [];
+  const seenKeys = new Set<string>();
+
+  if (twitterIoKey) {
+    const url = `https://api.twitterapi.io/twitter/tweet/advanced_search?query=${encodeURIComponent(query)}&queryType=Latest`;
+    const res = await fetchWithTimeout(url, {
+      headers: {
+        'X-API-Key': twitterIoKey,
+        Accept: 'application/json',
+      },
+    });
+    if (!res || !res.ok) {
+      return { candidates: [], error: `TwitterAPI.io trả về mã ${res?.status ?? 'timeout'}.` };
+    }
+    const data = (await res.json()) as TwitterApiIoResponse;
+    for (const tw of data.tweets ?? []) {
+      const handle = tw.author?.userName;
+      const tweetId = tw.id;
+      const text = tw.text || '';
+      if (!handle || !tweetId) continue;
+
+      const mints = Array.from(new Set(text.match(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g) ?? [])).filter(
+        (m) => /[a-z]/.test(m) && /[A-Z0-9]/.test(m)
+      );
+      for (const mint of mints) {
+        const key = `${mint}:${handle.toLowerCase()}:${tweetId}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+
+        candidates.push({
+          mint,
+          handle,
+          tweetId,
+          tweetUrl: `https://x.com/${handle}/status/${tweetId}`,
+          calledAt:
+            tw.createdAt && Number.isFinite(Date.parse(tw.createdAt))
+              ? new Date(Date.parse(tw.createdAt)).toISOString()
+              : new Date().toISOString(),
+          text,
+          discoveredVia: 'x_search_api',
+          sourceId,
+          likes: tw.likeCount ?? 0,
+          retweets: tw.retweetCount ?? 0,
+          replies: tw.replyCount ?? 0,
+          views: tw.viewCount ?? 0,
+          authorFollowers: tw.author?.followers ?? null,
+          authorFollowing: tw.author?.following ?? null,
+          authorName: tw.author?.name ?? null,
+          authorAvatar: tw.author?.profilePicture ?? null,
+          authorVerified: Boolean(tw.author?.isBlueVerified),
+          authorBio: tw.author?.description ?? null,
+          authorJoined: tw.author?.createdAt ?? null,
+        });
+      }
+    }
+    return { candidates, error: null };
+  }
+
+  // Official X API v2 Recent Search
+  const url = `https://api.x.com/2/tweets/search/recent?query=${encodeURIComponent(`${query} -is:retweet`)}&max_results=25&tweet.fields=created_at,public_metrics,author_id&expansions=author_id&user.fields=username,name,profile_image_url,public_metrics,verified,description,created_at`;
+  const res = await fetchWithTimeout(url, {
+    headers: {
+      Authorization: `Bearer ${xBearer}`,
+      Accept: 'application/json',
+    },
+  });
+  if (!res || !res.ok) {
+    return { candidates: [], error: `X Search API v2 trả về mã ${res?.status ?? 'timeout'}.` };
+  }
+
+  const data = (await res.json()) as XApiV2Response;
+  const userMap = new Map((data.includes?.users ?? []).map((u) => [u.id, u]));
+
+  for (const tw of data.data ?? []) {
+    const user = userMap.get(tw.author_id);
+    if (!user?.username) continue;
+    const mints = Array.from(new Set(tw.text.match(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g) ?? [])).filter(
+      (m) => /[a-z]/.test(m) && /[A-Z0-9]/.test(m)
+    );
+    for (const mint of mints) {
+      const key = `${mint}:${user.username.toLowerCase()}:${tw.id}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
+      candidates.push({
+        mint,
+        handle: user.username,
+        tweetId: tw.id,
+        tweetUrl: `https://x.com/${user.username}/status/${tw.id}`,
+        calledAt: tw.created_at || new Date().toISOString(),
+        text: tw.text,
+        discoveredVia: 'x_search_api',
+        sourceId,
+        likes: tw.public_metrics?.like_count ?? 0,
+        retweets: tw.public_metrics?.retweet_count ?? 0,
+        replies: tw.public_metrics?.reply_count ?? 0,
+        views: tw.public_metrics?.impression_count ?? 0,
+        authorFollowers: user.public_metrics?.followers_count ?? null,
+        authorFollowing: user.public_metrics?.following_count ?? null,
+        authorName: user.name ?? null,
+        authorAvatar: user.profile_image_url ?? null,
+        authorVerified: Boolean(user.verified),
+        authorBio: user.description ?? null,
+        authorJoined: user.created_at ?? null,
+      });
+    }
+  }
+
+  return { candidates, error: null };
+}

@@ -1,0 +1,342 @@
+export interface FilterCriteria {
+  mcMin: number;
+  mcMax: number;
+  ageMinMinutes: number;
+  ageMaxMinutes: number;
+  minHolders: number;
+  minInteractions: number;
+  minViews: number;
+  minFollowers: number;
+  excludeBots: boolean;
+}
+
+export const DEFAULT_FILTER_CRITERIA: FilterCriteria = {
+  mcMin: 35000,
+  mcMax: 250000,
+  ageMinMinutes: 360, // 6 hours
+  ageMaxMinutes: 10080, // 7 days
+  minHolders: 420,
+  minInteractions: 3, // likes + retweets + replies
+  minViews: 50,
+  minFollowers: 1000,
+  excludeBots: true,
+};
+
+export type BotVerdict = 'human_kol' | 'suspect' | 'bot';
+
+export type SignalTier =
+  | 'single_account'
+  | 'co_blast'
+  | 'borderline'
+  | 'independent_confirmation';
+
+export interface MultiCallSignal {
+  tier: SignalTier;
+  rawDistinctAccounts: string[];
+  effectiveIndependentSources: string[];
+  spreadMinutes: number;
+  isMultiCallAlert: boolean;
+}
+
+export interface CoordinatedClusterPair {
+  accounts: [string, string];
+  coOccurCaCount: number;
+  collapsed: boolean;
+  cas: string[];
+}
+
+export type DiscoverySourceKind =
+  | 'log_file'
+  | 'dex_x_feed'
+  | 'gecko_solana_feed'
+  | 'gmgn_kol_feed'
+  | 'gmgn_smart_rank'
+  | 'telegram_channel'
+  | 'x_search_api'
+  | 'manual';
+
+export type HunterSourceKind =
+  | 'dex_x_feed'
+  | 'dex_keyword_search'
+  | 'gecko_solana_feed'
+  | 'gmgn_kol_feed'
+  | 'gmgn_smart_rank'
+  | 'telegram_channel'
+  | 'x_search_api';
+
+export interface KolHunterSource {
+  id: string;
+  kind: HunterSourceKind;
+  label: string;
+  target: string;
+  builtIn: boolean;
+  enabled: boolean;
+  status: 'active' | 'idle' | 'error' | 'needs_key';
+  lastRunAt: string | null;
+  lastError: string | null;
+  discoveredKolsCount: number;
+  discoveredCasCount: number;
+}
+
+export interface KolProfile {
+  handle: string;
+  name: string;
+  avatarUrl: string | null;
+  followers: number | null;
+  following: number | null;
+  tweetsCount: number | null;
+  joinedAt: string | null;
+  verified: boolean;
+  description: string;
+  callsInLog: number;
+  uniqueTokensCalled: number;
+  avgCallIntervalMinutes: number | null;
+  clusteredWith: string[];
+  botScore: number; // 0-100 (higher = more likely automated bot)
+  botReasons: string[];
+  verdict: BotVerdict;
+  manualOverride: 'trusted' | 'bot' | null;
+  lastCheckedAt: string | null;
+  discoveredVia: DiscoverySourceKind;
+  discoveredAt: string | null;
+  trackedCallsWithMc: number;
+  winningCalls: number;
+  x2Calls: number;
+  winRatePct: number | null;
+  avgMultiplier: number | null;
+  bestMultiplier: number | null;
+  bestSymbol: string | null;
+}
+
+export interface XCallPost {
+  tweetId: string;
+  tweetUrl: string;
+  handle: string;
+  calledAt: string;
+  mcAtCall: number | null;
+  text: string | null;
+  likes: number | null;
+  retweets: number | null;
+  replies: number | null;
+  bookmarks: number | null;
+  views: number | null;
+  totalInteractions: number | null;
+  delayMinutes: number | null;
+  logVerdict: string;
+  logScore: number | null;
+  engagementLoaded: boolean;
+}
+
+export type OverallStatus = 'matched' | 'partial' | 'rejected' | 'pending';
+
+export interface GateCheckResult {
+  mcPass: boolean | null;
+  agePass: boolean | null;
+  holdersPass: boolean | null;
+  nonBotPass: boolean | null;
+  engagementPass: boolean | null;
+  overallStatus: OverallStatus;
+  failReasons: string[];
+  passCount: number;
+  totalGates: number;
+}
+
+export interface MonitoredToken {
+  mint: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  dexUrl: string;
+  debotUrl: string;
+  dexId: string | null;
+  priceUsd: number | null;
+  priceChange5m: number | null;
+  priceChange1h: number | null;
+  priceChange24h: number | null;
+  volume24h: number | null;
+  buys24h: number | null;
+  sells24h: number | null;
+  liveMc: number | null;
+  liveLp: number | null;
+  pairCreatedAt: number | null;
+  liveAgeMinutes: number | null;
+  holders: number | null;
+  holdersSource: 'rugcheck' | 'geckoterminal' | 'gmgn' | null;
+  top10Pct: number | null;
+  lpLockedPct: number | null;
+  rugScore: number | null;
+  gmgnSmartDegenCount?: number | null;
+  gmgnRenownedCount?: number | null;
+  gmgnRugRatio?: number | null;
+  gmgnBundlerRate?: number | null;
+  logMc: number | null;
+  logLp: number | null;
+  logAgeMinutes: number | null;
+  calls: XCallPost[];
+  bestCaller: string;
+  totalCallCount: number;
+  uniqueCallerCount: number;
+  signal: MultiCallSignal;
+  source:
+    | 'log_file'
+    | 'manual'
+    | 'dex_discovery'
+    | 'hunter_dex'
+    | 'hunter_gmgn'
+    | 'hunter_tg'
+    | 'hunter_x';
+  lastUpdatedAt: string | null;
+  gates: GateCheckResult;
+}
+
+export interface PushAlertEvent {
+  id: string;
+  mint: string;
+  symbol: string;
+  name: string;
+  triggeredAt: string;
+  alertKind: 'five_gates' | 'multi_call';
+  mc: number;
+  ageMinutes: number;
+  holders: number;
+  caller: string;
+  callerFollowers: number | null;
+  interactions: number;
+  signalTier?: SignalTier;
+  independentSources?: number;
+  spreadMinutes?: number;
+  tweetUrl: string;
+  debotUrl: string;
+  dexUrl: string;
+  reason: string;
+}
+
+export interface PaperTradeConfig {
+  enabled: boolean;
+  buyAmountSol: number;
+  takeProfitPct: number;
+  stopLossPct: number;
+  slippageFeePct: number;
+  triggerMode: 'five_gates' | 'all_alerts';
+  maxHoldHours: number;
+}
+
+export const DEFAULT_PAPER_TRADE_CONFIG: PaperTradeConfig = {
+  enabled: true,
+  buyAmountSol: 1,
+  takeProfitPct: 20,
+  stopLossPct: 10,
+  slippageFeePct: 0,
+  triggerMode: 'five_gates',
+  maxHoldHours: 24,
+};
+
+export type PaperTradeStatus = 'open' | 'tp_hit' | 'sl_hit' | 'timeout' | 'manual_closed';
+
+export interface PaperTradePosition {
+  id: string;
+  mint: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  dexUrl: string;
+  alertId: string;
+  alertKind: 'five_gates' | 'multi_call';
+  caller: string;
+  callerFollowers: number | null;
+  interactions: number;
+  status: PaperTradeStatus;
+  openedAt: string;
+  closedAt: string | null;
+  amountSol: number;
+  entryPriceUsd: number;
+  entryMc: number;
+  entryLp: number | null;
+  entryHolders: number;
+  entryAgeMinutes: number;
+  gmgnKolCount: number | null;
+  gmgnSmartMoneyCount: number | null;
+  gmgnBundlerRate: number | null;
+  currentPriceUsd: number;
+  currentMc: number;
+  exitPriceUsd: number | null;
+  exitMc: number | null;
+  currentChangePct: number;
+  netPnlPct: number;
+  netPnlSol: number;
+  maxPeakPct: number;
+  maxDrawdownPct: number;
+  lastCheckedAt: string;
+  closeReason: string | null;
+}
+
+export interface PaperTradeStats {
+  totalTrades: number;
+  openTrades: number;
+  closedTrades: number;
+  tpHits: number;
+  slHits: number;
+  timeouts: number;
+  manualClosed: number;
+  winRatePct: number | null;
+  realizedPnlSol: number;
+  unrealizedPnlSol: number;
+  totalPnlSol: number;
+  profitFactor: number | null;
+  avgPeakPct: number | null;
+  avgDrawdownPct: number | null;
+}
+
+export interface PaperTradeSnapshot {
+  config: PaperTradeConfig;
+  positions: PaperTradePosition[];
+  stats: PaperTradeStats;
+}
+
+export interface RadarSnapshot {
+  tokens: MonitoredToken[];
+  kols: KolProfile[];
+  clusters: CoordinatedClusterPair[];
+  alerts: PushAlertEvent[];
+  hunterSources: KolHunterSource[];
+  paperTrading: PaperTradeSnapshot;
+  criteria: FilterCriteria;
+  isScanning: boolean;
+  isHunting: boolean;
+  lastScanAt: string | null;
+  nextScanAt: string | null;
+  lastHuntAt: string | null;
+  scanCycleCount: number;
+  sourceTitle: string;
+}
+
+export type WsServerMessage =
+  | { type: 'snapshot'; payload: RadarSnapshot }
+  | {
+      type: 'tokens:updated';
+      payload: {
+        tokens: MonitoredToken[];
+        clusters: CoordinatedClusterPair[];
+        lastScanAt: string;
+        nextScanAt: string;
+        scanCycleCount: number;
+        isScanning: boolean;
+      };
+    }
+  | { type: 'kols:updated'; payload: { kols: KolProfile[]; clusters: CoordinatedClusterPair[] } }
+  | {
+      type: 'hunter:updated';
+      payload: {
+        hunterSources: KolHunterSource[];
+        isHunting: boolean;
+        lastHuntAt: string | null;
+      };
+    }
+  | { type: 'paper:updated'; payload: PaperTradeSnapshot }
+  | { type: 'criteria:updated'; payload: { criteria: FilterCriteria } }
+  | { type: 'alert:triggered'; payload: PushAlertEvent }
+  | {
+      type: 'scan:status';
+      payload: { isScanning: boolean; lastScanAt: string | null; nextScanAt: string | null };
+    };
+

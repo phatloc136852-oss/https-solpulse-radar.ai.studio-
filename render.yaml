@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: solpulse-radar
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 22.23.5
+      - key: GMGN_API_KEY
+        sync: false

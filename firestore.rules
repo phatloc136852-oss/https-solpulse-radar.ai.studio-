@@ -1,0 +1,286 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalStr(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNum(data, field) {
+      return !(field in data) || data[field] == null || (data[field] is number);
+    }
+
+    function isValidUserProfile(d, userId) {
+      return d.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+        d.uid is string && d.uid == userId && d.uid.size() <= 128 &&
+        d.email is string && d.email.size() <= 254 &&
+        d.displayName is string && d.displayName.size() <= 120 &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidPaperConfig(d, userId) {
+      return d.keys().hasAll([
+          'ownerId', 'enabled', 'buyAmountSol', 'takeProfitPct', 'stopLossPct',
+          'slippageFeePct', 'triggerMode', 'maxHoldHours', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'ownerId', 'enabled', 'buyAmountSol', 'takeProfitPct', 'stopLossPct',
+          'slippageFeePct', 'triggerMode', 'maxHoldHours', 'updatedAt'
+        ]) &&
+        d.ownerId is string && d.ownerId == userId && d.ownerId.size() <= 128 &&
+        d.enabled is bool &&
+        d.buyAmountSol is number && d.buyAmountSol >= 0.05 && d.buyAmountSol <= 100 &&
+        d.takeProfitPct is number && d.takeProfitPct >= 1 && d.takeProfitPct <= 1000 &&
+        d.stopLossPct is number && d.stopLossPct >= 1 && d.stopLossPct <= 95 &&
+        d.slippageFeePct is number && d.slippageFeePct >= 0 && d.slippageFeePct <= 20 &&
+        d.triggerMode is string && d.triggerMode in ['five_gates', 'all_alerts'] && d.triggerMode.size() <= 24 &&
+        d.maxHoldHours is number && d.maxHoldHours >= 1 && d.maxHoldHours <= 168 &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidPaperTrade(d, userId, tradeId) {
+      return d.keys().hasAll([
+          'ownerId', 'id', 'mint', 'symbol', 'name', 'dexUrl', 'alertId', 'alertKind',
+          'caller', 'interactions', 'status', 'openedAt', 'amountSol', 'entryPriceUsd',
+          'entryMc', 'entryHolders', 'entryAgeMinutes', 'currentPriceUsd', 'currentMc',
+          'currentChangePct', 'netPnlPct', 'netPnlSol', 'maxPeakPct', 'maxDrawdownPct',
+          'lastCheckedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'ownerId', 'id', 'mint', 'symbol', 'name', 'imageUrl', 'dexUrl', 'alertId',
+          'alertKind', 'caller', 'callerFollowers', 'interactions', 'status', 'openedAt',
+          'closedAt', 'amountSol', 'entryPriceUsd', 'entryMc', 'entryLp', 'entryHolders',
+          'entryAgeMinutes', 'gmgnKolCount', 'gmgnSmartMoneyCount', 'gmgnBundlerRate',
+          'currentPriceUsd', 'currentMc', 'exitPriceUsd', 'exitMc', 'currentChangePct',
+          'netPnlPct', 'netPnlSol', 'maxPeakPct', 'maxDrawdownPct', 'lastCheckedAt',
+          'closeReason', 'createdAt', 'updatedAt'
+        ]) &&
+        d.ownerId is string && d.ownerId == userId && d.ownerId.size() <= 128 &&
+        d.id is string && d.id == tradeId && d.id.size() <= 128 &&
+        isNonEmptyStr(d.mint, 64) && d.mint.matches('^[1-9A-HJ-NP-Za-km-z]{32,44}$') &&
+        isNonEmptyStr(d.symbol, 32) &&
+        isNonEmptyStr(d.name, 160) &&
+        isOptionalStr(d, 'imageUrl', 1000) &&
+        isNonEmptyStr(d.dexUrl, 512) &&
+        isNonEmptyStr(d.alertId, 160) &&
+        d.alertKind is string && d.alertKind in ['five_gates', 'multi_call'] && d.alertKind.size() <= 24 &&
+        isNonEmptyStr(d.caller, 256) &&
+        isOptionalNum(d, 'callerFollowers') &&
+        d.interactions is number && d.interactions >= 0 &&
+        d.status is string && d.status in ['open', 'tp_hit', 'sl_hit', 'timeout', 'manual_closed'] && d.status.size() <= 24 &&
+        isNonEmptyStr(d.openedAt, 64) &&
+        isOptionalStr(d, 'closedAt', 64) &&
+        d.amountSol is number && d.amountSol >= 0.05 && d.amountSol <= 100 &&
+        d.entryPriceUsd is number && d.entryPriceUsd > 0 &&
+        d.entryMc is number && d.entryMc >= 0 &&
+        isOptionalNum(d, 'entryLp') &&
+        d.entryHolders is number && d.entryHolders >= 0 &&
+        d.entryAgeMinutes is number && d.entryAgeMinutes >= 0 &&
+        isOptionalNum(d, 'gmgnKolCount') &&
+        isOptionalNum(d, 'gmgnSmartMoneyCount') &&
+        isOptionalNum(d, 'gmgnBundlerRate') &&
+        d.currentPriceUsd is number && d.currentPriceUsd > 0 &&
+        d.currentMc is number && d.currentMc >= 0 &&
+        isOptionalNum(d, 'exitPriceUsd') &&
+        isOptionalNum(d, 'exitMc') &&
+        d.currentChangePct is number &&
+        d.netPnlPct is number &&
+        d.netPnlSol is number &&
+        d.maxPeakPct is number &&
+        d.maxDrawdownPct is number &&
+        isNonEmptyStr(d.lastCheckedAt, 64) &&
+        isOptionalStr(d, 'closeReason', 200) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidRadarCriteria(d, userId) {
+      return d.keys().hasAll([
+          'ownerId', 'mcMin', 'mcMax', 'ageMinMinutes', 'ageMaxMinutes',
+          'minHolders', 'minInteractions', 'minFollowers', 'excludeBots', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'ownerId', 'mcMin', 'mcMax', 'ageMinMinutes', 'ageMaxMinutes',
+          'minHolders', 'minInteractions', 'minFollowers', 'excludeBots', 'updatedAt'
+        ]) &&
+        d.ownerId is string && d.ownerId == userId && d.ownerId.size() <= 128 &&
+        d.mcMin is number && d.mcMin >= 0 && d.mcMin <= 100000000 &&
+        d.mcMax is number && d.mcMax >= d.mcMin && d.mcMax <= 1000000000 &&
+        d.ageMinMinutes is number && d.ageMinMinutes >= 0 && d.ageMinMinutes <= 100000 &&
+        d.ageMaxMinutes is number && d.ageMaxMinutes >= d.ageMinMinutes && d.ageMaxMinutes <= 500000 &&
+        d.minHolders is number && d.minHolders >= 0 && d.minHolders <= 1000000 &&
+        d.minInteractions is number && d.minInteractions >= 0 && d.minInteractions <= 1000000 &&
+        d.minFollowers is number && d.minFollowers >= 0 && d.minFollowers <= 100000000 &&
+        d.excludeBots is bool &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidHunterSource(d, userId, sourceId) {
+      return d.keys().hasAll([
+          'ownerId', 'id', 'kind', 'label', 'target', 'enabled', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'ownerId', 'id', 'kind', 'label', 'target', 'enabled', 'createdAt', 'updatedAt'
+        ]) &&
+        d.ownerId is string && d.ownerId == userId && d.ownerId.size() <= 128 &&
+        d.id is string && d.id == sourceId && d.id.size() <= 128 &&
+        d.kind is string && d.kind in ['telegram_channel', 'dex_keyword_search'] && d.kind.size() <= 32 &&
+        isNonEmptyStr(d.label, 120) &&
+        isNonEmptyStr(d.target, 120) &&
+        d.enabled is bool &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) && isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'updatedAt']);
+      allow delete: if false;
+
+      match /paperConfig/{configId} {
+        allow get: if isOwner(userId) && isValidId(configId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(configId) &&
+          configId == 'default' &&
+          isValidPaperConfig(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(configId) &&
+          configId == 'default' &&
+          isValidPaperConfig(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'enabled', 'buyAmountSol', 'takeProfitPct', 'stopLossPct',
+            'slippageFeePct', 'triggerMode', 'maxHoldHours', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(configId);
+      }
+
+      match /paperTrades/{tradeId} {
+        allow get: if isOwner(userId) && isValidId(tradeId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(tradeId) &&
+          isValidPaperTrade(incoming(), userId, tradeId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(tradeId) &&
+          isValidPaperTrade(incoming(), userId, tradeId) &&
+          existing().status == 'open' &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().mint == existing().mint &&
+          incoming().amountSol == existing().amountSol &&
+          incoming().entryPriceUsd == existing().entryPriceUsd &&
+          incoming().openedAt == existing().openedAt &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (
+              incoming().status == 'open' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'currentPriceUsd', 'currentMc', 'currentChangePct', 'netPnlPct', 'netPnlSol',
+                'maxPeakPct', 'maxDrawdownPct', 'lastCheckedAt', 'updatedAt'
+              ])
+            ) ||
+            (
+              incoming().status in ['tp_hit', 'sl_hit', 'timeout', 'manual_closed'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'closedAt', 'currentPriceUsd', 'currentMc', 'exitPriceUsd', 'exitMc',
+                'currentChangePct', 'netPnlPct', 'netPnlSol', 'maxPeakPct', 'maxDrawdownPct',
+                'lastCheckedAt', 'closeReason', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isOwner(userId) && isValidId(tradeId);
+      }
+
+      match /radarCriteria/{criteriaId} {
+        allow get: if isOwner(userId) && isValidId(criteriaId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(criteriaId) &&
+          criteriaId == 'default' &&
+          isValidRadarCriteria(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(criteriaId) &&
+          criteriaId == 'default' &&
+          isValidRadarCriteria(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'mcMin', 'mcMax', 'ageMinMinutes', 'ageMaxMinutes',
+            'minHolders', 'minInteractions', 'minFollowers', 'excludeBots', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(criteriaId);
+      }
+
+      match /hunterSources/{sourceId} {
+        allow get: if isOwner(userId) && isValidId(sourceId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(sourceId) &&
+          isValidHunterSource(incoming(), userId, sourceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(sourceId) &&
+          isValidHunterSource(incoming(), userId, sourceId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().kind == existing().kind &&
+          incoming().target == existing().target &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['label', 'enabled', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(sourceId);
+      }
+    }
+  }
+}
