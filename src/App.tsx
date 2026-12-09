@@ -1,15 +1,19 @@
 import type { User } from 'firebase/auth';
 import { BellRing, ExternalLink, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CaiModuleView } from './components/CaiModuleView';
 import { CriteriaBar } from './components/CriteriaBar';
 import { DataSourcesView } from './components/DataSourcesView';
 import { KolDirectory } from './components/KolDirectory';
+import { ObserverView } from './components/ObserverView';
 import { PushAlertCenter } from './components/PushAlertCenter';
 import { PaperTradingView } from './components/PaperTradingView';
 import { RadarTable } from './components/RadarTable';
 import { TokenInspector } from './components/TokenInspector';
 import { TopBar, type NavTab } from './components/TopBar';
 import type {
+  CaiConfig,
+  CaiSnapshot,
   CoordinatedClusterPair,
   FilterCriteria,
   KolHunterSource,
@@ -21,7 +25,11 @@ import type {
   RadarSnapshot,
   WsServerMessage,
 } from './shared/types';
-import { DEFAULT_FILTER_CRITERIA, DEFAULT_PAPER_TRADE_CONFIG } from './shared/types';
+import {
+  DEFAULT_CAI_CONFIG,
+  DEFAULT_FILTER_CRITERIA,
+  DEFAULT_PAPER_TRADE_CONFIG,
+} from './shared/types';
 import {
   clearPaperTradesInCloud,
   type CloudTradeSyncState,
@@ -69,6 +77,30 @@ export default function App() {
       avgPeakPct: null,
       avgDrawdownPct: null,
     },
+  });
+  const [caiSnapshot, setCaiSnapshot] = useState<CaiSnapshot>({
+    config: DEFAULT_CAI_CONFIG,
+    modelVersion: 0,
+    trainedAt: null,
+    trainedTradesCount: 0,
+    baselineWinRatePct: null,
+    learnedPatterns: [],
+    backtest: {
+      sampleSize: 0,
+      baselineTp: 0,
+      baselineSl: 0,
+      baselineWinRatePct: null,
+      baselinePnlSol: 0,
+      caiPickedCount: 0,
+      caiTp: 0,
+      caiSl: 0,
+      caiWinRatePct: null,
+      caiPnlSol: 0,
+      caiProfitFactor: null,
+      avoidedSlCount: 0,
+    },
+    calls: [],
+    liveCandidates: [],
   });
   const [criteria, setCriteria] = useState<FilterCriteria>(DEFAULT_FILTER_CRITERIA);
   const [sourceTitle, setSourceTitle] = useState('Săn tự động Real-time (DexScreener · GeckoTerminal · X)');
@@ -126,6 +158,7 @@ export default function App() {
     setAlerts(snap.alerts);
     setHunterSources(snap.hunterSources ?? []);
     if (snap.paperTrading) setPaperTrading(snap.paperTrading);
+    if (snap.cai) setCaiSnapshot(snap.cai);
     setCriteria(snap.criteria);
     setIsScanning(snap.isScanning);
     setIsHunting(Boolean(snap.isHunting));
@@ -183,6 +216,28 @@ export default function App() {
             setLastHuntAt(msg.payload.lastHuntAt);
           } else if (msg.type === 'paper:updated') {
             setPaperTrading(msg.payload);
+          } else if (msg.type === 'cai:updated') {
+            setCaiSnapshot(msg.payload);
+          } else if (msg.type === 'cai:called') {
+            const ev = msg.payload;
+            pushToast({
+              id: ev.id,
+              mint: ev.mint,
+              symbol: ev.symbol,
+              name: ev.name,
+              triggeredAt: ev.calledAt,
+              alertKind: 'five_gates',
+              mc: ev.entryMc,
+              ageMinutes: ev.entryAgeMinutes,
+              holders: ev.entryHolders,
+              caller: ev.caller,
+              callerFollowers: null,
+              interactions: ev.interactions,
+              tweetUrl: ev.tweetUrl,
+              debotUrl: ev.debotUrl,
+              dexUrl: ev.dexUrl,
+              reason: `Module CAI (${ev.score}/100 · TP ~${ev.winProbPct}%): ${ev.matchedReasons[0] ?? 'Đạt chuẩn CAI'}`,
+            });
           } else if (msg.type === 'criteria:updated') {
             setCriteria(msg.payload.criteria);
           } else if (msg.type === 'scan:status') {
@@ -521,6 +576,13 @@ export default function App() {
     });
   };
 
+  const handleApplyCriteriaPatch = async (patch: Partial<FilterCriteria>) => {
+    await handleUpdateCriteria({
+      ...criteriaRef.current,
+      ...patch,
+    });
+  };
+
   const handleTriggerScan = async () => {
     await fetch('/api/scan', { method: 'POST' });
   };
@@ -677,6 +739,34 @@ export default function App() {
     }
   };
 
+  const handleRetrainCai = async () => {
+    const res = await fetch('/api/cai/retrain', { method: 'POST' });
+    if (res.ok) {
+      const data = (await res.json()) as { cai?: CaiSnapshot };
+      if (data.cai) setCaiSnapshot(data.cai);
+    }
+  };
+
+  const handleUpdateCaiConfig = async (patch: Partial<CaiConfig>) => {
+    const res = await fetch('/api/cai/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { cai?: CaiSnapshot };
+      if (data.cai) setCaiSnapshot(data.cai);
+    }
+  };
+
+  const handleResetCaiCalls = async () => {
+    const res = await fetch('/api/cai/reset', { method: 'POST' });
+    if (res.ok) {
+      const data = (await res.json()) as { cai?: CaiSnapshot };
+      if (data.cai) setCaiSnapshot(data.cai);
+    }
+  };
+
   const selectedToken = useMemo(
     () => tokens.find((t) => t.mint === selectedMint) ?? null,
     [tokens, selectedMint]
@@ -690,6 +780,7 @@ export default function App() {
         pushPermission={pushPermission}
         soundEnabled={soundEnabled}
         alertCount={alerts.length}
+        caiCallCount={caiSnapshot.calls.length}
         paperOpenCount={paperTrading.stats.openTrades}
         cloudUser={cloudUser}
         cloudSyncing={cloudSyncing}
@@ -747,6 +838,14 @@ export default function App() {
             selectedMint={selectedMint}
             onSelectToken={setSelectedMint}
           />
+        ) : activeTab === 'cai' ? (
+          <CaiModuleView
+            snapshot={caiSnapshot}
+            onRetrain={handleRetrainCai}
+            onUpdateConfig={handleUpdateCaiConfig}
+            onResetCalls={handleResetCaiCalls}
+            onSelectToken={(mint) => setSelectedMint(mint)}
+          />
         ) : activeTab === 'kols' ? (
           <KolDirectory kols={kols} clusters={clusters} onOverrideKol={handleOverrideKol} />
         ) : activeTab === 'paper' ? (
@@ -772,7 +871,7 @@ export default function App() {
               setActiveTab('radar');
             }}
           />
-        ) : (
+          ) : activeTab === 'sources' ? (
           <DataSourcesView
             sourceTitle={sourceTitle}
             tokenCount={tokens.length}
@@ -785,6 +884,13 @@ export default function App() {
             onDeleteHunterSource={handleDeleteHunterSource}
             onAddWatchlistKol={handleAddWatchlistKol}
             onRefreshDone={() => setActiveTab('radar')}
+          />
+        ) : (
+          <ObserverView
+            criteria={criteria}
+            paperConfig={paperTrading.config}
+            onApplyCriteriaPatch={handleApplyCriteriaPatch}
+            onApplyPaperConfigPatch={handleUpdatePaperConfig}
           />
         )}
       </main>

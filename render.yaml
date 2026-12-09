@@ -13,3 +13,5 @@ services:
         value: 22.23.5
       - key: GMGN_API_KEY
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false

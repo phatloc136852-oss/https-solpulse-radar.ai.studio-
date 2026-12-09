@@ -40,6 +40,12 @@ import {
   fetchPoolOhlcvCandles,
   fetchTokenHoldersAndRisk,
 } from './server/liveFetcher.ts';
+import { CaiLearningEngine } from './server/caiEngine.ts';
+import {
+  analyzeCaiWithGemini,
+  analyzeObserverWithGemini,
+  buildObserverReport,
+} from './server/observer.ts';
 import { parseXCallMarkdown } from './server/parser.ts';
 import { PaperTradingEngine } from './server/paperTrader.ts';
 import { RollingCAIndex } from './server/rollingIndex.ts';
@@ -65,6 +71,7 @@ const PAPER_POLL_INTERVAL_MS = 5_000;
 const INDEX_STATE_PATH = path.resolve(__dirname, '.data/live_ca_index_state.json');
 const HUNTER_SOURCES_PATH = path.resolve(__dirname, '.data/hunter_sources.json');
 const PAPER_TRADES_PATH = path.resolve(__dirname, '.data/paper_trades.json');
+const CAI_STATE_PATH = path.resolve(__dirname, '.data/cai_state.json');
 
 // Server-authoritative state
 const tokenStore = new Map<string, MonitoredToken>();
@@ -73,6 +80,8 @@ const archivedRoiByHandle = new Map<string, Map<string, ArchivedCallRoi>>();
 const alertedMints = new Set<string>();
 const alertsHistory: PushAlertEvent[] = [];
 const paperTrader = new PaperTradingEngine(PAPER_TRADES_PATH);
+const caiEngine = new CaiLearningEngine(CAI_STATE_PATH);
+caiEngine.retrain(paperTrader.getSnapshot().positions);
 const rollingIndex = new RollingCAIndex({
   windowMinutes: 90,
   tightMinutes: 5,
@@ -215,6 +224,7 @@ function buildSnapshot(): RadarSnapshot {
     alerts: alertsHistory.slice(0, 50),
     hunterSources,
     paperTrading: paperTrader.getSnapshot(),
+    cai: caiEngine.getSnapshot(),
     criteria,
     isScanning,
     isHunting,
@@ -235,6 +245,19 @@ function broadcast(message: WsServerMessage): void {
     if (client.readyState === WebSocket.OPEN) {
       client.send(serialized);
     }
+  }
+}
+
+function syncCaiAndBroadcast(forceBroadcast = false): void {
+  const { newlyCalled, updated } = caiEngine.syncLiveTokensAndPositions(
+    tokenStore.values(),
+    paperTrader.getSnapshot().positions
+  );
+  for (const callEv of newlyCalled) {
+    broadcast({ type: 'cai:called', payload: callEv });
+  }
+  if (forceBroadcast || updated || newlyCalled.length > 0) {
+    broadcast({ type: 'cai:updated', payload: caiEngine.getSnapshot() });
   }
 }
 
@@ -449,6 +472,7 @@ function reevaluateAllAndCheckAlerts(): void {
   if (paperUpdated) {
     broadcast({ type: 'paper:updated', payload: paperTrader.getSnapshot() });
   }
+  syncCaiAndBroadcast();
 }
 
 async function runPaperPollCycle(): Promise<void> {
@@ -458,6 +482,7 @@ async function runPaperPollCycle(): Promise<void> {
 
   isPaperPolling = true;
   try {
+    const prevClosed = paperTrader.getSnapshot().stats.closedTrades;
     const dexPairs = await fetchDexScreenerBatch(openMints);
     if (
       dexPairs.size > 0 &&
@@ -465,7 +490,13 @@ async function runPaperPollCycle(): Promise<void> {
         fetchPoolOhlcvCandles(pairAddr, agg, 1000)
       ))
     ) {
-      broadcast({ type: 'paper:updated', payload: paperTrader.getSnapshot() });
+      const nextSnap = paperTrader.getSnapshot();
+      broadcast({ type: 'paper:updated', payload: nextSnap });
+      const closedIncreased = nextSnap.stats.closedTrades > prevClosed;
+      if (closedIncreased && caiEngine.getConfig().autoRetrainOnClose) {
+        caiEngine.retrain(nextSnap.positions);
+      }
+      syncCaiAndBroadcast(closedIncreased);
     }
   } finally {
     isPaperPolling = false;
@@ -1800,6 +1831,8 @@ async function startServer() {
     await runPaperPollCycle();
     const snapshot = paperTrader.getSnapshot();
     broadcast({ type: 'paper:updated', payload: snapshot });
+    caiEngine.retrain(snapshot.positions);
+    syncCaiAndBroadcast(true);
     res.json({ ok: true, paperTrading: snapshot });
   });
 
@@ -1811,6 +1844,7 @@ async function startServer() {
     const snapshot = paperTrader.getSnapshot();
     if (opened > 0) {
       broadcast({ type: 'paper:updated', payload: snapshot });
+      syncCaiAndBroadcast(true);
     }
     res.json({ ok: true, opened, paperTrading: snapshot });
   });
@@ -1828,13 +1862,84 @@ async function startServer() {
     }
     const snapshot = paperTrader.getSnapshot();
     broadcast({ type: 'paper:updated', payload: snapshot });
+    syncCaiAndBroadcast(true);
     res.json({ ok: true, position: closed, paperTrading: snapshot });
   });
 
   app.post('/api/paper-trading/reset', (_req, res) => {
     const snapshot = paperTrader.resetAll();
     broadcast({ type: 'paper:updated', payload: snapshot });
+    caiEngine.retrain(snapshot.positions);
+    syncCaiAndBroadcast(true);
     res.json({ ok: true, paperTrading: snapshot });
+  });
+
+  app.get('/api/cai', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    syncCaiAndBroadcast(false);
+    res.json(caiEngine.getSnapshot());
+  });
+
+  app.post('/api/cai/retrain', (_req, res) => {
+    const positions = paperTrader.getSnapshot().positions;
+    caiEngine.retrain(positions);
+    syncCaiAndBroadcast(true);
+    res.json({ ok: true, cai: caiEngine.getSnapshot() });
+  });
+
+  app.post('/api/cai/config', (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const patch = {
+      enabled: typeof body?.enabled === 'boolean' ? body.enabled : undefined,
+      minScore: typeof body?.minScore === 'number' ? body.minScore : undefined,
+      autoRetrainOnClose:
+        typeof body?.autoRetrainOnClose === 'boolean' ? body.autoRetrainOnClose : undefined,
+    };
+    const positions = paperTrader.getSnapshot().positions;
+    caiEngine.updateConfig(patch, positions);
+    syncCaiAndBroadcast(true);
+    res.json({ ok: true, cai: caiEngine.getSnapshot() });
+  });
+
+  app.post('/api/cai/reset', (_req, res) => {
+    caiEngine.resetCalls();
+    syncCaiAndBroadcast(true);
+    res.json({ ok: true, cai: caiEngine.getSnapshot() });
+  });
+
+  app.post('/api/cai/analyze', async (req, res) => {
+    const question =
+      typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 500) : '';
+    const positions = paperTrader.getSnapshot().positions;
+    caiEngine.retrain(positions);
+    syncCaiAndBroadcast(false);
+    const caiSnap = caiEngine.getSnapshot();
+    const analysis = await analyzeCaiWithGemini(caiSnap, positions, question);
+    res.json({ cai: caiSnap, analysis });
+  });
+
+  const getObserverInput = () => ({
+    uptimeSec: process.uptime(),
+    lastScanAt,
+    lastHuntAt,
+    tokens: Array.from(tokenStore.values()),
+    hunterSources,
+    criteria,
+    paper: paperTrader.getSnapshot(),
+  });
+
+  app.get('/api/observer', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(buildObserverReport(getObserverInput()));
+  });
+
+  app.post('/api/observer/analyze', async (req, res) => {
+    const question =
+      typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 500) : '';
+    const input = getObserverInput();
+    const report = buildObserverReport(input);
+    const analysis = await analyzeObserverWithGemini(report, input, question);
+    res.json({ report, analysis });
   });
 
   const server = http.createServer(app);

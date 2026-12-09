@@ -1,7 +1,7 @@
 import type { User } from 'firebase/auth';
 import { Bell, BellOff, Cloud, LogOut } from 'lucide-react';
 
-export type NavTab = 'radar' | 'kols' | 'paper' | 'alerts' | 'sources';
+export type NavTab = 'radar' | 'cai' | 'kols' | 'paper' | 'alerts' | 'sources' | 'observer';
 
 interface TopBarProps {
   activeTab: NavTab;
@@ -9,6 +9,7 @@ interface TopBarProps {
   pushPermission: NotificationPermission | 'unsupported';
   soundEnabled: boolean;
   alertCount: number;
+  caiCallCount: number;
   paperOpenCount: number;
   cloudUser: User | null;
   cloudSyncing: boolean;
@@ -22,6 +23,7 @@ export function TopBar({
   onChangeTab,
   pushPermission,
   alertCount,
+  caiCallCount,
   paperOpenCount,
   cloudUser,
   cloudSyncing,
@@ -36,16 +38,18 @@ export function TopBar({
     'Cloud';
 
   const navItems: Array<{ id: NavTab; label: string }> = [
-    { id: 'radar', label: 'Radar Realtime' },
+    { id: 'radar', label: 'Radar' },
+    { id: 'cai', label: caiCallCount > 0 ? `Module CAI (${caiCallCount})` : 'Module CAI' },
     { id: 'kols', label: 'KOL & Anti-Bot' },
     { id: 'paper', label: paperOpenCount > 0 ? `Kiểm thử (${paperOpenCount})` : 'Kiểm thử 1 SOL' },
-    { id: 'alerts', label: alertCount > 0 ? `Thông báo (${alertCount})` : 'Thông báo đẩy' },
+    { id: 'alerts', label: alertCount > 0 ? `Thông báo (${alertCount})` : 'Thông báo' },
     { id: 'sources', label: 'Nguồn dữ liệu' },
+    { id: 'observer', label: 'Cố vấn AI' },
   ];
 
   return (
     <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0F17]/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-6 px-6 py-3.5">
+      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-6 py-3.5">
         {/* Zone 1: Single-line wordmark */}
         <button
           type="button"
@@ -56,7 +60,7 @@ export function TopBar({
         </button>
 
         {/* Zone 2: Clean single-line navigation links */}
-        <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
+        <nav className="hidden md:flex items-center gap-4 text-xs lg:text-sm font-medium">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             return (

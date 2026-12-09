@@ -300,6 +300,7 @@ export interface RadarSnapshot {
   alerts: PushAlertEvent[];
   hunterSources: KolHunterSource[];
   paperTrading: PaperTradeSnapshot;
+  cai?: CaiSnapshot;
   criteria: FilterCriteria;
   isScanning: boolean;
   isHunting: boolean;
@@ -333,10 +334,195 @@ export type WsServerMessage =
       };
     }
   | { type: 'paper:updated'; payload: PaperTradeSnapshot }
+  | { type: 'cai:updated'; payload: CaiSnapshot }
+  | { type: 'cai:called'; payload: CaiCallEvent }
   | { type: 'criteria:updated'; payload: { criteria: FilterCriteria } }
   | { type: 'alert:triggered'; payload: PushAlertEvent }
   | {
       type: 'scan:status';
       payload: { isScanning: boolean; lastScanAt: string | null; nextScanAt: string | null };
     };
+
+export type AuditCheckStatus = 'pass' | 'warn' | 'fail';
+
+export interface ObserverAuditCheck {
+  id: string;
+  label: string;
+  status: AuditCheckStatus;
+  detail: string;
+}
+
+export interface ObserverCohortRow {
+  label: string;
+  total: number;
+  openCount: number;
+  closedCount: number;
+  tpCount: number;
+  slCount: number;
+  timeoutCount: number;
+  winRatePct: number | null;
+  realizedPnlSol: number;
+  avgPeakPct: number | null;
+  avgDrawdownPct: number | null;
+}
+
+export interface ObserverCohortDimension {
+  key: 'mc' | 'age' | 'holders' | 'interactions' | 'kol';
+  title: string;
+  rows: ObserverCohortRow[];
+}
+
+export interface ObserverRecommendation {
+  id: string;
+  priority: 'high' | 'medium' | 'info';
+  title: string;
+  evidence: string;
+  actionLabel?: string;
+  criteriaPatch?: Partial<FilterCriteria>;
+  paperConfigPatch?: Partial<PaperTradeConfig>;
+}
+
+export interface ObserverReport {
+  generatedAt: string;
+  uptimeSec: number;
+  aiConfigured: boolean;
+  overallHealth: 'healthy' | 'attention' | 'degraded';
+  complianceScore: number;
+  sampleReadiness: {
+    closedTrades: number;
+    targetMin: number;
+    ready: boolean;
+    message: string;
+  };
+  auditChecks: ObserverAuditCheck[];
+  cohorts: ObserverCohortDimension[];
+  recommendations: ObserverRecommendation[];
+}
+
+export interface ObserverAiAnalysis {
+  ok: boolean;
+  aiConfigured: boolean;
+  model: string | null;
+  generatedAt: string;
+  summaryText: string;
+  error?: string;
+}
+
+export interface CaiConfig {
+  enabled: boolean;
+  minScore: number;
+  autoRetrainOnClose: boolean;
+}
+
+export const DEFAULT_CAI_CONFIG: CaiConfig = {
+  enabled: true,
+  minScore: 52,
+  autoRetrainOnClose: true,
+};
+
+export interface CaiFactorContribution {
+  feature: string;
+  bucket: string;
+  impact: number;
+  sampleTp: number;
+  sampleSl: number;
+  winRatePct: number;
+}
+
+export interface CaiEvaluation {
+  score: number;
+  winProbPct: number;
+  verdict: 'cai_call' | 'watchlist' | 'skip';
+  matchedReasons: string[];
+  riskFlags: string[];
+  factors: CaiFactorContribution[];
+}
+
+export interface CaiCallEvent {
+  id: string;
+  mint: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  dexUrl: string;
+  debotUrl: string;
+  tweetUrl: string;
+  caller: string;
+  interactions: number;
+  calledAt: string;
+  entryPriceUsd: number;
+  entryMc: number;
+  entryLp: number | null;
+  entryHolders: number;
+  entryAgeMinutes: number;
+  gmgnSmartMoneyCount: number | null;
+  gmgnKolCount: number | null;
+  gmgnBundlerRate: number | null;
+  score: number;
+  winProbPct: number;
+  matchedReasons: string[];
+  riskFlags: string[];
+  currentPriceUsd: number;
+  currentMc: number;
+  currentChangePct: number;
+  outcomeStatus: PaperTradeStatus;
+  netPnlSol: number;
+}
+
+export interface CaiDistilledPattern {
+  key: string;
+  dimension: string;
+  label: string;
+  kind: 'win_driver' | 'loss_trap';
+  tpCount: number;
+  slCount: number;
+  winRatePct: number;
+  liftPct: number;
+  pnlSol: number;
+}
+
+export interface CaiBacktestSummary {
+  sampleSize: number;
+  baselineTp: number;
+  baselineSl: number;
+  baselineWinRatePct: number | null;
+  baselinePnlSol: number;
+  caiPickedCount: number;
+  caiTp: number;
+  caiSl: number;
+  caiWinRatePct: number | null;
+  caiPnlSol: number;
+  caiProfitFactor: number | null;
+  avoidedSlCount: number;
+}
+
+export interface CaiLiveCandidate {
+  mint: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  dexUrl: string;
+  debotUrl: string;
+  tweetUrl: string;
+  caller: string;
+  liveMc: number | null;
+  holders: number | null;
+  ageMinutes: number | null;
+  interactions: number;
+  gmgnSmartMoneyCount: number | null;
+  gmgnBundlerRate: number | null;
+  evaluation: CaiEvaluation;
+}
+
+export interface CaiSnapshot {
+  config: CaiConfig;
+  modelVersion: number;
+  trainedAt: string | null;
+  trainedTradesCount: number;
+  baselineWinRatePct: number | null;
+  learnedPatterns: CaiDistilledPattern[];
+  backtest: CaiBacktestSummary;
+  calls: CaiCallEvent[];
+  liveCandidates: CaiLiveCandidate[];
+}
 
