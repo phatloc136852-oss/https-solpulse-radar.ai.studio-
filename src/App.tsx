@@ -432,9 +432,21 @@ export default function App() {
       )
         .then(() => {
           lastStatusHashRef.current = statusHash;
+          setCloudError((prev) =>
+            prev && prev.startsWith('Lỗi đồng bộ lệnh Kiểm thử') ? null : prev
+          );
         })
-        .catch(() => {
-          setCloudError('Lỗi đồng bộ lệnh Kiểm thử lên Firestore.');
+        .catch((err) => {
+          let detail = '';
+          if (err instanceof Error) {
+            try {
+              const parsed = JSON.parse(err.message) as { error?: string };
+              detail = parsed.error ? ` (${parsed.error})` : '';
+            } catch {
+              detail = err.message ? ` (${err.message.slice(0, 90)})` : '';
+            }
+          }
+          setCloudError(`Lỗi đồng bộ lệnh Kiểm thử lên Firestore${detail}.`);
         });
     }, delayMs);
     return () => window.clearTimeout(timer);

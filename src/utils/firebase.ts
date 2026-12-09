@@ -448,35 +448,76 @@ export async function saveRadarCriteriaToCloud(
   }
 }
 
+let paperSyncChain: Promise<void> = Promise.resolve();
+
 export async function syncPaperPositionsToCloud(
   uid: string,
   positions: PaperTradePosition[],
   tradeSyncMap: Map<string, CloudTradeSyncState>
 ): Promise<void> {
-  const recent = positions.slice(0, 200);
-  for (const pos of recent) {
-    if (!SOLANA_MINT_RE.test(pos.mint)) continue;
-    if (!(pos.entryPriceUsd > 0) || !(pos.currentPriceUsd > 0)) continue;
+  const run = async () => {
+    const recent = positions.slice(0, 200);
+    const candidates: Array<{
+      pos: PaperTradePosition;
+      docId: string;
+      nextHash: string;
+      prev: CloudTradeSyncState | undefined;
+    }> = [];
 
-    const docId = sanitizeTradeId(pos.id);
-    if (!VALID_ID_RE.test(docId)) continue;
+    for (const pos of recent) {
+      if (!SOLANA_MINT_RE.test(pos.mint)) continue;
+      if (!(pos.entryPriceUsd > 0) || !(pos.currentPriceUsd > 0)) continue;
+      const docId = sanitizeTradeId(pos.id);
+      if (!VALID_ID_RE.test(docId)) continue;
+      const nextHash = hashPaperPosition(pos);
+      const prev = tradeSyncMap.get(docId);
+      // Terminal state lock: closed trades in cloud cannot be mutated
+      if (prev && prev.status !== 'open') continue;
+      if (prev && prev.hash === nextHash) continue;
+      candidates.push({ pos, docId, nextHash, prev });
+    }
 
-    const nextHash = hashPaperPosition(pos);
-    const prev = tradeSyncMap.get(docId);
+    if (candidates.length === 0) return;
 
-    // Terminal state lock: closed trades in cloud cannot be mutated
-    if (prev && prev.status !== 'open') continue;
-    if (prev && prev.hash === nextHash) continue;
+    // Resolve existence for trades not yet cached in tradeSyncMap in parallel
+    const uncached = candidates.filter((c) => !c.prev);
+    const existenceMap = new Map<string, { exists: boolean; status?: PaperTradePosition['status'] }>();
+    if (uncached.length > 0) {
+      await Promise.all(
+        uncached.map(async (c) => {
+          const ref = doc(db, 'users', uid, 'paperTrades', c.docId);
+          try {
+            const snap = await getDoc(ref);
+            if (snap.exists()) {
+              existenceMap.set(c.docId, {
+                exists: true,
+                status: String(snap.data().status || 'open') as PaperTradePosition['status'],
+              });
+            } else {
+              existenceMap.set(c.docId, { exists: false });
+            }
+          } catch (err) {
+            handleFirestoreError(err, OperationType.GET, `users/${uid}/paperTrades/${c.docId}`);
+          }
+        })
+      );
+    }
 
-    const ref = doc(db, 'users', uid, 'paperTrades', docId);
-    const path = `users/${uid}/paperTrades/${docId}`;
+    const writes: Array<{
+      docId: string;
+      status: PaperTradePosition['status'];
+      nextHash: string;
+      mode: 'create' | 'update';
+      data: Record<string, unknown>;
+    }> = [];
 
-    try {
+    for (const c of candidates) {
+      const { pos, docId, nextHash, prev } = c;
       let existsOpen = prev?.status === 'open';
       if (!prev) {
-        const snap = await getDoc(ref);
-        if (snap.exists()) {
-          const existingStatus = String(snap.data().status || 'open') as PaperTradePosition['status'];
+        const info = existenceMap.get(docId);
+        if (info?.exists) {
+          const existingStatus = info.status ?? 'open';
           if (existingStatus !== 'open') {
             tradeSyncMap.set(docId, { status: existingStatus, hash: nextHash });
             continue;
@@ -486,84 +527,123 @@ export async function syncPaperPositionsToCloud(
       }
 
       if (!existsOpen) {
-        const createDoc: Record<string, unknown> = {
-          ownerId: uid,
-          id: docId,
-          mint: pos.mint,
-          symbol: (pos.symbol || 'UNKNOWN').slice(0, 32),
-          name: (pos.name || pos.symbol || 'Unknown Token').slice(0, 160),
-          imageUrl: pos.imageUrl ? pos.imageUrl.slice(0, 1000) : null,
-          dexUrl: (pos.dexUrl || `https://dexscreener.com/solana/${pos.mint}`).slice(0, 512),
-          alertId: (pos.alertId || docId).slice(0, 160),
-          alertKind: pos.alertKind === 'multi_call' ? 'multi_call' : 'five_gates',
-          caller: (pos.caller || 'unknown').slice(0, 256),
-          callerFollowers: typeof pos.callerFollowers === 'number' ? pos.callerFollowers : null,
-          interactions: Math.max(0, Number(pos.interactions) || 0),
+        writes.push({
+          docId,
           status: pos.status,
-          openedAt: (pos.openedAt || new Date().toISOString()).slice(0, 64),
-          closedAt: pos.closedAt ? pos.closedAt.slice(0, 64) : null,
-          amountSol: clampNum(pos.amountSol, 0.05, 100, 1),
-          entryPriceUsd: pos.entryPriceUsd,
-          entryMc: Math.max(0, Number(pos.entryMc) || 0),
-          entryLp: typeof pos.entryLp === 'number' ? pos.entryLp : null,
-          entryHolders: Math.max(0, Number(pos.entryHolders) || 0),
-          entryAgeMinutes: Math.max(0, Number(pos.entryAgeMinutes) || 0),
-          gmgnKolCount: typeof pos.gmgnKolCount === 'number' ? pos.gmgnKolCount : null,
-          gmgnSmartMoneyCount:
-            typeof pos.gmgnSmartMoneyCount === 'number' ? pos.gmgnSmartMoneyCount : null,
-          gmgnBundlerRate: typeof pos.gmgnBundlerRate === 'number' ? pos.gmgnBundlerRate : null,
-          currentPriceUsd: pos.currentPriceUsd,
-          currentMc: Math.max(0, Number(pos.currentMc) || 0),
-          exitPriceUsd: typeof pos.exitPriceUsd === 'number' ? pos.exitPriceUsd : null,
-          exitMc: typeof pos.exitMc === 'number' ? pos.exitMc : null,
-          currentChangePct: Number(pos.currentChangePct) || 0,
-          netPnlPct: Number(pos.netPnlPct) || 0,
-          netPnlSol: Number(pos.netPnlSol) || 0,
-          maxPeakPct: Number(pos.maxPeakPct) || 0,
-          maxDrawdownPct: Number(pos.maxDrawdownPct) || 0,
-          lastCheckedAt: (pos.lastCheckedAt || new Date().toISOString()).slice(0, 64),
-          closeReason: pos.closeReason ? pos.closeReason.slice(0, 200) : null,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-        await setDoc(ref, createDoc);
+          nextHash,
+          mode: 'create',
+          data: {
+            ownerId: uid,
+            id: docId,
+            mint: pos.mint,
+            symbol: (pos.symbol || 'UNKNOWN').slice(0, 32),
+            name: (pos.name || pos.symbol || 'Unknown Token').slice(0, 160),
+            imageUrl: pos.imageUrl ? pos.imageUrl.slice(0, 1000) : null,
+            dexUrl: (pos.dexUrl || `https://dexscreener.com/solana/${pos.mint}`).slice(0, 512),
+            alertId: (pos.alertId || docId).slice(0, 160),
+            alertKind: pos.alertKind === 'multi_call' ? 'multi_call' : 'five_gates',
+            caller: (pos.caller || 'unknown').slice(0, 256),
+            callerFollowers: typeof pos.callerFollowers === 'number' ? pos.callerFollowers : null,
+            interactions: Math.max(0, Number(pos.interactions) || 0),
+            status: pos.status,
+            openedAt: (pos.openedAt || new Date().toISOString()).slice(0, 64),
+            closedAt: pos.closedAt ? pos.closedAt.slice(0, 64) : null,
+            amountSol: clampNum(pos.amountSol, 0.05, 100, 1),
+            entryPriceUsd: pos.entryPriceUsd,
+            entryMc: Math.max(0, Number(pos.entryMc) || 0),
+            entryLp: typeof pos.entryLp === 'number' ? pos.entryLp : null,
+            entryHolders: Math.max(0, Number(pos.entryHolders) || 0),
+            entryAgeMinutes: Math.max(0, Number(pos.entryAgeMinutes) || 0),
+            gmgnKolCount: typeof pos.gmgnKolCount === 'number' ? pos.gmgnKolCount : null,
+            gmgnSmartMoneyCount:
+              typeof pos.gmgnSmartMoneyCount === 'number' ? pos.gmgnSmartMoneyCount : null,
+            gmgnBundlerRate: typeof pos.gmgnBundlerRate === 'number' ? pos.gmgnBundlerRate : null,
+            currentPriceUsd: pos.currentPriceUsd,
+            currentMc: Math.max(0, Number(pos.currentMc) || 0),
+            exitPriceUsd: typeof pos.exitPriceUsd === 'number' ? pos.exitPriceUsd : null,
+            exitMc: typeof pos.exitMc === 'number' ? pos.exitMc : null,
+            currentChangePct: Number(pos.currentChangePct) || 0,
+            netPnlPct: Number(pos.netPnlPct) || 0,
+            netPnlSol: Number(pos.netPnlSol) || 0,
+            maxPeakPct: Number(pos.maxPeakPct) || 0,
+            maxDrawdownPct: Number(pos.maxDrawdownPct) || 0,
+            lastCheckedAt: (pos.lastCheckedAt || new Date().toISOString()).slice(0, 64),
+            closeReason: pos.closeReason ? pos.closeReason.slice(0, 200) : null,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
       } else if (pos.status === 'open') {
-        await updateDoc(ref, {
-          currentPriceUsd: pos.currentPriceUsd,
-          currentMc: Math.max(0, Number(pos.currentMc) || 0),
-          currentChangePct: Number(pos.currentChangePct) || 0,
-          netPnlPct: Number(pos.netPnlPct) || 0,
-          netPnlSol: Number(pos.netPnlSol) || 0,
-          maxPeakPct: Number(pos.maxPeakPct) || 0,
-          maxDrawdownPct: Number(pos.maxDrawdownPct) || 0,
-          lastCheckedAt: (pos.lastCheckedAt || new Date().toISOString()).slice(0, 64),
-          updatedAt: serverTimestamp(),
+        writes.push({
+          docId,
+          status: pos.status,
+          nextHash,
+          mode: 'update',
+          data: {
+            currentPriceUsd: pos.currentPriceUsd,
+            currentMc: Math.max(0, Number(pos.currentMc) || 0),
+            currentChangePct: Number(pos.currentChangePct) || 0,
+            netPnlPct: Number(pos.netPnlPct) || 0,
+            netPnlSol: Number(pos.netPnlSol) || 0,
+            maxPeakPct: Number(pos.maxPeakPct) || 0,
+            maxDrawdownPct: Number(pos.maxDrawdownPct) || 0,
+            lastCheckedAt: (pos.lastCheckedAt || new Date().toISOString()).slice(0, 64),
+            updatedAt: serverTimestamp(),
+          },
         });
       } else {
-        await updateDoc(ref, {
+        writes.push({
+          docId,
           status: pos.status,
-          closedAt: (pos.closedAt || new Date().toISOString()).slice(0, 64),
-          currentPriceUsd: pos.currentPriceUsd,
-          currentMc: Math.max(0, Number(pos.currentMc) || 0),
-          exitPriceUsd:
-            typeof pos.exitPriceUsd === 'number' ? pos.exitPriceUsd : pos.currentPriceUsd,
-          exitMc: typeof pos.exitMc === 'number' ? pos.exitMc : Math.max(0, Number(pos.currentMc) || 0),
-          currentChangePct: Number(pos.currentChangePct) || 0,
-          netPnlPct: Number(pos.netPnlPct) || 0,
-          netPnlSol: Number(pos.netPnlSol) || 0,
-          maxPeakPct: Number(pos.maxPeakPct) || 0,
-          maxDrawdownPct: Number(pos.maxDrawdownPct) || 0,
-          lastCheckedAt: (pos.lastCheckedAt || new Date().toISOString()).slice(0, 64),
-          closeReason: pos.closeReason ? pos.closeReason.slice(0, 200) : null,
-          updatedAt: serverTimestamp(),
+          nextHash,
+          mode: 'update',
+          data: {
+            status: pos.status,
+            closedAt: (pos.closedAt || new Date().toISOString()).slice(0, 64),
+            currentPriceUsd: pos.currentPriceUsd,
+            currentMc: Math.max(0, Number(pos.currentMc) || 0),
+            exitPriceUsd:
+              typeof pos.exitPriceUsd === 'number' ? pos.exitPriceUsd : pos.currentPriceUsd,
+            exitMc:
+              typeof pos.exitMc === 'number' ? pos.exitMc : Math.max(0, Number(pos.currentMc) || 0),
+            currentChangePct: Number(pos.currentChangePct) || 0,
+            netPnlPct: Number(pos.netPnlPct) || 0,
+            netPnlSol: Number(pos.netPnlSol) || 0,
+            maxPeakPct: Number(pos.maxPeakPct) || 0,
+            maxDrawdownPct: Number(pos.maxDrawdownPct) || 0,
+            lastCheckedAt: (pos.lastCheckedAt || new Date().toISOString()).slice(0, 64),
+            closeReason: pos.closeReason ? pos.closeReason.slice(0, 200) : null,
+            updatedAt: serverTimestamp(),
+          },
         });
       }
-
-      tradeSyncMap.set(docId, { status: pos.status, hash: nextHash });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, path);
     }
-  }
+
+    for (let i = 0; i < writes.length; i += 200) {
+      const chunk = writes.slice(i, i + 200);
+      const batch = writeBatch(db);
+      for (const w of chunk) {
+        const ref = doc(db, 'users', uid, 'paperTrades', w.docId);
+        if (w.mode === 'create') {
+          batch.set(ref, w.data);
+        } else {
+          batch.update(ref, w.data);
+        }
+      }
+      try {
+        await batch.commit();
+        for (const w of chunk) {
+          tradeSyncMap.set(w.docId, { status: w.status, hash: w.nextHash });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `users/${uid}/paperTrades`);
+      }
+    }
+  };
+
+  const next = paperSyncChain.then(run, run);
+  paperSyncChain = next.catch(() => {});
+  return next;
 }
 
 export async function clearPaperTradesInCloud(
