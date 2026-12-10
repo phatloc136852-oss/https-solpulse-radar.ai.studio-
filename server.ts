@@ -555,7 +555,8 @@ async function runLiveScanCycle(): Promise<void> {
     const tokensArr = Array.from(tokenStore.values());
     const priorityTokens = tokensArr.filter((t) => {
       const needsHydration =
-        t.holders === null || t.calls.some((c) => !c.engagementLoaded);
+        t.holders === null ||
+        t.calls.some((c) => /^\d+$/.test(c.tweetId) && !c.engagementLoaded);
       const ageOk =
         t.liveAgeMinutes !== null &&
         t.liveAgeMinutes >= criteria.ageMinMinutes * 0.5 &&
@@ -612,8 +613,11 @@ async function runLiveScanCycle(): Promise<void> {
           }
 
           const callsToFetch = tok.calls
-            .filter((c) => !c.engagementLoaded || isPriority)
+            .filter((c) => /^\d+$/.test(c.tweetId) && (!c.engagementLoaded || isPriority))
             .sort((a, b) => {
+              if (a.engagementLoaded !== b.engagementLoaded) {
+                return a.engagementLoaded ? 1 : -1;
+              }
               const ka = kolStore.get(a.handle);
               const kb = kolStore.get(b.handle);
               const aBot = ka?.verdict === 'bot' ? 1 : 0;

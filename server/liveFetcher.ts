@@ -263,6 +263,17 @@ interface FxTweetResponse {
   };
 }
 
+interface VxTweetResponse {
+  tweetID?: string;
+  text?: string;
+  likes?: number;
+  retweets?: number;
+  replies?: number;
+  user_name?: string;
+  user_screen_name?: string;
+  user_profile_image_url?: string;
+}
+
 export async function fetchFxTwitterPost(call: XCallPost): Promise<{
   updatedCall: XCallPost;
   authorData?: FxAuthorData;
@@ -273,29 +284,61 @@ export async function fetchFxTwitterPost(call: XCallPost): Promise<{
   const data = await fetchJsonWithTimeout<FxTweetResponse>(
     `https://api.fxtwitter.com/${encodeURIComponent(call.handle)}/status/${encodeURIComponent(call.tweetId)}`
   );
-  if (!data?.tweet) {
+  if (data?.tweet) {
+    const t = data.tweet;
+    const likes = typeof t.likes === 'number' ? t.likes : 0;
+    const retweets = typeof t.retweets === 'number' ? t.retweets : 0;
+    const replies = typeof t.replies === 'number' ? t.replies : 0;
+    const bookmarks = typeof t.bookmarks === 'number' ? t.bookmarks : 0;
+    const views = typeof t.views === 'number' ? t.views : 0;
+
+    return {
+      updatedCall: {
+        ...call,
+        text: t.text ?? call.text,
+        likes,
+        retweets,
+        replies,
+        bookmarks,
+        views,
+        totalInteractions: likes + retweets + replies,
+        engagementLoaded: true,
+      },
+      authorData: t.author,
+    };
+  }
+
+  // Fallback to VxTwitter if FxTwitter failed or rate-limited
+  const vx = await fetchJsonWithTimeout<VxTweetResponse>(
+    `https://api.vxtwitter.com/${encodeURIComponent(call.handle)}/status/${encodeURIComponent(call.tweetId)}`
+  );
+  if (!vx || (!vx.tweetID && typeof vx.likes !== 'number')) {
     return { updatedCall: call };
   }
-  const t = data.tweet;
-  const likes = typeof t.likes === 'number' ? t.likes : 0;
-  const retweets = typeof t.retweets === 'number' ? t.retweets : 0;
-  const replies = typeof t.replies === 'number' ? t.replies : 0;
-  const bookmarks = typeof t.bookmarks === 'number' ? t.bookmarks : 0;
-  const views = typeof t.views === 'number' ? t.views : 0;
+
+  const likes = typeof vx.likes === 'number' ? vx.likes : 0;
+  const retweets = typeof vx.retweets === 'number' ? vx.retweets : 0;
+  const replies = typeof vx.replies === 'number' ? vx.replies : 0;
 
   return {
     updatedCall: {
       ...call,
-      text: t.text ?? call.text,
+      text: vx.text ?? call.text,
       likes,
       retweets,
       replies,
-      bookmarks,
-      views,
+      bookmarks: call.bookmarks,
+      views: call.views,
       totalInteractions: likes + retweets + replies,
       engagementLoaded: true,
     },
-    authorData: t.author,
+    authorData: vx.user_screen_name
+      ? {
+          screen_name: vx.user_screen_name,
+          name: vx.user_name,
+          avatar_url: vx.user_profile_image_url,
+        }
+      : undefined,
   };
 }
 

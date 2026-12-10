@@ -306,28 +306,33 @@ export function evaluateTokenGates(
     }
   }
 
-  // Gate 5: X Post Engagement on non-bot call posts
+  // Gate 5: X Post Engagement on non-bot call posts (only numeric /status/<tweetId> calls carry post metrics)
   let engagementPass: boolean | null = null;
   const candidateCallsForEngagement = nonBotCalls.length > 0 ? nonBotCalls : token.calls;
+  const numericCallsForEngagement = candidateCallsForEngagement.filter((c) =>
+    /^\d+$/.test(c.tweetId)
+  );
 
-  if (candidateCallsForEngagement.length === 0) {
+  if (numericCallsForEngagement.length === 0) {
     engagementPass = null;
   } else {
-    const loadedCalls = candidateCallsForEngagement.filter((c) => c.engagementLoaded);
+    const loadedCalls = numericCallsForEngagement.filter((c) => c.engagementLoaded);
     if (loadedCalls.length === 0) {
       engagementPass = null;
     } else {
       const passingEngagement = loadedCalls.some((c) => {
         const interactions = c.totalInteractions ?? 0;
-        const views = c.views ?? 0;
-        return interactions >= criteria.minInteractions && views >= criteria.minViews;
+        const viewsOk = c.views === null ? true : c.views >= criteria.minViews;
+        return interactions >= criteria.minInteractions && viewsOk;
       });
       if (passingEngagement) {
         engagementPass = true;
       } else {
-        // If there are still unloaded non-bot calls, stay pending; otherwise fail
-        const hasPendingNonBotCalls = candidateCallsForEngagement.some((c) => !c.engagementLoaded);
-        if (hasPendingNonBotCalls) {
+        // If there are still unloaded numeric tweet calls, stay pending; otherwise fail
+        const hasPendingNumericCalls = numericCallsForEngagement.some(
+          (c) => !c.engagementLoaded
+        );
+        if (hasPendingNumericCalls) {
           engagementPass = null;
         } else {
           engagementPass = false;

@@ -86,6 +86,8 @@ export function buildSystemArchitectureSnapshot(
   let rejected = 0;
   let gmgnHydratedCount = 0;
   let engagementLoadedCount = 0;
+  let tokensWithNumericTweetCount = 0;
+  let profileOnlyPendingCount = 0;
 
   let mcPass = 0;
   let mcFail = 0;
@@ -119,8 +121,15 @@ export function buildSystemArchitectureSnapshot(
     if (tok.gmgnSmartDegenCount !== null && tok.gmgnSmartDegenCount !== undefined) {
       gmgnHydratedCount += 1;
     }
-    if (tok.calls.some((c) => c.engagementLoaded)) {
+    const hasNumericTweet = tok.calls.some((c) => /^\d+$/.test(c.tweetId));
+    if (hasNumericTweet) {
+      tokensWithNumericTweetCount += 1;
+    }
+    if (tok.calls.some((c) => /^\d+$/.test(c.tweetId) && c.engagementLoaded)) {
       engagementLoadedCount += 1;
+    }
+    if (tok.gates.engagementPass === null && !hasNumericTweet) {
+      profileOnlyPendingCount += 1;
     }
 
     if (tok.gates.mcPass === true) mcPass += 1;
@@ -274,6 +283,10 @@ export function buildSystemArchitectureSnapshot(
     totalMonitored > 0 ? Math.round((gmgnHydratedCount / totalMonitored) * 100) : 0;
   const engagementCoveragePct =
     totalMonitored > 0 ? Math.round((engagementLoadedCount / totalMonitored) * 100) : 0;
+  const numericTweetHydrationPct =
+    tokensWithNumericTweetCount > 0
+      ? Math.round((engagementLoadedCount / tokensWithNumericTweetCount) * 100)
+      : 100;
 
   const structuralRisks: string[] = [];
 
@@ -287,9 +300,22 @@ export function buildSystemArchitectureSnapshot(
     );
   }
 
-  if (totalMonitored >= 5 && engagementCoveragePct < 60) {
+  if (tokensWithNumericTweetCount >= 3 && numericTweetHydrationPct < 75) {
     structuralRisks.push(
-      `Mới ${engagementCoveragePct}% CA tải được tương tác bài X từ FxTwitter (${engagementPending} CA đang pending ở Cổng 5), làm chậm kèo lọt qua 5 cổng Radar.`
+      `FxTwitter/VxTwitter mới tải được ${engagementLoadedCount}/${tokensWithNumericTweetCount} CA có link bài đăng X (/status/) (${numericTweetHydrationPct}%). Kiểm tra tốc độ mạng hoặc giới hạn truy vấn.`
+    );
+  }
+
+  if (totalMonitored >= 5 && profileOnlyPendingCount >= Math.ceil(totalMonitored * 0.35)) {
+    const statusReadPctText =
+      tokensWithNumericTweetCount > 0
+        ? `các link /status/ hiện đã tải ${numericTweetHydrationPct}% (${engagementLoadedCount}/${tokensWithNumericTweetCount})`
+        : 'hiện chưa có link /status/ nào';
+    const xKeyHint = !xSearchApiConfigured
+      ? ' Có thể gắn TWITTERAPI_IO_KEY để săn trực tiếp bài đăng /status/ theo CA.'
+      : '';
+    structuralRisks.push(
+      `Cổng 5 đang có ${profileOnlyPendingCount}/${totalMonitored} CA chờ vì nguồn săn (GMGN / DexScreener) chỉ gắn link trang cá nhân X (x.com/handle) mà chưa có link bài đăng /status/<id> để FxTwitter/VxTwitter đọc tương tác (${statusReadPctText}).${xKeyHint}`
     );
   }
 
