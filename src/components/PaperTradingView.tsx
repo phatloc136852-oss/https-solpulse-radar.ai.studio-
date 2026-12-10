@@ -8,7 +8,7 @@ import {
   SlidersHorizontal,
   XCircle,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   MonitoredToken,
   PaperTradeConfig,
@@ -78,12 +78,22 @@ export function PaperTradingView({
   const [confirmReset, setConfirmReset] = useState(false);
   const [closingId, setClosingId] = useState<string | null>(null);
 
+  const prevConfigRef = useRef(config);
   useEffect(() => {
-    setBuyAmountInput(String(config.buyAmountSol));
-    setTpInput(String(config.takeProfitPct));
-    setSlInput(String(config.stopLossPct));
-    setFeeInput(String(config.slippageFeePct));
-    setHoldHoursInput(String(config.maxHoldHours));
+    if (
+      prevConfigRef.current.buyAmountSol !== config.buyAmountSol ||
+      prevConfigRef.current.takeProfitPct !== config.takeProfitPct ||
+      prevConfigRef.current.stopLossPct !== config.stopLossPct ||
+      prevConfigRef.current.slippageFeePct !== config.slippageFeePct ||
+      prevConfigRef.current.maxHoldHours !== config.maxHoldHours
+    ) {
+      setBuyAmountInput(String(config.buyAmountSol));
+      setTpInput(String(config.takeProfitPct));
+      setSlInput(String(config.stopLossPct));
+      setFeeInput(String(config.slippageFeePct));
+      setHoldHoursInput(String(config.maxHoldHours));
+      prevConfigRef.current = config;
+    }
   }, [config]);
 
   const activeMatchedCount = useMemo(
