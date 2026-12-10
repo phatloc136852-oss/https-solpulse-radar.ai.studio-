@@ -137,6 +137,7 @@ export default function App() {
   caiCallsRef.current = caiSnapshot.calls;
 
   const cloudHydratedUidRef = useRef<string | null>(null);
+  const caiCloudDisabledRef = useRef(false);
   const tradeSyncMapRef = useRef<Map<string, CloudTradeSyncState>>(new Map());
   const caiCallSyncMapRef = useRef<Map<string, CloudCaiSyncState>>(new Map());
   const sourceSyncMapRef = useRef<Map<string, string>>(new Map());
@@ -309,6 +310,7 @@ export default function App() {
 
       if (!user) {
         cloudHydratedUidRef.current = null;
+        caiCloudDisabledRef.current = false;
         tradeSyncMapRef.current.clear();
         caiCallSyncMapRef.current.clear();
         sourceSyncMapRef.current.clear();
@@ -361,22 +363,29 @@ export default function App() {
             }
           }
 
-          const caiHydrateRes = await fetch('/api/cai/hydrate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              config: cloud.caiConfig,
-              calls: cloud.caiCalls,
-            }),
-          });
-          if (caiHydrateRes.ok && active) {
-            const caiData = (await caiHydrateRes.json()) as { cai?: CaiSnapshot };
-            if (caiData.cai) {
-              setCaiSnapshot(caiData.cai);
-              if (cloud.caiConfig) {
-                lastCaiConfigHashRef.current = JSON.stringify(caiData.cai.config);
+          caiCloudDisabledRef.current = cloud.caiRulesMissing;
+          if (!cloud.caiRulesMissing) {
+            const caiHydrateRes = await fetch('/api/cai/hydrate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                config: cloud.caiConfig,
+                calls: cloud.caiCalls,
+              }),
+            });
+            if (caiHydrateRes.ok && active) {
+              const caiData = (await caiHydrateRes.json()) as { cai?: CaiSnapshot };
+              if (caiData.cai) {
+                setCaiSnapshot(caiData.cai);
+                if (cloud.caiConfig) {
+                  lastCaiConfigHashRef.current = JSON.stringify(caiData.cai.config);
+                }
               }
             }
+          } else if (active) {
+            setCloudError(
+              'Firestore (solp-685f5) chưa cập nhật Rules mới cho Sổ Kèo CAI. Anh vào Firebase Console → Firestore Database → Rules dán bản firestore.rules mới rồi bấm Publish.'
+            );
           }
 
           if (cloud.radarCriteria) {
@@ -540,7 +549,14 @@ export default function App() {
 
   // Sync CAI Config to Firestore
   useEffect(() => {
-    if (!cloudUser || cloudHydratedUidRef.current !== cloudUser.uid || loading) return;
+    if (
+      !cloudUser ||
+      cloudHydratedUidRef.current !== cloudUser.uid ||
+      caiCloudDisabledRef.current ||
+      loading
+    ) {
+      return;
+    }
     const hash = JSON.stringify(caiSnapshot.config);
     if (hash === lastCaiConfigHashRef.current) return;
 
@@ -558,7 +574,14 @@ export default function App() {
 
   // Sync Sổ Kèo CAI Đã Gọi (caiCalls) to Firestore
   useEffect(() => {
-    if (!cloudUser || cloudHydratedUidRef.current !== cloudUser.uid || loading) return;
+    if (
+      !cloudUser ||
+      cloudHydratedUidRef.current !== cloudUser.uid ||
+      caiCloudDisabledRef.current ||
+      loading
+    ) {
+      return;
+    }
     const statusHash = caiSnapshot.calls
       .slice(0, 200)
       .map((c) => `${c.id}:${c.outcomeStatus}`)
@@ -852,7 +875,11 @@ export default function App() {
     if (res.ok) {
       const data = (await res.json()) as { cai?: CaiSnapshot };
       if (data.cai) setCaiSnapshot(data.cai);
-      if (cloudUser && cloudHydratedUidRef.current === cloudUser.uid) {
+      if (
+        cloudUser &&
+        cloudHydratedUidRef.current === cloudUser.uid &&
+        !caiCloudDisabledRef.current
+      ) {
         caiCallSyncMapRef.current.clear();
         lastCaiStatusHashRef.current = '';
         await clearCaiCallsInCloud(cloudUser.uid, existingIds).catch(() => {

@@ -186,6 +186,7 @@ export interface LoadedCloudState {
   caiConfig: Partial<CaiConfig> | null;
   caiCalls: CaiCallEvent[];
   caiCallSyncMap: Map<string, CloudCaiSyncState>;
+  caiRulesMissing: boolean;
 }
 
 const SOLANA_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -241,6 +242,7 @@ export async function loadCloudState(uid: string): Promise<LoadedCloudState> {
   const paperPositions: PaperTradePosition[] = [];
   const hunterSources: LoadedCloudState['hunterSources'] = [];
   const caiCalls: CaiCallEvent[] = [];
+  let caiRulesMissing = false;
 
   try {
     const configSnap = await getDoc(doc(db, 'users', uid, 'paperConfig', 'default'));
@@ -364,82 +366,91 @@ export async function loadCloudState(uid: string): Promise<LoadedCloudState> {
       sourceSyncMap.set(sanitizeTradeId(item.id), hashHunterSource(item));
     }
 
-    const caiConfigSnap = await getDoc(doc(db, 'users', uid, 'caiConfig', 'default'));
-    if (caiConfigSnap.exists()) {
-      const d = caiConfigSnap.data();
-      caiConfig = {
-        enabled: typeof d.enabled === 'boolean' ? d.enabled : undefined,
-        minScore: typeof d.minScore === 'number' ? d.minScore : undefined,
-        autoRetrainOnClose:
-          typeof d.autoRetrainOnClose === 'boolean' ? d.autoRetrainOnClose : undefined,
-      };
-    }
-
-    const caiCallsQuery = query(
-      collection(db, 'users', uid, 'caiCalls'),
-      where('ownerId', '==', uid),
-      limit(200)
-    );
-    const caiCallsSnap = await getDocs(caiCallsQuery);
-    for (const docSnap of caiCallsSnap.docs) {
-      const d = docSnap.data();
-      if (
-        typeof d.id !== 'string' ||
-        typeof d.mint !== 'string' ||
-        typeof d.entryPriceUsd !== 'number' ||
-        d.entryPriceUsd <= 0
-      ) {
-        continue;
+    try {
+      const caiConfigSnap = await getDoc(doc(db, 'users', uid, 'caiConfig', 'default'));
+      if (caiConfigSnap.exists()) {
+        const d = caiConfigSnap.data();
+        caiConfig = {
+          enabled: typeof d.enabled === 'boolean' ? d.enabled : undefined,
+          minScore: typeof d.minScore === 'number' ? d.minScore : undefined,
+          autoRetrainOnClose:
+            typeof d.autoRetrainOnClose === 'boolean' ? d.autoRetrainOnClose : undefined,
+        };
       }
-      const ev: CaiCallEvent = {
-        id: d.id,
-        mint: d.mint,
-        symbol: String(d.symbol || ''),
-        name: String(d.name || ''),
-        imageUrl: typeof d.imageUrl === 'string' ? d.imageUrl : null,
-        dexUrl: String(d.dexUrl || `https://dexscreener.com/solana/${d.mint}`),
-        debotUrl: String(d.debotUrl || `https://app.debot.ai/token/solana/${d.mint}`),
-        tweetUrl: typeof d.tweetUrl === 'string' ? d.tweetUrl : '',
-        caller: String(d.caller || 'unknown'),
-        interactions: typeof d.interactions === 'number' ? d.interactions : 0,
-        calledAt: String(d.calledAt || new Date().toISOString()),
-        entryPriceUsd: d.entryPriceUsd,
-        entryMc: typeof d.entryMc === 'number' ? d.entryMc : 0,
-        entryLp: typeof d.entryLp === 'number' ? d.entryLp : null,
-        entryHolders: typeof d.entryHolders === 'number' ? d.entryHolders : 0,
-        entryAgeMinutes: typeof d.entryAgeMinutes === 'number' ? d.entryAgeMinutes : 0,
-        gmgnSmartMoneyCount:
-          typeof d.gmgnSmartMoneyCount === 'number' ? d.gmgnSmartMoneyCount : null,
-        gmgnKolCount: typeof d.gmgnKolCount === 'number' ? d.gmgnKolCount : null,
-        gmgnBundlerRate: typeof d.gmgnBundlerRate === 'number' ? d.gmgnBundlerRate : null,
-        score: typeof d.score === 'number' ? d.score : 50,
-        winProbPct: typeof d.winProbPct === 'number' ? d.winProbPct : 35,
-        matchedReasons: Array.isArray(d.matchedReasons)
-          ? d.matchedReasons.filter((x): x is string => typeof x === 'string').slice(0, 10)
-          : [],
-        riskFlags: Array.isArray(d.riskFlags)
-          ? d.riskFlags.filter((x): x is string => typeof x === 'string').slice(0, 10)
-          : [],
-        currentPriceUsd:
-          typeof d.currentPriceUsd === 'number' && d.currentPriceUsd > 0
-            ? d.currentPriceUsd
-            : d.entryPriceUsd,
-        currentMc: typeof d.currentMc === 'number' ? d.currentMc : 0,
-        currentChangePct: typeof d.currentChangePct === 'number' ? d.currentChangePct : 0,
-        outcomeStatus:
-          d.outcomeStatus === 'tp_hit' ||
-          d.outcomeStatus === 'sl_hit' ||
-          d.outcomeStatus === 'timeout' ||
-          d.outcomeStatus === 'manual_closed'
-            ? d.outcomeStatus
-            : 'open',
-        netPnlSol: typeof d.netPnlSol === 'number' ? d.netPnlSol : 0,
-      };
-      caiCalls.push(ev);
-      caiCallSyncMap.set(sanitizeTradeId(ev.id), {
-        status: ev.outcomeStatus,
-        hash: hashCaiCall(ev),
-      });
+
+      const caiCallsQuery = query(
+        collection(db, 'users', uid, 'caiCalls'),
+        where('ownerId', '==', uid),
+        limit(200)
+      );
+      const caiCallsSnap = await getDocs(caiCallsQuery);
+      for (const docSnap of caiCallsSnap.docs) {
+        const d = docSnap.data();
+        if (
+          typeof d.id !== 'string' ||
+          typeof d.mint !== 'string' ||
+          typeof d.entryPriceUsd !== 'number' ||
+          d.entryPriceUsd <= 0
+        ) {
+          continue;
+        }
+        const ev: CaiCallEvent = {
+          id: d.id,
+          mint: d.mint,
+          symbol: String(d.symbol || ''),
+          name: String(d.name || ''),
+          imageUrl: typeof d.imageUrl === 'string' ? d.imageUrl : null,
+          dexUrl: String(d.dexUrl || `https://dexscreener.com/solana/${d.mint}`),
+          debotUrl: String(d.debotUrl || `https://app.debot.ai/token/solana/${d.mint}`),
+          tweetUrl: typeof d.tweetUrl === 'string' ? d.tweetUrl : '',
+          caller: String(d.caller || 'unknown'),
+          interactions: typeof d.interactions === 'number' ? d.interactions : 0,
+          calledAt: String(d.calledAt || new Date().toISOString()),
+          entryPriceUsd: d.entryPriceUsd,
+          entryMc: typeof d.entryMc === 'number' ? d.entryMc : 0,
+          entryLp: typeof d.entryLp === 'number' ? d.entryLp : null,
+          entryHolders: typeof d.entryHolders === 'number' ? d.entryHolders : 0,
+          entryAgeMinutes: typeof d.entryAgeMinutes === 'number' ? d.entryAgeMinutes : 0,
+          gmgnSmartMoneyCount:
+            typeof d.gmgnSmartMoneyCount === 'number' ? d.gmgnSmartMoneyCount : null,
+          gmgnKolCount: typeof d.gmgnKolCount === 'number' ? d.gmgnKolCount : null,
+          gmgnBundlerRate: typeof d.gmgnBundlerRate === 'number' ? d.gmgnBundlerRate : null,
+          score: typeof d.score === 'number' ? d.score : 50,
+          winProbPct: typeof d.winProbPct === 'number' ? d.winProbPct : 35,
+          matchedReasons: Array.isArray(d.matchedReasons)
+            ? d.matchedReasons.filter((x): x is string => typeof x === 'string').slice(0, 10)
+            : [],
+          riskFlags: Array.isArray(d.riskFlags)
+            ? d.riskFlags.filter((x): x is string => typeof x === 'string').slice(0, 10)
+            : [],
+          currentPriceUsd:
+            typeof d.currentPriceUsd === 'number' && d.currentPriceUsd > 0
+              ? d.currentPriceUsd
+              : d.entryPriceUsd,
+          currentMc: typeof d.currentMc === 'number' ? d.currentMc : 0,
+          currentChangePct: typeof d.currentChangePct === 'number' ? d.currentChangePct : 0,
+          outcomeStatus:
+            d.outcomeStatus === 'tp_hit' ||
+            d.outcomeStatus === 'sl_hit' ||
+            d.outcomeStatus === 'timeout' ||
+            d.outcomeStatus === 'manual_closed'
+              ? d.outcomeStatus
+              : 'open',
+          netPnlSol: typeof d.netPnlSol === 'number' ? d.netPnlSol : 0,
+        };
+        caiCalls.push(ev);
+        caiCallSyncMap.set(sanitizeTradeId(ev.id), {
+          status: ev.outcomeStatus,
+          hash: hashCaiCall(ev),
+        });
+      }
+    } catch (caiErr) {
+      const msg = caiErr instanceof Error ? caiErr.message : String(caiErr);
+      if (msg.includes('permission-denied') || msg.includes('insufficient permissions')) {
+        caiRulesMissing = true;
+      } else {
+        handleFirestoreError(caiErr, OperationType.GET, `users/${uid}/caiCalls`);
+      }
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, `users/${uid}`);
@@ -455,6 +466,7 @@ export async function loadCloudState(uid: string): Promise<LoadedCloudState> {
     caiConfig,
     caiCalls,
     caiCallSyncMap,
+    caiRulesMissing,
   };
 }
 
