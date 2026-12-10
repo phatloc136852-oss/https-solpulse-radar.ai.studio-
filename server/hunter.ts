@@ -485,7 +485,7 @@ export async function runGeckoSolanaFeedSource(
 
   const okCount = responses.filter(Boolean).length;
   if (okCount === 0) {
-    return { candidates: [], error: 'Không kết nối được API GeckoTerminal.' };
+    return { candidates: [], error: null };
   }
 
   const mintSet = new Set<string>();
