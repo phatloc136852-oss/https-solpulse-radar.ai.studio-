@@ -23,12 +23,12 @@ import {
 } from './forensics.ts';
 
 interface FeatureVector {
-  mcBucket: string;
-  smartMoneyBucket: string;
-  bundlerBucket: string;
-  gmgnKolBucket: string;
-  holdersBucket: string;
-  ageBucket: string;
+  mcBucket: string | null;
+  smartMoneyBucket: string | null;
+  bundlerBucket: string | null;
+  gmgnKolBucket: string | null;
+  holdersBucket: string | null;
+  ageBucket: string | null;
   interactionsBucket: string;
   callerKey: string;
   comboKeys: string[];
@@ -37,8 +37,10 @@ interface FeatureVector {
 interface BucketStats {
   tp: number;
   sl: number;
+  wTp: number;
+  wSl: number;
   pnlSol: number;
-  lift: number;
+  deltaLogit: number;
   reliability: number;
   winRatePct: number;
 }
@@ -57,18 +59,46 @@ const DIMENSIONS: DimensionSpec[] = [
   { id: 'gmgnKolBucket', title: 'KOL GMGN', weight: 1.1 },
   { id: 'holdersBucket', title: 'Holders', weight: 1.0 },
   { id: 'interactionsBucket', title: 'Tương tác X', weight: 0.45 },
-  { id: 'ageBucket', title: 'Tuổi coin', weight: 0.35 },
+  { id: 'ageBucket', title: 'Tuổi coin', weight: 0.4 },
 ];
 
 const CALLER_WEIGHT = 0.65;
-const COMBO_WEIGHT = 0.85;
+const COMBO_WEIGHT = 0.45; // Damped to reduce double-counting with 1D dimensions
 const SMOOTHING_ALPHA = 6;
 const RELIABILITY_K = 6;
+const TIME_DECAY_HALF_LIFE_DAYS = 14;
+const MIN_TIME_WEIGHT = 0.15;
+const NB_CORRELATION_DAMPING = 0.45;
+const SCORE_LOGIT_SCALE = 22;
 const CALL_COOLDOWN_MS = 2 * 60 * 60_000;
+const POS_MATCH_WINDOW_MS = 20 * 60_000;
 
 interface PersistedCaiState {
   config: CaiConfig;
   calls: CaiCallEvent[];
+}
+
+function clampProb(p: number): number {
+  return Math.min(0.97, Math.max(0.03, p));
+}
+
+function logit(p: number): number {
+  const cp = clampProb(p);
+  return Math.log(cp / (1 - cp));
+}
+
+function sigmoid(x: number): number {
+  if (x >= 20) return 0.999999;
+  if (x <= -20) return 0.000001;
+  return 1 / (1 + Math.exp(-x));
+}
+
+function computeTimeWeight(isoDate: string | null | undefined, nowMs: number): number {
+  if (!isoDate) return 1;
+  const t = Date.parse(isoDate);
+  if (!Number.isFinite(t)) return 1;
+  const ageDays = Math.max(0, (nowMs - t) / 86_400_000);
+  return Math.max(MIN_TIME_WEIGHT, Math.exp((-Math.LN2 * ageDays) / TIME_DECAY_HALF_LIFE_DAYS));
 }
 
 function extractFeatureVector(input: {
@@ -81,51 +111,89 @@ function extractFeatureVector(input: {
   gmgnBundlerRate: number | null | undefined;
   caller: string;
 }): FeatureVector {
-  const mc = input.mc ?? 0;
+  const mc = input.mc;
   const mcBucket =
-    mc < 60_000
-      ? 'MC < $60K'
-      : mc < 100_000
-        ? 'MC $60K–$100K'
-        : mc <= 150_000
-          ? 'MC $100K–$150K'
-          : 'MC > $150K';
+    mc === null || mc === undefined || !Number.isFinite(mc) || mc <= 0
+      ? null
+      : mc < 60_000
+        ? 'MC < $60K'
+        : mc < 100_000
+          ? 'MC $60K–$100K'
+          : mc <= 150_000
+            ? 'MC $100K–$150K'
+            : mc <= 350_000
+              ? 'MC $150K–$350K'
+              : 'MC > $350K';
 
   const sm = input.gmgnSmartMoneyCount;
   const smartMoneyBucket =
-    sm === null || sm === undefined || sm < 50 ? 'Smart Money < 50' : 'Smart Money ≥ 50';
+    sm === null || sm === undefined || !Number.isFinite(sm)
+      ? null
+      : sm < 15
+        ? 'Smart Money < 15'
+        : sm < 50
+          ? 'Smart Money 15–49'
+          : sm < 100
+            ? 'Smart Money 50–99'
+            : 'Smart Money ≥ 100';
 
   const br = input.gmgnBundlerRate;
   const bundlerBucket =
-    br === null || br === undefined
-      ? 'Bundler: Chưa rõ'
-      : br < 0.1
-        ? 'Bundler < 10%'
-        : br <= 0.2
-          ? 'Bundler 10%–20%'
-          : 'Bundler > 20%';
+    br === null || br === undefined || !Number.isFinite(br)
+      ? null
+      : br < 0.08
+        ? 'Bundler < 8%'
+        : br <= 0.18
+          ? 'Bundler 8%–18%'
+          : 'Bundler > 18%';
 
   const gKol = input.gmgnKolCount;
   const gmgnKolBucket =
-    gKol === null || gKol === undefined || gKol < 8 ? 'KOL GMGN < 8' : 'KOL GMGN ≥ 8';
+    gKol === null || gKol === undefined || !Number.isFinite(gKol)
+      ? null
+      : gKol < 3
+        ? 'KOL GMGN < 3'
+        : gKol < 8
+          ? 'KOL GMGN 3–7'
+          : 'KOL GMGN ≥ 8';
 
-  const h = input.holders ?? 0;
+  const h = input.holders;
   const holdersBucket =
-    h < 1500 ? 'Holders < 1.5K' : h <= 5000 ? 'Holders 1.5K–5K' : 'Holders > 5K';
+    h === null || h === undefined || !Number.isFinite(h) || h <= 0
+      ? null
+      : h < 500
+        ? 'Holders < 500'
+        : h < 1500
+          ? 'Holders 500–1.5K'
+          : h <= 5000
+            ? 'Holders 1.5K–5K'
+            : 'Holders > 5K';
 
-  const age = input.ageMinutes ?? 0;
+  const age = input.ageMinutes;
   const ageBucket =
-    age < 1440 ? 'Tuổi 6h–24h' : age <= 4320 ? 'Tuổi 1–3 ngày' : 'Tuổi > 3 ngày';
+    age === null || age === undefined || !Number.isFinite(age) || age < 0
+      ? null
+      : age < 360
+        ? 'Tuổi < 6h'
+        : age < 1440
+          ? 'Tuổi 6h–24h'
+          : age <= 4320
+            ? 'Tuổi 1–3 ngày'
+            : 'Tuổi > 3 ngày';
 
-  const inter = input.interactions ?? 0;
+  const inter = Number.isFinite(input.interactions) ? input.interactions : 0;
   const interactionsBucket =
-    inter <= 250
-      ? 'X ≤ 250 tương tác'
-      : inter <= 1000
-        ? 'X 250–1.000 tương tác'
-        : 'X > 1.000 tương tác';
+    inter <= 50
+      ? 'X ≤ 50 tương tác'
+      : inter <= 250
+        ? 'X 50–250 tương tác'
+        : inter <= 1000
+          ? 'X 250–1.000 tương tác'
+          : 'X > 1.000 tương tác';
 
-  const callerKey = (input.caller || 'unknown').trim().toLowerCase();
+  const trimmedCaller = (input.caller ?? '').trim().toLowerCase();
+  const callerKey = trimmedCaller.length > 0 ? trimmedCaller : 'unknown';
+
   const comboTags = extractComboTags(input);
   const comboKeys = buildPairComboKeys(comboTags).map((p) => p.key);
 
@@ -150,6 +218,11 @@ export class CaiLearningEngine {
   private trainedAt: string | null = null;
   private trainedTradesCount = 0;
   private baselineWinRate = 0.35;
+  private weightedBaselineWinRate = 0.35;
+  private weightedTotalTp = 0;
+  private weightedTotalSl = 0;
+  private stopLossPct = 10;
+  private takeProfitPct = 20;
   private dimensionStats = new Map<string, Map<string, BucketStats>>();
   private callerStats = new Map<string, BucketStats>();
   private comboStats = new Map<string, LearnedComboStat>();
@@ -226,6 +299,12 @@ export class CaiLearningEngine {
     };
   }
 
+  private getBreakEvenWinProb(): number {
+    const sl = Math.max(1, this.stopLossPct);
+    const tp = Math.max(1, this.takeProfitPct);
+    return clampProb(sl / (sl + tp));
+  }
+
   public getConfig(): CaiConfig {
     return { ...this.config };
   }
@@ -245,6 +324,10 @@ export class CaiLearningEngine {
     stopLossPct = 10,
     takeProfitPct = 20
   ): CaiSnapshot {
+    const nowMs = Date.now();
+    this.stopLossPct = Number.isFinite(stopLossPct) && stopLossPct > 0 ? stopLossPct : 10;
+    this.takeProfitPct = Number.isFinite(takeProfitPct) && takeProfitPct > 0 ? takeProfitPct : 20;
+
     const decided = positions.filter((p) => p.status === 'tp_hit' || p.status === 'sl_hit');
     const tpTotal = decided.filter((p) => p.status === 'tp_hit').length;
     const slTotal = decided.length - tpTotal;
@@ -252,14 +335,28 @@ export class CaiLearningEngine {
     this.trainedTradesCount = decided.length;
     this.baselineWinRate = decided.length > 0 ? tpTotal / decided.length : 0.35;
     this.modelVersion += 1;
-    this.trainedAt = new Date().toISOString();
+    this.trainedAt = new Date(nowMs).toISOString();
 
     const nextDimStats = new Map<string, Map<string, BucketStats>>();
     const nextCallerStats = new Map<string, BucketStats>();
-    const rawDimAccum = new Map<string, Map<string, { tp: number; sl: number; pnlSol: number }>>();
-    const rawCallerAccum = new Map<string, { tp: number; sl: number; pnlSol: number }>();
+    const rawDimAccum = new Map<
+      string,
+      Map<string, { tp: number; sl: number; wTp: number; wSl: number; pnlSol: number }>
+    >();
+    const rawCallerAccum = new Map<
+      string,
+      { tp: number; sl: number; wTp: number; wSl: number; pnlSol: number }
+    >();
+
+    let totalWTp = 0;
+    let totalWSl = 0;
 
     for (const pos of decided) {
+      const tw = computeTimeWeight(pos.closedAt || pos.openedAt, nowMs);
+      const isWin = pos.status === 'tp_hit';
+      if (isWin) totalWTp += tw;
+      else totalWSl += tw;
+
       const fv = extractFeatureVector({
         mc: pos.entryMc,
         holders: pos.entryHolders,
@@ -271,27 +368,52 @@ export class CaiLearningEngine {
         caller: pos.caller,
       });
 
-      const isWin = pos.status === 'tp_hit';
       for (const dim of DIMENSIONS) {
         const bKey = fv[dim.id];
+        if (!bKey) continue;
+
         let dimMap = rawDimAccum.get(dim.id);
         if (!dimMap) {
           dimMap = new Map();
           rawDimAccum.set(dim.id, dimMap);
         }
-        const curr = dimMap.get(bKey) ?? { tp: 0, sl: 0, pnlSol: 0 };
-        if (isWin) curr.tp += 1;
-        else curr.sl += 1;
+        const curr = dimMap.get(bKey) ?? { tp: 0, sl: 0, wTp: 0, wSl: 0, pnlSol: 0 };
+        if (isWin) {
+          curr.tp += 1;
+          curr.wTp += tw;
+        } else {
+          curr.sl += 1;
+          curr.wSl += tw;
+        }
         curr.pnlSol += pos.netPnlSol;
         dimMap.set(bKey, curr);
       }
 
-      const cCurr = rawCallerAccum.get(fv.callerKey) ?? { tp: 0, sl: 0, pnlSol: 0 };
-      if (isWin) cCurr.tp += 1;
-      else cCurr.sl += 1;
-      cCurr.pnlSol += pos.netPnlSol;
-      rawCallerAccum.set(fv.callerKey, cCurr);
+      if (fv.callerKey !== 'unknown') {
+        const cCurr = rawCallerAccum.get(fv.callerKey) ?? {
+          tp: 0,
+          sl: 0,
+          wTp: 0,
+          wSl: 0,
+          pnlSol: 0,
+        };
+        if (isWin) {
+          cCurr.tp += 1;
+          cCurr.wTp += tw;
+        } else {
+          cCurr.sl += 1;
+          cCurr.wSl += tw;
+        }
+        cCurr.pnlSol += pos.netPnlSol;
+        rawCallerAccum.set(fv.callerKey, cCurr);
+      }
     }
+
+    this.weightedTotalTp = totalWTp;
+    this.weightedTotalSl = totalWSl;
+    const totalW = totalWTp + totalWSl;
+    this.weightedBaselineWinRate = totalW > 0 ? clampProb(totalWTp / totalW) : 0.35;
+    const baselineLogit = logit(this.weightedBaselineWinRate);
 
     const patterns: CaiDistilledPattern[] = [];
 
@@ -300,33 +422,37 @@ export class CaiLearningEngine {
       const dimOut = new Map<string, BucketStats>();
       for (const [label, acc] of dimAccum.entries()) {
         const total = acc.tp + acc.sl;
+        const wTotal = acc.wTp + acc.wSl;
         const rawWr = total > 0 ? acc.tp / total : this.baselineWinRate;
         const smoothedWr =
-          (acc.tp + SMOOTHING_ALPHA * this.baselineWinRate) / (total + SMOOTHING_ALPHA);
-        const lift = smoothedWr - this.baselineWinRate;
-        const reliability = total / (total + RELIABILITY_K);
+          (acc.wTp + SMOOTHING_ALPHA * this.weightedBaselineWinRate) /
+          (wTotal + SMOOTHING_ALPHA);
+        const deltaLogit = logit(smoothedWr) - baselineLogit;
+        const reliability = wTotal / (wTotal + RELIABILITY_K);
 
         dimOut.set(label, {
           tp: acc.tp,
           sl: acc.sl,
+          wTp: acc.wTp,
+          wSl: acc.wSl,
           pnlSol: Number(acc.pnlSol.toFixed(3)),
-          lift,
+          deltaLogit,
           reliability,
           winRatePct: Math.round(rawWr * 100),
         });
 
         if (total >= 3) {
-          const liftPct = Math.round((rawWr - this.baselineWinRate) * 100);
-          if (Math.abs(liftPct) >= 4 || total >= 6) {
+          const smoothedLiftPct = Math.round((smoothedWr - this.weightedBaselineWinRate) * 100);
+          if (Math.abs(smoothedLiftPct) >= 3 || total >= 6) {
             patterns.push({
               key: `${dim.id}:${label}`,
               dimension: dim.title,
               label,
-              kind: liftPct >= 0 ? 'win_driver' : 'loss_trap',
+              kind: smoothedLiftPct >= 0 ? 'win_driver' : 'loss_trap',
               tpCount: acc.tp,
               slCount: acc.sl,
               winRatePct: Math.round(rawWr * 100),
-              liftPct,
+              liftPct: smoothedLiftPct,
               pnlSol: Number(acc.pnlSol.toFixed(3)),
             });
           }
@@ -337,34 +463,37 @@ export class CaiLearningEngine {
 
     for (const [handle, acc] of rawCallerAccum.entries()) {
       const total = acc.tp + acc.sl;
+      const wTotal = acc.wTp + acc.wSl;
       const rawWr = total > 0 ? acc.tp / total : this.baselineWinRate;
       const smoothedWr =
-        (acc.tp + (SMOOTHING_ALPHA + 2) * this.baselineWinRate) /
-        (total + SMOOTHING_ALPHA + 2);
-      const lift = smoothedWr - this.baselineWinRate;
-      const reliability = total / (total + RELIABILITY_K + 4);
+        (acc.wTp + (SMOOTHING_ALPHA + 2) * this.weightedBaselineWinRate) /
+        (wTotal + SMOOTHING_ALPHA + 2);
+      const deltaLogit = logit(smoothedWr) - baselineLogit;
+      const reliability = wTotal / (wTotal + RELIABILITY_K + 4);
 
       nextCallerStats.set(handle, {
         tp: acc.tp,
         sl: acc.sl,
+        wTp: acc.wTp,
+        wSl: acc.wSl,
         pnlSol: Number(acc.pnlSol.toFixed(3)),
-        lift,
+        deltaLogit,
         reliability,
         winRatePct: Math.round(rawWr * 100),
       });
 
       if (total >= 4) {
-        const liftPct = Math.round((rawWr - this.baselineWinRate) * 100);
-        if (Math.abs(liftPct) >= 12) {
+        const smoothedLiftPct = Math.round((smoothedWr - this.weightedBaselineWinRate) * 100);
+        if (Math.abs(smoothedLiftPct) >= 6) {
           patterns.push({
             key: `caller:${handle}`,
             dimension: 'KOL gọi kèo',
             label: `@${handle}`,
-            kind: liftPct >= 0 ? 'win_driver' : 'loss_trap',
+            kind: smoothedLiftPct >= 0 ? 'win_driver' : 'loss_trap',
             tpCount: acc.tp,
             slCount: acc.sl,
             winRatePct: Math.round(rawWr * 100),
-            liftPct,
+            liftPct: smoothedLiftPct,
             pnlSol: Number(acc.pnlSol.toFixed(3)),
           });
         }
@@ -374,7 +503,7 @@ export class CaiLearningEngine {
     this.dimensionStats = nextDimStats;
     this.callerStats = nextCallerStats;
     this.comboStats = computeLearnedComboStats(positions, this.baselineWinRate);
-    this.forensics = buildDeepForensics(positions, stopLossPct, takeProfitPct);
+    this.forensics = buildDeepForensics(positions, this.stopLossPct, this.takeProfitPct);
 
     const winDrivers = patterns
       .filter((p) => p.kind === 'win_driver')
@@ -390,7 +519,10 @@ export class CaiLearningEngine {
     return this.getSnapshot();
   }
 
-  private evaluateVector(fv: FeatureVector): CaiEvaluation {
+  private evaluateVector(
+    fv: FeatureVector,
+    leaveOut?: { isWin: boolean; timeWeight: number }
+  ): CaiEvaluation {
     if (this.trainedTradesCount < 5) {
       return {
         score: 50,
@@ -402,79 +534,169 @@ export class CaiLearningEngine {
       };
     }
 
-    let weightedLiftSum = 0;
-    let totalWeight = 0;
+    const looWTp = leaveOut
+      ? Math.max(0, this.weightedTotalTp - (leaveOut.isWin ? leaveOut.timeWeight : 0))
+      : this.weightedTotalTp;
+    const looWSl = leaveOut
+      ? Math.max(0, this.weightedTotalSl - (!leaveOut.isWin ? leaveOut.timeWeight : 0))
+      : this.weightedTotalSl;
+    const looTotalW = looWTp + looWSl;
+    const baseWr = looTotalW > 0 ? clampProb(looWTp / looTotalW) : this.weightedBaselineWinRate;
+    const baseLogit = logit(baseWr);
+
+    let rawLogitSum = 0;
     const factors: CaiFactorContribution[] = [];
 
     for (const dim of DIMENSIONS) {
       const bucket = fv[dim.id];
+      if (!bucket) continue;
       const stats = this.dimensionStats.get(dim.id)?.get(bucket);
       if (!stats) continue;
 
-      const effWeight = dim.weight * stats.reliability;
-      weightedLiftSum += stats.lift * effWeight;
-      totalWeight += effWeight;
+      let tp = stats.tp;
+      let sl = stats.sl;
+      let wTp = stats.wTp;
+      let wSl = stats.wSl;
+      let deltaLogit = stats.deltaLogit;
+      let reliability = stats.reliability;
 
-      const total = stats.tp + stats.sl;
-      if (total > 0) {
-        factors.push({
-          feature: dim.title,
-          bucket,
-          impact: Number((stats.lift * effWeight * 150).toFixed(1)),
-          sampleTp: stats.tp,
-          sampleSl: stats.sl,
-          winRatePct: stats.winRatePct,
-        });
+      if (leaveOut) {
+        tp = Math.max(0, tp - (leaveOut.isWin ? 1 : 0));
+        sl = Math.max(0, sl - (!leaveOut.isWin ? 1 : 0));
+        wTp = Math.max(0, wTp - (leaveOut.isWin ? leaveOut.timeWeight : 0));
+        wSl = Math.max(0, wSl - (!leaveOut.isWin ? leaveOut.timeWeight : 0));
+        const wTot = wTp + wSl;
+        if (wTot <= 0 && tp + sl <= 0) continue;
+        const smoothedWr = (wTp + SMOOTHING_ALPHA * baseWr) / (wTot + SMOOTHING_ALPHA);
+        deltaLogit = logit(smoothedWr) - baseLogit;
+        reliability = wTot / (wTot + RELIABILITY_K);
+      }
+
+      const total = tp + sl;
+      if (total <= 0) continue;
+
+      const contribution = dim.weight * reliability * deltaLogit;
+      rawLogitSum += contribution;
+
+      factors.push({
+        feature: dim.title,
+        bucket,
+        impact: Number((contribution * NB_CORRELATION_DAMPING * SCORE_LOGIT_SCALE).toFixed(1)),
+        sampleTp: tp,
+        sampleSl: sl,
+        winRatePct: Math.round((tp / total) * 100),
+      });
+    }
+
+    if (fv.callerKey !== 'unknown') {
+      const cStats = this.callerStats.get(fv.callerKey);
+      if (cStats) {
+        let tp = cStats.tp;
+        let sl = cStats.sl;
+        let wTp = cStats.wTp;
+        let wSl = cStats.wSl;
+        let deltaLogit = cStats.deltaLogit;
+        let reliability = cStats.reliability;
+
+        if (leaveOut) {
+          tp = Math.max(0, tp - (leaveOut.isWin ? 1 : 0));
+          sl = Math.max(0, sl - (!leaveOut.isWin ? 1 : 0));
+          wTp = Math.max(0, wTp - (leaveOut.isWin ? leaveOut.timeWeight : 0));
+          wSl = Math.max(0, wSl - (!leaveOut.isWin ? leaveOut.timeWeight : 0));
+          const wTot = wTp + wSl;
+          const smoothedWr =
+            (wTp + (SMOOTHING_ALPHA + 2) * baseWr) / (wTot + SMOOTHING_ALPHA + 2);
+          deltaLogit = logit(smoothedWr) - baseLogit;
+          reliability = wTot / (wTot + RELIABILITY_K + 4);
+        }
+
+        const tot = tp + sl;
+        if (tot >= 4) {
+          const contribution = CALLER_WEIGHT * reliability * deltaLogit;
+          rawLogitSum += contribution;
+          factors.push({
+            feature: 'KOL gọi kèo',
+            bucket: `@${fv.callerKey}`,
+            impact: Number(
+              (contribution * NB_CORRELATION_DAMPING * SCORE_LOGIT_SCALE).toFixed(1)
+            ),
+            sampleTp: tp,
+            sampleSl: sl,
+            winRatePct: Math.round((tp / tot) * 100),
+          });
+        }
       }
     }
 
-    const cStats = this.callerStats.get(fv.callerKey);
-    if (cStats) {
-      const tot = cStats.tp + cStats.sl;
-      if (tot >= 4) {
-        const effWeight = CALLER_WEIGHT * cStats.reliability;
-        weightedLiftSum += cStats.lift * effWeight;
-        totalWeight += effWeight;
-        factors.push({
-          feature: 'KOL gọi kèo',
-          bucket: `@${fv.callerKey}`,
-          impact: Number((cStats.lift * effWeight * 150).toFixed(1)),
-          sampleTp: cStats.tp,
-          sampleSl: cStats.sl,
-          winRatePct: cStats.winRatePct,
-        });
-      }
-    }
+    const matchedCombos: Array<{
+      label: string;
+      tp: number;
+      sl: number;
+      winRatePct: number;
+      deltaLogit: number;
+      reliability: number;
+    }> = [];
 
-    const matchedCombos: LearnedComboStat[] = [];
+    const unweightedBaseLogit = logit(this.baselineWinRate);
     for (const cKey of fv.comboKeys) {
       const st = this.comboStats.get(cKey);
-      if (st) matchedCombos.push(st);
+      if (!st) continue;
+
+      let tp = st.tp;
+      let sl = st.sl;
+      let reliability = st.reliability;
+      let deltaLogit: number;
+
+      if (leaveOut) {
+        tp = Math.max(0, tp - (leaveOut.isWin ? 1 : 0));
+        sl = Math.max(0, sl - (!leaveOut.isWin ? 1 : 0));
+        const tot = tp + sl;
+        if (tot < 4) continue;
+        const smoothedComboWr = (tp + SMOOTHING_ALPHA * baseWr) / (tot + SMOOTHING_ALPHA);
+        deltaLogit = logit(smoothedComboWr) - baseLogit;
+        reliability = tot / (tot + RELIABILITY_K + 2);
+      } else {
+        const comboSmoothedWr = clampProb(this.baselineWinRate + st.lift);
+        deltaLogit = logit(comboSmoothedWr) - unweightedBaseLogit;
+      }
+
+      matchedCombos.push({
+        label: st.label,
+        tp,
+        sl,
+        winRatePct: tp + sl > 0 ? Math.round((tp / (tp + sl)) * 100) : st.winRatePct,
+        deltaLogit,
+        reliability,
+      });
     }
+
     matchedCombos.sort(
-      (a, b) => Math.abs(b.lift * b.reliability) - Math.abs(a.lift * a.reliability)
+      (a, b) => Math.abs(b.deltaLogit * b.reliability) - Math.abs(a.deltaLogit * a.reliability)
     );
     for (const combo of matchedCombos.slice(0, 2)) {
-      const effWeight = COMBO_WEIGHT * combo.reliability;
-      weightedLiftSum += combo.lift * effWeight;
-      totalWeight += effWeight;
+      const contribution = COMBO_WEIGHT * combo.reliability * combo.deltaLogit;
+      rawLogitSum += contribution;
       factors.push({
         feature: 'Tổ hợp 2D',
         bucket: combo.label,
-        impact: Number((combo.lift * effWeight * 150).toFixed(1)),
+        impact: Number((contribution * NB_CORRELATION_DAMPING * SCORE_LOGIT_SCALE).toFixed(1)),
         sampleTp: combo.tp,
         sampleSl: combo.sl,
         winRatePct: combo.winRatePct,
       });
     }
 
-    const meanWeightedLift = totalWeight > 0 ? weightedLiftSum / totalWeight : 0;
-    const estWinProb = Math.min(
-      0.92,
-      Math.max(0.05, this.baselineWinRate + meanWeightedLift * 1.65)
-    );
+    const dampedLogitShift = rawLogitSum * NB_CORRELATION_DAMPING;
+    const finalLogit = baseLogit + dampedLogitShift;
+    const estWinProb = sigmoid(finalLogit);
     const winProbPct = Math.round(estWinProb * 100);
-    const score = Math.max(0, Math.min(100, Math.round(50 + meanWeightedLift * 260)));
+
+    const breakEvenProb = this.getBreakEvenWinProb();
+    const anchorLogit = logit(Math.max(baseWr, breakEvenProb));
+    const score = Math.max(
+      0,
+      Math.min(100, Math.round(50 + (finalLogit - anchorLogit) * SCORE_LOGIT_SCALE))
+    );
 
     const sortedPos = [...factors]
       .filter((f) => f.impact >= 0.8)
@@ -492,6 +714,12 @@ export class CaiLearningEngine {
       (f) => `${f.bucket} (${f.winRatePct}% WR · ${f.sampleTp} TP/${f.sampleSl} SL)`
     );
 
+    if (estWinProb < breakEvenProb) {
+      riskFlags.unshift(
+        `Xác suất thắng (${winProbPct}%) dưới ngưỡng hòa vốn (${Math.round(breakEvenProb * 100)}%)`
+      );
+    }
+
     const verdict: CaiEvaluation['verdict'] =
       score >= this.config.minScore
         ? 'cai_call'
@@ -504,7 +732,7 @@ export class CaiLearningEngine {
       winProbPct,
       verdict,
       matchedReasons,
-      riskFlags,
+      riskFlags: riskFlags.slice(0, 3),
       factors: factors.sort((a, b) => Math.abs(b.impact) - Math.abs(a.impact)),
     };
   }
@@ -514,6 +742,7 @@ export class CaiLearningEngine {
     knownSl?: number,
     knownTp?: number
   ): void {
+    const nowMs = Date.now();
     const decided = positions.filter((p) => p.status === 'tp_hit' || p.status === 'sl_hit');
     const baselineTp = knownTp ?? decided.filter((p) => p.status === 'tp_hit').length;
     const baselineSl = knownSl ?? decided.length - baselineTp;
@@ -527,24 +756,29 @@ export class CaiLearningEngine {
     let grossProfit = 0;
     let grossLoss = 0;
 
-    for (const pos of decided) {
-      const fv = extractFeatureVector({
-        mc: pos.entryMc,
-        holders: pos.entryHolders,
-        ageMinutes: pos.entryAgeMinutes,
-        interactions: pos.interactions,
-        gmgnSmartMoneyCount: pos.gmgnSmartMoneyCount,
-        gmgnKolCount: pos.gmgnKolCount,
-        gmgnBundlerRate: pos.gmgnBundlerRate,
-        caller: pos.caller,
-      });
-      const evalResult = this.evaluateVector(fv);
-      if (evalResult.score >= this.config.minScore) {
-        if (pos.status === 'tp_hit') caiTp += 1;
-        else caiSl += 1;
-        caiPnl += pos.netPnlSol;
-        if (pos.netPnlSol > 0) grossProfit += pos.netPnlSol;
-        else if (pos.netPnlSol < 0) grossLoss += Math.abs(pos.netPnlSol);
+    if (this.trainedTradesCount >= 5) {
+      for (const pos of decided) {
+        const fv = extractFeatureVector({
+          mc: pos.entryMc,
+          holders: pos.entryHolders,
+          ageMinutes: pos.entryAgeMinutes,
+          interactions: pos.interactions,
+          gmgnSmartMoneyCount: pos.gmgnSmartMoneyCount,
+          gmgnKolCount: pos.gmgnKolCount,
+          gmgnBundlerRate: pos.gmgnBundlerRate,
+          caller: pos.caller,
+        });
+        const isWin = pos.status === 'tp_hit';
+        const tw = computeTimeWeight(pos.closedAt || pos.openedAt, nowMs);
+        // Leave-One-Out out-of-sample evaluation to eliminate in-sample leakage
+        const evalResult = this.evaluateVector(fv, { isWin, timeWeight: tw });
+        if (evalResult.score >= this.config.minScore) {
+          if (isWin) caiTp += 1;
+          else caiSl += 1;
+          caiPnl += pos.netPnlSol;
+          if (pos.netPnlSol > 0) grossProfit += pos.netPnlSol;
+          else if (pos.netPnlSol < 0) grossLoss += Math.abs(pos.netPnlSol);
+        }
       }
     }
 
@@ -591,8 +825,10 @@ export class CaiLearningEngine {
     tokens: Iterable<MonitoredToken>,
     positions: PaperTradePosition[]
   ): { newlyCalled: CaiCallEvent[]; updated: boolean } {
+    const allTokenByMint = new Map<string, MonitoredToken>();
     const matchedTokens: MonitoredToken[] = [];
     for (const t of tokens) {
+      allTokenByMint.set(t.mint, t);
       if (t.gates.overallStatus === 'matched') {
         matchedTokens.push(t);
       }
@@ -686,14 +922,21 @@ export class CaiLearningEngine {
       posByMint.set(p.mint, arr);
     }
 
-    const tokenByMint = new Map(matchedTokens.map((t) => [t.mint, t]));
     for (const c of this.calls) {
       const calledMs = Date.parse(c.calledAt) || 0;
-      const relatedPos = (posByMint.get(c.mint) ?? []).find((p) => {
-        const openedMs = Date.parse(p.openedAt) || 0;
-        const closedMs = p.closedAt ? Date.parse(p.closedAt) : nowMs + 60_000;
-        return Math.abs(openedMs - calledMs) <= 20 * 60_000 || (calledMs >= openedMs && calledMs <= closedMs);
-      });
+      const candidatesPos = posByMint.get(c.mint);
+      let relatedPos: PaperTradePosition | undefined;
+      if (candidatesPos && candidatesPos.length > 0) {
+        let bestDiff = Infinity;
+        for (const p of candidatesPos) {
+          const openedMs = Date.parse(p.openedAt) || 0;
+          const diff = Math.abs(openedMs - calledMs);
+          if (diff <= POS_MATCH_WINDOW_MS && diff < bestDiff) {
+            bestDiff = diff;
+            relatedPos = p;
+          }
+        }
+      }
 
       if (relatedPos) {
         if (
@@ -709,8 +952,9 @@ export class CaiLearningEngine {
           changed = true;
         }
       } else {
-        const liveTok = tokenByMint.get(c.mint);
-        if (liveTok && liveTok.priceUsd && c.entryPriceUsd > 0 && c.outcomeStatus === 'open') {
+        // Lookup in all monitored tokens (not just matchedTokens) to prevent survivorship freeze
+        const liveTok = allTokenByMint.get(c.mint);
+        if (liveTok && liveTok.priceUsd && liveTok.priceUsd > 0 && c.entryPriceUsd > 0 && c.outcomeStatus === 'open') {
           const pct = Number((((liveTok.priceUsd - c.entryPriceUsd) / c.entryPriceUsd) * 100).toFixed(2));
           if (pct !== c.currentChangePct) {
             c.currentPriceUsd = liveTok.priceUsd;
