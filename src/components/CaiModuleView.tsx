@@ -205,8 +205,8 @@ export function CaiModuleView({
         </div>
       </div>
 
-      {/* Backtest Proof KPI Cards (Radar 5/5 gốc vs Sau khi CAI lọc) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Backtest Proof KPI Cards vs Live Calls Stats */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="rounded-lg border border-white/10 bg-[#111723] p-4">
           <div className="text-xs font-medium text-slate-400">Tập gốc SolPulse 5/5</div>
           <div className="mt-1.5 font-mono-tabular text-xl font-bold text-slate-200">
@@ -254,7 +254,7 @@ export function CaiModuleView({
         </div>
 
         <div className="rounded-lg border border-white/10 bg-[#111723] p-4">
-          <div className="text-xs font-medium text-slate-400">PnL mô phỏng sau CAI</div>
+          <div className="text-xs font-medium text-slate-400">PnL mô phỏng lịch sử</div>
           <div
             className={`mt-1.5 font-mono-tabular text-xl font-bold ${
               backtest.caiPnlSol > 0
@@ -267,8 +267,25 @@ export function CaiModuleView({
             {formatSolSigned(backtest.caiPnlSol)}
           </div>
           <div className="mt-1 text-xs font-mono-tabular text-slate-400">
-            Gọi thực chiến: {caiLiveStats.total} kèo ({caiLiveStats.tp} TP/{caiLiveStats.sl} SL ·{' '}
-            {caiLiveStats.open} mở)
+            Mô phỏng tối ưu hóa trên dữ liệu lịch sử
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-sky-500/30 bg-[#111723] p-4">
+          <div className="text-xs font-medium text-sky-300">Gọi thực chiến (Live)</div>
+          <div
+            className={`mt-1.5 font-mono-tabular text-xl font-bold ${
+              caiLiveStats.pnlSol > 0
+                ? 'text-emerald-400'
+                : caiLiveStats.pnlSol < 0
+                  ? 'text-rose-400'
+                  : 'text-slate-200'
+            }`}
+          >
+            {formatSolSigned(caiLiveStats.pnlSol)}
+          </div>
+          <div className="mt-1 text-xs font-mono-tabular text-slate-400">
+            {caiLiveStats.total} kèo ({caiLiveStats.tp} TP / {caiLiveStats.sl} SL · {caiLiveStats.open} mở)
           </div>
         </div>
       </div>
