@@ -66,7 +66,7 @@ export function CriteriaBar({
 
   return (
     <section className="border-b border-white/10 bg-[#111723]">
-      <div className="mx-auto max-w-[1440px] px-6 py-3">
+      <div className="w-full px-4 sm:px-6 py-3">
         <div className="flex flex-wrap items-center justify-between gap-4">
           {/* Active gate summary line */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-300">

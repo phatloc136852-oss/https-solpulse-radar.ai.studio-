@@ -49,7 +49,7 @@ export function TopBar({
 
   return (
     <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0B0F17]/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-6 py-3.5">
+      <div className="w-full flex items-center justify-between gap-4 px-4 sm:px-6 py-3.5">
         {/* Zone 1: Single-line wordmark */}
         <button
           type="button"

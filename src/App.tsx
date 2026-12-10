@@ -913,7 +913,7 @@ export default function App() {
 
       {cloudError && (
         <div className="border-b border-rose-500/30 bg-rose-950/40 px-6 py-2 text-xs text-rose-200">
-          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4">
+          <div className="w-full flex items-center justify-between gap-4">
             <span>{cloudError}</span>
             <button
               type="button"
@@ -939,7 +939,7 @@ export default function App() {
         onDiscoverTrending={handleDiscoverTrending}
       />
 
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-6 py-6">
+      <main className="w-full flex-1 px-4 sm:px-6 py-6">
         {loading ? (
           <div className="space-y-4">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
