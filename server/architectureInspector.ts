@@ -333,7 +333,7 @@ export function buildSystemArchitectureSnapshot(
 
   if (process.env.RENDER) {
     structuralRisks.push(
-      'Đang chạy trên Render: Paper Trading đã đồng bộ Firebase Firestore, nhưng file .data/cai_state.json và .data/live_ca_index_state.json lưu cục bộ nên khi Render khởi động lại container sẽ tự học lại từ lịch sử Paper Trading đã khôi phục.'
+      'Đang chạy trên Render: Paper Trading và Sổ Kèo CAI Đã Gọi đã đồng bộ Firebase Firestore; riêng dữ liệu tạm .data/live_ca_index_state.json lưu cục bộ và mô hình CAI tự học lại tức thời từ lịch sử Paper Trading đã khôi phục.'
     );
   }
 

@@ -43,6 +43,10 @@ service cloud.firestore {
       return !(field in data) || data[field] == null || (data[field] is number);
     }
 
+    function isStringList(arr, maxLen, itemMaxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= itemMaxLen));
+    }
+
     function isValidUserProfile(d, userId) {
       return d.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
         d.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
@@ -167,6 +171,69 @@ service cloud.firestore {
         d.updatedAt is timestamp;
     }
 
+    function isValidCaiConfig(d, userId) {
+      return d.keys().hasAll([
+          'ownerId', 'enabled', 'minScore', 'autoRetrainOnClose', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'ownerId', 'enabled', 'minScore', 'autoRetrainOnClose', 'updatedAt'
+        ]) &&
+        d.ownerId is string && d.ownerId == userId && d.ownerId.size() <= 128 &&
+        d.enabled is bool &&
+        d.minScore is number && d.minScore >= 40 && d.minScore <= 85 &&
+        d.autoRetrainOnClose is bool &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidCaiCall(d, userId, callId) {
+      return d.keys().hasAll([
+          'ownerId', 'id', 'mint', 'symbol', 'name', 'dexUrl', 'debotUrl', 'tweetUrl',
+          'caller', 'interactions', 'calledAt', 'entryPriceUsd', 'entryMc',
+          'entryHolders', 'entryAgeMinutes', 'score', 'winProbPct',
+          'matchedReasons', 'riskFlags', 'currentPriceUsd', 'currentMc',
+          'currentChangePct', 'outcomeStatus', 'netPnlSol', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'ownerId', 'id', 'mint', 'symbol', 'name', 'imageUrl', 'dexUrl', 'debotUrl', 'tweetUrl',
+          'caller', 'interactions', 'calledAt', 'entryPriceUsd', 'entryMc', 'entryLp',
+          'entryHolders', 'entryAgeMinutes', 'gmgnSmartMoneyCount', 'gmgnKolCount', 'gmgnBundlerRate',
+          'score', 'winProbPct', 'matchedReasons', 'riskFlags',
+          'currentPriceUsd', 'currentMc', 'currentChangePct', 'outcomeStatus', 'netPnlSol',
+          'createdAt', 'updatedAt'
+        ]) &&
+        d.ownerId is string && d.ownerId == userId && d.ownerId.size() <= 128 &&
+        d.id is string && d.id == callId && d.id.size() <= 128 &&
+        isNonEmptyStr(d.mint, 64) && d.mint.matches('^[1-9A-HJ-NP-Za-km-z]{32,44}$') &&
+        isNonEmptyStr(d.symbol, 32) &&
+        isNonEmptyStr(d.name, 160) &&
+        isOptionalStr(d, 'imageUrl', 1000) &&
+        isNonEmptyStr(d.dexUrl, 512) &&
+        isNonEmptyStr(d.debotUrl, 512) &&
+        d.tweetUrl is string && d.tweetUrl.size() <= 512 &&
+        isNonEmptyStr(d.caller, 256) &&
+        d.interactions is number && d.interactions >= 0 &&
+        isNonEmptyStr(d.calledAt, 64) &&
+        d.entryPriceUsd is number && d.entryPriceUsd > 0 &&
+        d.entryMc is number && d.entryMc >= 0 &&
+        isOptionalNum(d, 'entryLp') &&
+        d.entryHolders is number && d.entryHolders >= 0 &&
+        d.entryAgeMinutes is number && d.entryAgeMinutes >= 0 &&
+        isOptionalNum(d, 'gmgnSmartMoneyCount') &&
+        isOptionalNum(d, 'gmgnKolCount') &&
+        isOptionalNum(d, 'gmgnBundlerRate') &&
+        d.score is number && d.score >= 0 && d.score <= 100 &&
+        d.winProbPct is number && d.winProbPct >= 0 && d.winProbPct <= 100 &&
+        isStringList(d.matchedReasons, 10, 200) &&
+        isStringList(d.riskFlags, 10, 200) &&
+        d.currentPriceUsd is number && d.currentPriceUsd > 0 &&
+        d.currentMc is number && d.currentMc >= 0 &&
+        d.currentChangePct is number &&
+        d.outcomeStatus is string && d.outcomeStatus in ['open', 'tp_hit', 'sl_hit', 'timeout', 'manual_closed'] && d.outcomeStatus.size() <= 24 &&
+        d.netPnlSol is number &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
     match /test/connection {
       allow get: if isSignedIn();
       allow list, write: if false;
@@ -280,6 +347,60 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['label', 'enabled', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(sourceId);
+      }
+
+      match /caiConfig/{configId} {
+        allow get: if isOwner(userId) && isValidId(configId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(configId) &&
+          configId == 'default' &&
+          isValidCaiConfig(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(configId) &&
+          configId == 'default' &&
+          isValidCaiConfig(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'enabled', 'minScore', 'autoRetrainOnClose', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(configId);
+      }
+
+      match /caiCalls/{callId} {
+        allow get: if isOwner(userId) && isValidId(callId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(callId) &&
+          isValidCaiCall(incoming(), userId, callId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(callId) &&
+          isValidCaiCall(incoming(), userId, callId) &&
+          existing().outcomeStatus == 'open' &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().mint == existing().mint &&
+          incoming().entryPriceUsd == existing().entryPriceUsd &&
+          incoming().calledAt == existing().calledAt &&
+          incoming().score == existing().score &&
+          incoming().winProbPct == existing().winProbPct &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (
+              incoming().outcomeStatus == 'open' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'currentPriceUsd', 'currentMc', 'currentChangePct', 'netPnlSol', 'updatedAt'
+              ])
+            ) ||
+            (
+              incoming().outcomeStatus in ['tp_hit', 'sl_hit', 'timeout', 'manual_closed'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'outcomeStatus', 'currentPriceUsd', 'currentMc', 'currentChangePct', 'netPnlSol', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isOwner(userId) && isValidId(callId);
       }
     }
   }

@@ -35,6 +35,8 @@ const firebaseConfig = {
   measurementId: 'G-RLVGWF2C88',
 };
 import type {
+  CaiCallEvent,
+  CaiConfig,
   FilterCriteria,
   KolHunterSource,
   PaperTradeConfig,
@@ -163,6 +165,11 @@ export interface CloudTradeSyncState {
   hash: string;
 }
 
+export interface CloudCaiSyncState {
+  status: CaiCallEvent['outcomeStatus'];
+  hash: string;
+}
+
 export interface LoadedCloudState {
   paperConfig: Partial<PaperTradeConfig> | null;
   paperPositions: PaperTradePosition[];
@@ -176,6 +183,9 @@ export interface LoadedCloudState {
     enabled: boolean;
   }>;
   sourceSyncMap: Map<string, string>;
+  caiConfig: Partial<CaiConfig> | null;
+  caiCalls: CaiCallEvent[];
+  caiCallSyncMap: Map<string, CloudCaiSyncState>;
 }
 
 const SOLANA_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -211,13 +221,26 @@ function hashHunterSource(s: {
   return JSON.stringify([s.id, s.label, s.enabled]);
 }
 
+export function hashCaiCall(ev: CaiCallEvent): string {
+  return JSON.stringify([
+    ev.outcomeStatus,
+    ev.currentPriceUsd,
+    ev.currentMc,
+    ev.currentChangePct,
+    ev.netPnlSol,
+  ]);
+}
+
 export async function loadCloudState(uid: string): Promise<LoadedCloudState> {
   const tradeSyncMap = new Map<string, CloudTradeSyncState>();
   const sourceSyncMap = new Map<string, string>();
+  const caiCallSyncMap = new Map<string, CloudCaiSyncState>();
   let paperConfig: Partial<PaperTradeConfig> | null = null;
   let radarCriteria: Partial<FilterCriteria> | null = null;
+  let caiConfig: Partial<CaiConfig> | null = null;
   const paperPositions: PaperTradePosition[] = [];
   const hunterSources: LoadedCloudState['hunterSources'] = [];
+  const caiCalls: CaiCallEvent[] = [];
 
   try {
     const configSnap = await getDoc(doc(db, 'users', uid, 'paperConfig', 'default'));
@@ -340,6 +363,84 @@ export async function loadCloudState(uid: string): Promise<LoadedCloudState> {
       hunterSources.push(item);
       sourceSyncMap.set(sanitizeTradeId(item.id), hashHunterSource(item));
     }
+
+    const caiConfigSnap = await getDoc(doc(db, 'users', uid, 'caiConfig', 'default'));
+    if (caiConfigSnap.exists()) {
+      const d = caiConfigSnap.data();
+      caiConfig = {
+        enabled: typeof d.enabled === 'boolean' ? d.enabled : undefined,
+        minScore: typeof d.minScore === 'number' ? d.minScore : undefined,
+        autoRetrainOnClose:
+          typeof d.autoRetrainOnClose === 'boolean' ? d.autoRetrainOnClose : undefined,
+      };
+    }
+
+    const caiCallsQuery = query(
+      collection(db, 'users', uid, 'caiCalls'),
+      where('ownerId', '==', uid),
+      limit(200)
+    );
+    const caiCallsSnap = await getDocs(caiCallsQuery);
+    for (const docSnap of caiCallsSnap.docs) {
+      const d = docSnap.data();
+      if (
+        typeof d.id !== 'string' ||
+        typeof d.mint !== 'string' ||
+        typeof d.entryPriceUsd !== 'number' ||
+        d.entryPriceUsd <= 0
+      ) {
+        continue;
+      }
+      const ev: CaiCallEvent = {
+        id: d.id,
+        mint: d.mint,
+        symbol: String(d.symbol || ''),
+        name: String(d.name || ''),
+        imageUrl: typeof d.imageUrl === 'string' ? d.imageUrl : null,
+        dexUrl: String(d.dexUrl || `https://dexscreener.com/solana/${d.mint}`),
+        debotUrl: String(d.debotUrl || `https://app.debot.ai/token/solana/${d.mint}`),
+        tweetUrl: typeof d.tweetUrl === 'string' ? d.tweetUrl : '',
+        caller: String(d.caller || 'unknown'),
+        interactions: typeof d.interactions === 'number' ? d.interactions : 0,
+        calledAt: String(d.calledAt || new Date().toISOString()),
+        entryPriceUsd: d.entryPriceUsd,
+        entryMc: typeof d.entryMc === 'number' ? d.entryMc : 0,
+        entryLp: typeof d.entryLp === 'number' ? d.entryLp : null,
+        entryHolders: typeof d.entryHolders === 'number' ? d.entryHolders : 0,
+        entryAgeMinutes: typeof d.entryAgeMinutes === 'number' ? d.entryAgeMinutes : 0,
+        gmgnSmartMoneyCount:
+          typeof d.gmgnSmartMoneyCount === 'number' ? d.gmgnSmartMoneyCount : null,
+        gmgnKolCount: typeof d.gmgnKolCount === 'number' ? d.gmgnKolCount : null,
+        gmgnBundlerRate: typeof d.gmgnBundlerRate === 'number' ? d.gmgnBundlerRate : null,
+        score: typeof d.score === 'number' ? d.score : 50,
+        winProbPct: typeof d.winProbPct === 'number' ? d.winProbPct : 35,
+        matchedReasons: Array.isArray(d.matchedReasons)
+          ? d.matchedReasons.filter((x): x is string => typeof x === 'string').slice(0, 10)
+          : [],
+        riskFlags: Array.isArray(d.riskFlags)
+          ? d.riskFlags.filter((x): x is string => typeof x === 'string').slice(0, 10)
+          : [],
+        currentPriceUsd:
+          typeof d.currentPriceUsd === 'number' && d.currentPriceUsd > 0
+            ? d.currentPriceUsd
+            : d.entryPriceUsd,
+        currentMc: typeof d.currentMc === 'number' ? d.currentMc : 0,
+        currentChangePct: typeof d.currentChangePct === 'number' ? d.currentChangePct : 0,
+        outcomeStatus:
+          d.outcomeStatus === 'tp_hit' ||
+          d.outcomeStatus === 'sl_hit' ||
+          d.outcomeStatus === 'timeout' ||
+          d.outcomeStatus === 'manual_closed'
+            ? d.outcomeStatus
+            : 'open',
+        netPnlSol: typeof d.netPnlSol === 'number' ? d.netPnlSol : 0,
+      };
+      caiCalls.push(ev);
+      caiCallSyncMap.set(sanitizeTradeId(ev.id), {
+        status: ev.outcomeStatus,
+        hash: hashCaiCall(ev),
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, `users/${uid}`);
   }
@@ -351,6 +452,9 @@ export async function loadCloudState(uid: string): Promise<LoadedCloudState> {
     radarCriteria,
     hunterSources,
     sourceSyncMap,
+    caiConfig,
+    caiCalls,
+    caiCallSyncMap,
   };
 }
 
@@ -746,5 +850,253 @@ export async function syncHunterSourcesToCloud(
         );
       }
     }
+  }
+}
+
+export async function saveCaiConfigToCloud(
+  uid: string,
+  cfg: CaiConfig
+): Promise<void> {
+  const path = `users/${uid}/caiConfig/default`;
+  const ref = doc(db, 'users', uid, 'caiConfig', 'default');
+  const payload = {
+    ownerId: uid,
+    enabled: Boolean(cfg.enabled),
+    minScore: clampNum(Math.round(cfg.minScore), 40, 85, 52),
+    autoRetrainOnClose: Boolean(cfg.autoRetrainOnClose),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      await setDoc(ref, payload);
+    } else {
+      await updateDoc(ref, {
+        enabled: payload.enabled,
+        minScore: payload.minScore,
+        autoRetrainOnClose: payload.autoRetrainOnClose,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+let caiSyncChain: Promise<void> = Promise.resolve();
+
+export async function syncCaiCallsToCloud(
+  uid: string,
+  calls: CaiCallEvent[],
+  caiCallSyncMap: Map<string, CloudCaiSyncState>
+): Promise<void> {
+  const run = async () => {
+    const recent = calls.slice(0, 200);
+    const candidates: Array<{
+      ev: CaiCallEvent;
+      docId: string;
+      nextHash: string;
+      prev: CloudCaiSyncState | undefined;
+    }> = [];
+
+    for (const ev of recent) {
+      if (!SOLANA_MINT_RE.test(ev.mint)) continue;
+      if (!(ev.entryPriceUsd > 0) || !(ev.currentPriceUsd > 0)) continue;
+      const docId = sanitizeTradeId(ev.id);
+      if (!VALID_ID_RE.test(docId)) continue;
+      const nextHash = hashCaiCall(ev);
+      const prev = caiCallSyncMap.get(docId);
+      // Terminal state lock: closed CAI calls in cloud cannot be mutated
+      if (prev && prev.status !== 'open') continue;
+      if (prev && prev.hash === nextHash) continue;
+      candidates.push({ ev, docId, nextHash, prev });
+    }
+
+    if (candidates.length === 0) return;
+
+    const uncached = candidates.filter((c) => !c.prev);
+    const existenceMap = new Map<
+      string,
+      { exists: boolean; status?: CaiCallEvent['outcomeStatus'] }
+    >();
+    if (uncached.length > 0) {
+      await Promise.all(
+        uncached.map(async (c) => {
+          const ref = doc(db, 'users', uid, 'caiCalls', c.docId);
+          try {
+            const snap = await getDoc(ref);
+            if (snap.exists()) {
+              existenceMap.set(c.docId, {
+                exists: true,
+                status: String(snap.data().outcomeStatus || 'open') as CaiCallEvent['outcomeStatus'],
+              });
+            } else {
+              existenceMap.set(c.docId, { exists: false });
+            }
+          } catch (err) {
+            handleFirestoreError(err, OperationType.GET, `users/${uid}/caiCalls/${c.docId}`);
+          }
+        })
+      );
+    }
+
+    const writes: Array<{
+      docId: string;
+      status: CaiCallEvent['outcomeStatus'];
+      nextHash: string;
+      mode: 'create' | 'update';
+      data: Record<string, unknown>;
+    }> = [];
+
+    for (const c of candidates) {
+      const { ev, docId, nextHash, prev } = c;
+      let existsOpen = prev?.status === 'open';
+      if (!prev) {
+        const info = existenceMap.get(docId);
+        if (info?.exists) {
+          const existingStatus = info.status ?? 'open';
+          if (existingStatus !== 'open') {
+            caiCallSyncMap.set(docId, { status: existingStatus, hash: nextHash });
+            continue;
+          }
+          existsOpen = true;
+        }
+      }
+
+      const currentPriceUsd = ev.currentPriceUsd > 0 ? ev.currentPriceUsd : ev.entryPriceUsd;
+      const currentMc = Math.max(0, Number(ev.currentMc) || 0);
+      const currentChangePct = Number(ev.currentChangePct) || 0;
+      const netPnlSol = Number(ev.netPnlSol) || 0;
+
+      if (!existsOpen) {
+        writes.push({
+          docId,
+          status: ev.outcomeStatus,
+          nextHash,
+          mode: 'create',
+          data: {
+            ownerId: uid,
+            id: docId,
+            mint: ev.mint,
+            symbol: (ev.symbol || 'UNKNOWN').slice(0, 32),
+            name: (ev.name || ev.symbol || 'Unknown Token').slice(0, 160),
+            imageUrl: ev.imageUrl ? ev.imageUrl.slice(0, 1000) : null,
+            dexUrl: (ev.dexUrl || `https://dexscreener.com/solana/${ev.mint}`).slice(0, 512),
+            debotUrl: (ev.debotUrl || `https://app.debot.ai/token/solana/${ev.mint}`).slice(0, 512),
+            tweetUrl: (ev.tweetUrl || '').slice(0, 512),
+            caller: (ev.caller || 'unknown').slice(0, 256),
+            interactions: Math.max(0, Number(ev.interactions) || 0),
+            calledAt: (ev.calledAt || new Date().toISOString()).slice(0, 64),
+            entryPriceUsd: ev.entryPriceUsd,
+            entryMc: Math.max(0, Number(ev.entryMc) || 0),
+            entryLp: typeof ev.entryLp === 'number' ? ev.entryLp : null,
+            entryHolders: Math.max(0, Number(ev.entryHolders) || 0),
+            entryAgeMinutes: Math.max(0, Number(ev.entryAgeMinutes) || 0),
+            gmgnSmartMoneyCount:
+              typeof ev.gmgnSmartMoneyCount === 'number' ? ev.gmgnSmartMoneyCount : null,
+            gmgnKolCount: typeof ev.gmgnKolCount === 'number' ? ev.gmgnKolCount : null,
+            gmgnBundlerRate: typeof ev.gmgnBundlerRate === 'number' ? ev.gmgnBundlerRate : null,
+            score: clampNum(ev.score, 0, 100, 50),
+            winProbPct: clampNum(ev.winProbPct, 0, 100, 35),
+            matchedReasons: (ev.matchedReasons || [])
+              .slice(0, 10)
+              .map((r) => String(r).slice(0, 200)),
+            riskFlags: (ev.riskFlags || []).slice(0, 10).map((r) => String(r).slice(0, 200)),
+            currentPriceUsd,
+            currentMc,
+            currentChangePct,
+            outcomeStatus: ev.outcomeStatus,
+            netPnlSol,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      } else if (ev.outcomeStatus === 'open') {
+        writes.push({
+          docId,
+          status: ev.outcomeStatus,
+          nextHash,
+          mode: 'update',
+          data: {
+            currentPriceUsd,
+            currentMc,
+            currentChangePct,
+            netPnlSol,
+            updatedAt: serverTimestamp(),
+          },
+        });
+      } else {
+        writes.push({
+          docId,
+          status: ev.outcomeStatus,
+          nextHash,
+          mode: 'update',
+          data: {
+            outcomeStatus: ev.outcomeStatus,
+            currentPriceUsd,
+            currentMc,
+            currentChangePct,
+            netPnlSol,
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+    }
+
+    for (let i = 0; i < writes.length; i += 200) {
+      const chunk = writes.slice(i, i + 200);
+      const batch = writeBatch(db);
+      for (const w of chunk) {
+        const ref = doc(db, 'users', uid, 'caiCalls', w.docId);
+        if (w.mode === 'create') {
+          batch.set(ref, w.data);
+        } else {
+          batch.update(ref, w.data);
+        }
+      }
+      try {
+        await batch.commit();
+        for (const w of chunk) {
+          caiCallSyncMap.set(w.docId, { status: w.status, hash: w.nextHash });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `users/${uid}/caiCalls`);
+      }
+    }
+  };
+
+  const next = caiSyncChain.then(run, run);
+  caiSyncChain = next.catch(() => {});
+  return next;
+}
+
+export async function clearCaiCallsInCloud(
+  uid: string,
+  knownIds: string[] = []
+): Promise<void> {
+  const path = `users/${uid}/caiCalls`;
+  try {
+    const idsToDelete = new Set(knownIds.map((id) => sanitizeTradeId(id)));
+    const q = query(
+      collection(db, 'users', uid, 'caiCalls'),
+      where('ownerId', '==', uid),
+      limit(250)
+    );
+    const snap = await getDocs(q);
+    for (const d of snap.docs) {
+      idsToDelete.add(d.id);
+    }
+
+    const list = Array.from(idsToDelete).filter((id) => VALID_ID_RE.test(id));
+    for (let i = 0; i < list.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const id of list.slice(i, i + 400)) {
+        batch.delete(doc(db, 'users', uid, 'caiCalls', id));
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }

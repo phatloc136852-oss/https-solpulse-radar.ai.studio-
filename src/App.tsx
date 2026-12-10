@@ -31,14 +31,18 @@ import {
   DEFAULT_PAPER_TRADE_CONFIG,
 } from './shared/types';
 import {
+  clearCaiCallsInCloud,
   clearPaperTradesInCloud,
+  type CloudCaiSyncState,
   type CloudTradeSyncState,
   loadCloudState,
+  saveCaiConfigToCloud,
   savePaperConfigToCloud,
   saveRadarCriteriaToCloud,
   signInWithGoogle,
   signOutFirebase,
   subscribeAuth,
+  syncCaiCallsToCloud,
   syncHunterSourcesToCloud,
   syncPaperPositionsToCloud,
   testFirestoreConnection,
@@ -129,13 +133,18 @@ export default function App() {
   criteriaRef.current = criteria;
   const paperPositionsRef = useRef(paperTrading.positions);
   paperPositionsRef.current = paperTrading.positions;
+  const caiCallsRef = useRef(caiSnapshot.calls);
+  caiCallsRef.current = caiSnapshot.calls;
 
   const cloudHydratedUidRef = useRef<string | null>(null);
   const tradeSyncMapRef = useRef<Map<string, CloudTradeSyncState>>(new Map());
+  const caiCallSyncMapRef = useRef<Map<string, CloudCaiSyncState>>(new Map());
   const sourceSyncMapRef = useRef<Map<string, string>>(new Map());
   const lastConfigHashRef = useRef('');
+  const lastCaiConfigHashRef = useRef('');
   const lastCriteriaHashRef = useRef('');
   const lastStatusHashRef = useRef('');
+  const lastCaiStatusHashRef = useRef('');
 
   const pushToast = useCallback((alert: PushAlertEvent) => {
     setToastAlerts((prev) => {
@@ -301,10 +310,13 @@ export default function App() {
       if (!user) {
         cloudHydratedUidRef.current = null;
         tradeSyncMapRef.current.clear();
+        caiCallSyncMapRef.current.clear();
         sourceSyncMapRef.current.clear();
         lastConfigHashRef.current = '';
+        lastCaiConfigHashRef.current = '';
         lastCriteriaHashRef.current = '';
         lastStatusHashRef.current = '';
+        lastCaiStatusHashRef.current = '';
         setCloudUser(null);
         setCloudSyncing(false);
         return;
@@ -328,6 +340,7 @@ export default function App() {
           if (!active) return;
 
           tradeSyncMapRef.current = cloud.tradeSyncMap;
+          caiCallSyncMapRef.current = cloud.caiCallSyncMap;
           sourceSyncMapRef.current = cloud.sourceSyncMap;
 
           const hydrateRes = await fetch('/api/paper-trading/hydrate', {
@@ -344,6 +357,24 @@ export default function App() {
               setPaperTrading(data.paperTrading);
               if (cloud.paperConfig) {
                 lastConfigHashRef.current = JSON.stringify(data.paperTrading.config);
+              }
+            }
+          }
+
+          const caiHydrateRes = await fetch('/api/cai/hydrate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              config: cloud.caiConfig,
+              calls: cloud.caiCalls,
+            }),
+          });
+          if (caiHydrateRes.ok && active) {
+            const caiData = (await caiHydrateRes.json()) as { cai?: CaiSnapshot };
+            if (caiData.cai) {
+              setCaiSnapshot(caiData.cai);
+              if (cloud.caiConfig) {
+                lastCaiConfigHashRef.current = JSON.stringify(caiData.cai.config);
               }
             }
           }
@@ -506,6 +537,62 @@ export default function App() {
     }, delayMs);
     return () => window.clearTimeout(timer);
   }, [cloudUser, loading, paperTrading.positions]);
+
+  // Sync CAI Config to Firestore
+  useEffect(() => {
+    if (!cloudUser || cloudHydratedUidRef.current !== cloudUser.uid || loading) return;
+    const hash = JSON.stringify(caiSnapshot.config);
+    if (hash === lastCaiConfigHashRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void saveCaiConfigToCloud(cloudUser.uid, caiSnapshot.config)
+        .then(() => {
+          lastCaiConfigHashRef.current = hash;
+        })
+        .catch(() => {
+          setCloudError('Lỗi lưu cấu hình module CAI lên Firestore.');
+        });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [cloudUser, loading, caiSnapshot.config]);
+
+  // Sync Sổ Kèo CAI Đã Gọi (caiCalls) to Firestore
+  useEffect(() => {
+    if (!cloudUser || cloudHydratedUidRef.current !== cloudUser.uid || loading) return;
+    const statusHash = caiSnapshot.calls
+      .slice(0, 200)
+      .map((c) => `${c.id}:${c.outcomeStatus}`)
+      .join('|');
+    const stateChanged = statusHash !== lastCaiStatusHashRef.current;
+    const delayMs = stateChanged ? 400 : 15_000;
+
+    const timer = window.setTimeout(() => {
+      void syncCaiCallsToCloud(
+        cloudUser.uid,
+        caiCallsRef.current,
+        caiCallSyncMapRef.current
+      )
+        .then(() => {
+          lastCaiStatusHashRef.current = statusHash;
+          setCloudError((prev) =>
+            prev && prev.startsWith('Lỗi đồng bộ Sổ Kèo CAI') ? null : prev
+          );
+        })
+        .catch((err) => {
+          let detail = '';
+          if (err instanceof Error) {
+            try {
+              const parsed = JSON.parse(err.message) as { error?: string };
+              detail = parsed.error ? ` (${parsed.error})` : '';
+            } catch {
+              detail = err.message ? ` (${err.message.slice(0, 90)})` : '';
+            }
+          }
+          setCloudError(`Lỗi đồng bộ Sổ Kèo CAI lên Firestore${detail}.`);
+        });
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [cloudUser, loading, caiSnapshot.calls]);
 
   const handleRequestPush = async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) {
@@ -760,10 +847,18 @@ export default function App() {
   };
 
   const handleResetCaiCalls = async () => {
+    const existingIds = caiCallsRef.current.map((c) => c.id);
     const res = await fetch('/api/cai/reset', { method: 'POST' });
     if (res.ok) {
       const data = (await res.json()) as { cai?: CaiSnapshot };
       if (data.cai) setCaiSnapshot(data.cai);
+      if (cloudUser && cloudHydratedUidRef.current === cloudUser.uid) {
+        caiCallSyncMapRef.current.clear();
+        lastCaiStatusHashRef.current = '';
+        await clearCaiCallsInCloud(cloudUser.uid, existingIds).catch(() => {
+          setCloudError('Đã xóa trên máy chủ nhưng chưa xóa hết Sổ Kèo CAI trên Firestore.');
+        });
+      }
     }
   };
 

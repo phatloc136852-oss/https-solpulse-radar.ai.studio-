@@ -729,6 +729,62 @@ export class CaiLearningEngine {
     return { newlyCalled, updated: changed };
   }
 
+  public mergeFromCloud(
+    cloudConfig: Partial<CaiConfig> | null | undefined,
+    cloudCalls: CaiCallEvent[],
+    positions: PaperTradePosition[]
+  ): CaiSnapshot {
+    if (cloudConfig && typeof cloudConfig === 'object') {
+      this.config = this.sanitizeConfig(cloudConfig, this.config);
+    }
+
+    const byId = new Map<string, CaiCallEvent>();
+    for (const c of this.calls) {
+      byId.set(c.id, c);
+    }
+
+    for (const cc of cloudCalls) {
+      if (!cc || typeof cc.id !== 'string' || typeof cc.mint !== 'string' || !(cc.entryPriceUsd > 0)) {
+        continue;
+      }
+      const existing = byId.get(cc.id);
+      if (!existing) {
+        byId.set(cc.id, cc);
+      } else {
+        const ccClosed = cc.outcomeStatus !== 'open';
+        const exClosed = existing.outcomeStatus !== 'open';
+        if (ccClosed && !exClosed) {
+          byId.set(cc.id, cc);
+        } else if (!ccClosed && exClosed) {
+          byId.set(cc.id, existing);
+        } else {
+          const ccTime = Date.parse(cc.calledAt) || 0;
+          const exTime = Date.parse(existing.calledAt) || 0;
+          byId.set(cc.id, exTime >= ccTime ? existing : cc);
+        }
+      }
+    }
+
+    const sorted = Array.from(byId.values()).sort(
+      (a, b) => (Date.parse(b.calledAt) || 0) - (Date.parse(a.calledAt) || 0)
+    );
+
+    const seenOpenMints = new Set<string>();
+    const deduped: CaiCallEvent[] = [];
+    for (const c of sorted) {
+      if (c.outcomeStatus === 'open') {
+        if (seenOpenMints.has(c.mint)) continue;
+        seenOpenMints.add(c.mint);
+      }
+      deduped.push(c);
+    }
+
+    this.calls = deduped.slice(0, 300);
+    this.saveToDisk();
+    this.recomputeBacktest(positions);
+    return this.getSnapshot();
+  }
+
   public resetCalls(): CaiSnapshot {
     this.calls = [];
     this.saveToDisk();

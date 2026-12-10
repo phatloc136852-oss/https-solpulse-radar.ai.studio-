@@ -1920,6 +1920,22 @@ async function startServer() {
     res.json({ ok: true, cai: caiEngine.getSnapshot() });
   });
 
+  app.post('/api/cai/hydrate', (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const cloudConfig =
+      body?.config && typeof body.config === 'object'
+        ? (body.config as Partial<import('./src/shared/types.ts').CaiConfig>)
+        : null;
+    const cloudCalls = Array.isArray(body?.calls)
+      ? (body.calls as import('./src/shared/types.ts').CaiCallEvent[])
+      : [];
+
+    const positions = paperTrader.getSnapshot().positions;
+    caiEngine.mergeFromCloud(cloudConfig, cloudCalls, positions);
+    syncCaiAndBroadcast(true);
+    res.json({ ok: true, cai: caiEngine.getSnapshot() });
+  });
+
   app.post('/api/cai/reset', (_req, res) => {
     caiEngine.resetCalls();
     syncCaiAndBroadcast(true);
