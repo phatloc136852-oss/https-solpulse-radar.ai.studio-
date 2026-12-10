@@ -70,6 +70,8 @@ const TIME_DECAY_HALF_LIFE_DAYS = 14;
 const MIN_TIME_WEIGHT = 0.15;
 const NB_CORRELATION_DAMPING = 0.45;
 const SCORE_LOGIT_SCALE = 22;
+const PRIOR_PSEUDO_COUNT = 6;
+const PRIOR_WIN_RATE = 0.35;
 const CALL_COOLDOWN_MS = 2 * 60 * 60_000;
 const POS_MATCH_WINDOW_MS = 20 * 60_000;
 
@@ -412,7 +414,8 @@ export class CaiLearningEngine {
     this.weightedTotalTp = totalWTp;
     this.weightedTotalSl = totalWSl;
     const totalW = totalWTp + totalWSl;
-    this.weightedBaselineWinRate = totalW > 0 ? clampProb(totalWTp / totalW) : 0.35;
+    this.weightedBaselineWinRate =
+      clampProb((totalWTp + PRIOR_PSEUDO_COUNT * PRIOR_WIN_RATE) / (totalW + PRIOR_PSEUDO_COUNT));
     const baselineLogit = logit(this.weightedBaselineWinRate);
 
     const patterns: CaiDistilledPattern[] = [];
@@ -541,7 +544,8 @@ export class CaiLearningEngine {
       ? Math.max(0, this.weightedTotalSl - (!leaveOut.isWin ? leaveOut.timeWeight : 0))
       : this.weightedTotalSl;
     const looTotalW = looWTp + looWSl;
-    const baseWr = looTotalW > 0 ? clampProb(looWTp / looTotalW) : this.weightedBaselineWinRate;
+    const baseWr =
+      clampProb((looWTp + PRIOR_PSEUDO_COUNT * PRIOR_WIN_RATE) / (looTotalW + PRIOR_PSEUDO_COUNT));
     const baseLogit = logit(baseWr);
 
     let rawLogitSum = 0;
@@ -692,10 +696,11 @@ export class CaiLearningEngine {
     const winProbPct = Math.round(estWinProb * 100);
 
     const breakEvenProb = this.getBreakEvenWinProb();
-    const anchorLogit = logit(Math.max(baseWr, breakEvenProb));
+    const bePenalty =
+      estWinProb < breakEvenProb ? Math.min(3, Math.round((breakEvenProb - estWinProb) * 15)) : 0;
     const score = Math.max(
       0,
-      Math.min(100, Math.round(50 + (finalLogit - anchorLogit) * SCORE_LOGIT_SCALE))
+      Math.min(100, Math.round(50 + dampedLogitShift * SCORE_LOGIT_SCALE - bePenalty))
     );
 
     const sortedPos = [...factors]
