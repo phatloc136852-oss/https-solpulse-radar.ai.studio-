@@ -430,15 +430,31 @@ export function CaiModuleView({
                           </span>
                         </div>
 
-                        <div className="mt-0.5 text-xs font-mono-tabular text-slate-400">
-                          Vào: MC {formatUsd(c.entryMc)} ({formatPriceUsd(c.entryPriceUsd)}) ·{' '}
-                          {c.entryHolders.toLocaleString('en-US')} holders · Tuổi{' '}
-                          {formatAge(c.entryAgeMinutes)} · @{c.caller}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono-tabular text-slate-400">
+                          <a
+                            href={c.debotUrl || `https://app.debot.ai/token/solana/${c.mint}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-400 hover:text-emerald-300 underline decoration-dotted"
+                            title="Mở CA trong app Debot.ai trên iPhone"
+                          >
+                            <span>CA: {c.mint.slice(0, 4)}...{c.mint.slice(-4)}</span>
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                          <span>·</span>
+                          <span>Vào: MC {formatUsd(c.entryMc)} ({formatPriceUsd(c.entryPriceUsd)})</span>
+                          <span>·</span>
+                          <span>{c.entryHolders.toLocaleString('en-US')} holders</span>
+                          <span>·</span>
+                          <span>Tuổi {formatAge(c.entryAgeMinutes)}</span>
+                          <span>·</span>
+                          <span>@{c.caller}</span>
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between md:justify-end gap-4 shrink-0">
+                    <div className="flex items-center justify-between md:justify-end gap-3 shrink-0">
                       <div className="text-right font-mono-tabular">
                         <div className={`text-sm font-bold ${pctColor}`}>
                           {c.currentChangePct > 0 ? '+' : ''}
@@ -449,20 +465,22 @@ export function CaiModuleView({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 text-xs">
+                      <div className="flex items-center gap-1.5 text-xs">
                         <a
-                          href={c.debotUrl}
+                          href={c.debotUrl || `https://app.debot.ai/token/solana/${c.mint}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="rounded border border-white/10 px-2 py-1 text-slate-300 hover:bg-white/5"
+                          className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-300 hover:bg-emerald-500/20 shadow-sm"
+                          title="Mở token trong app Debot.ai (iPhone)"
                         >
-                          Debot
+                          <span>Debot App</span>
+                          <ExternalLink className="h-3 w-3" />
                         </a>
                         <a
-                          href={c.dexUrl}
+                          href={c.dexUrl || `https://dexscreener.com/solana/${c.mint}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-slate-300 hover:bg-white/5"
+                          className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-slate-400 hover:text-slate-200 hover:bg-white/5"
                         >
                           <span>Dex</span>
                           <ExternalLink className="h-3 w-3" />
@@ -550,14 +568,39 @@ export function CaiModuleView({
                   return (
                     <tr key={cand.mint} className="hover:bg-white/[0.02]">
                       <td className="py-2.5 pr-4">
-                        <button
-                          type="button"
-                          onClick={() => onSelectToken(cand.mint)}
-                          className="font-display font-semibold text-slate-100 hover:text-emerald-300"
-                        >
-                          ${cand.symbol}
-                        </button>
-                        <div className="text-[11px] text-slate-400">@{cand.caller}</div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onSelectToken(cand.mint)}
+                            className="font-display font-semibold text-slate-100 hover:text-emerald-300"
+                          >
+                            ${cand.symbol}
+                          </button>
+                          <a
+                            href={`https://app.debot.ai/token/solana/${cand.mint}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+                            title="Mở trong app Debot.ai trên iPhone"
+                          >
+                            <span>Debot</span>
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-400">
+                          <a
+                            href={`https://app.debot.ai/token/solana/${cand.mint}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-mono text-slate-400 hover:text-emerald-300 underline decoration-dotted"
+                            title="Mở CA trong app Debot.ai"
+                          >
+                            {cand.mint.slice(0, 4)}...{cand.mint.slice(-4)}
+                          </a>
+                          <span>· @{cand.caller}</span>
+                        </div>
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono-tabular font-bold text-slate-100">
                         {ev.score}/100

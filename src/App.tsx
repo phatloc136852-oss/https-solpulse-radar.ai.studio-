@@ -1052,39 +1052,52 @@ export default function App() {
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <p className="mt-1.5 text-xs font-mono-tabular text-slate-300">
-                MC {formatUsd(alert.mc)} · Tuổi {formatAge(alert.ageMinutes)} · {alert.holders}{' '}
-                holders
-              </p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs font-mono-tabular text-slate-300">
+                <a
+                  href={alert.debotUrl || `https://app.debot.ai/token/solana/${alert.mint}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-400 hover:text-emerald-300 underline decoration-dotted"
+                  title="Mở CA trong app Debot.ai trên iPhone"
+                >
+                  <span>CA: {alert.mint.slice(0, 4)}...{alert.mint.slice(-4)}</span>
+                  <ExternalLink className="h-2.5 w-2.5" />
+                </a>
+                <span className="text-slate-600">·</span>
+                <span>MC {formatUsd(alert.mc)}</span>
+                <span className="text-slate-600">·</span>
+                <span>Tuổi {formatAge(alert.ageMinutes)}</span>
+              </div>
               <p className="mt-0.5 text-xs text-slate-400">
                 @{alert.caller} · {alert.interactions} tương tác X
               </p>
-              <div className="mt-2.5 flex items-center gap-3 text-xs">
+              <div className="mt-2.5 flex items-center gap-2.5 text-xs">
+                <a
+                  href={alert.debotUrl || `https://app.debot.ai/token/solana/${alert.mint}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-300 hover:bg-emerald-500/20 shadow-sm"
+                  title="Mở trong app Debot.ai (iPhone)"
+                >
+                  <span>Mở Debot</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
                 <button
                   type="button"
                   onClick={() => {
                     setSelectedMint(alert.mint);
                     setActiveTab('radar');
                   }}
-                  className="font-semibold text-emerald-400 hover:text-emerald-300"
+                  className="rounded border border-white/10 px-2 py-1 text-slate-300 hover:text-white hover:bg-white/5"
                 >
-                  Xem chi tiết
+                  Chi tiết
                 </button>
-                <a
-                  href={alert.debotUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-slate-300 hover:text-white"
-                >
-                  <span>Debot</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
                 {alert.tweetUrl && (
                   <a
                     href={alert.tweetUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-slate-300 hover:text-white"
+                    className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-slate-400 hover:text-slate-200 hover:bg-white/5"
                   >
                     <span>Bài X</span>
                     <ExternalLink className="h-3 w-3" />

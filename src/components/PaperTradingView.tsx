@@ -613,8 +613,19 @@ export function PaperTradingView({
                             >
                               ${pos.symbol}
                             </button>
-                            <div className="mt-0.5 font-mono-tabular text-[11px] text-slate-500">
-                              {shortenMint(pos.mint)} · {formatAge(pos.entryAgeMinutes)}
+                            <div className="mt-0.5 font-mono-tabular text-[11px] text-slate-500 flex items-center gap-1">
+                              <a
+                                href={`https://app.debot.ai/token/solana/${pos.mint}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-slate-400 hover:text-emerald-400 hover:underline inline-flex items-center gap-0.5"
+                                title="Mở CA trong app Debot.ai"
+                              >
+                                <span>{shortenMint(pos.mint)}</span>
+                                <ExternalLink className="h-2.5 w-2.5 text-emerald-400" />
+                              </a>
+                              <span>·</span>
+                              <span>{formatAge(pos.entryAgeMinutes)}</span>
                             </div>
                           </div>
                         </div>
@@ -709,6 +720,16 @@ export function PaperTradingView({
                               {closingId === pos.id ? 'Đang đóng' : 'Đóng lệnh'}
                             </button>
                           )}
+                          <a
+                            href={`https://app.debot.ai/token/solana/${pos.mint}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 transition-colors"
+                            title="Mở CA trong app Debot.ai"
+                          >
+                            <span>Debot</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
                           <a
                             href={pos.dexUrl}
                             target="_blank"

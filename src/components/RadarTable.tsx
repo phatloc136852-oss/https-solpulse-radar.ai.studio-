@@ -358,7 +358,17 @@ export function RadarTable({
                             </div>
 
                             <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 font-mono-tabular">
-                              <span>{shortenMint(token.mint)}</span>
+                              <a
+                                href={token.debotUrl || `https://app.debot.ai/token/solana/${token.mint}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="text-slate-400 hover:text-emerald-400 hover:underline transition-colors inline-flex items-center gap-0.5 font-medium"
+                                title="Mở CA trong app Debot.ai"
+                              >
+                                <span>{shortenMint(token.mint)}</span>
+                                <ExternalLink className="h-2.5 w-2.5 text-emerald-400" />
+                              </a>
                               <button
                                 type="button"
                                 onClick={(e) => handleCopy(e, token.mint)}
@@ -554,6 +564,16 @@ export function RadarTable({
                           className="inline-flex items-center justify-end gap-2"
                           onClick={(e) => e.stopPropagation()}
                         >
+                          <a
+                            href={token.debotUrl || `https://app.debot.ai/token/solana/${token.mint}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-0.5 font-semibold text-emerald-400 hover:text-emerald-300 transition-colors"
+                            title="Mở CA trong app Debot.ai"
+                          >
+                            <span>Debot</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
                           {bestCall?.tweetUrl && (
                             <a
                               href={bestCall.tweetUrl}
@@ -574,16 +594,6 @@ export function RadarTable({
                             title="Mở GMGN"
                           >
                             <span>GMGN</span>
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                          <a
-                            href={token.debotUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-0.5 text-slate-400 hover:text-emerald-400 transition-colors"
-                            title="Mở Debot"
-                          >
-                            <span>Debot</span>
                             <ExternalLink className="h-3 w-3" />
                           </a>
                           <a

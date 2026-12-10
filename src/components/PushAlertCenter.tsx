@@ -212,41 +212,56 @@ export function PushAlertCenter({
                       {formatTimeAgo(alert.triggeredAt)}
                     </span>
                   </div>
-                  <p className="text-xs font-mono-tabular text-slate-300">
-                    MC {formatUsd(alert.mc)} · Tuổi {formatAge(alert.ageMinutes)} · {alert.holders}{' '}
-                    holders
-                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono-tabular text-slate-300">
+                    <a
+                      href={alert.debotUrl || `https://app.debot.ai/token/solana/${alert.mint}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-400 hover:text-emerald-300 underline decoration-dotted"
+                      title="Mở CA trong app Debot.ai trên iPhone"
+                    >
+                      <span>CA: {alert.mint.slice(0, 4)}...{alert.mint.slice(-4)}</span>
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                    <span className="text-slate-600">·</span>
+                    <span>MC {formatUsd(alert.mc)}</span>
+                    <span className="text-slate-600">·</span>
+                    <span>Tuổi {formatAge(alert.ageMinutes)}</span>
+                    <span className="text-slate-600">·</span>
+                    <span>{alert.holders} holders</span>
+                  </div>
                   <p className="text-[11px] text-slate-400">{alert.reason}</p>
                 </div>
 
-                <div className="flex items-center gap-3 text-xs shrink-0">
+                <div className="flex items-center gap-2 text-xs shrink-0">
+                  <a
+                    href={alert.debotUrl || `https://app.debot.ai/token/solana/${alert.mint}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-300 hover:bg-emerald-500/20 shadow-sm"
+                    title="Mở ngay trên app Debot.ai (iPhone)"
+                  >
+                    <span>Debot App</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
                   {alert.tweetUrl && (
                     <a
                       href={alert.tweetUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-slate-300 hover:text-white"
+                      className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-slate-400 hover:text-slate-200 hover:bg-white/5"
                     >
                       <span>Bài X</span>
                       <ExternalLink className="h-3 w-3" />
                     </a>
                   )}
                   <a
-                    href={alert.debotUrl}
+                    href={alert.dexUrl || `https://dexscreener.com/solana/${alert.mint}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300"
+                    className="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-slate-400 hover:text-slate-200 hover:bg-white/5"
                   >
-                    <span>Debot</span>
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                  <a
-                    href={alert.dexUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-slate-300 hover:text-white"
-                  >
-                    <span>DexScreener</span>
+                    <span>Dex</span>
                     <ExternalLink className="h-3 w-3" />
                   </a>
                 </div>

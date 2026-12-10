@@ -105,11 +105,21 @@ export function TokenInspector({
                 <span className="text-xs text-slate-400 truncate">{token.name}</span>
               </div>
               <div className="mt-0.5 flex items-center gap-2 text-xs font-mono-tabular text-slate-400">
-                <span className="truncate max-w-[260px]">{token.mint}</span>
+                <a
+                  href={token.debotUrl || `https://app.debot.ai/token/solana/${token.mint}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="truncate max-w-[260px] text-slate-300 hover:text-emerald-400 hover:underline transition-colors inline-flex items-center gap-1 font-medium"
+                  title="Mở CA trong app Debot.ai"
+                >
+                  <span className="truncate">{token.mint}</span>
+                  <ExternalLink className="h-3 w-3 shrink-0 text-emerald-400" />
+                </a>
                 <button
                   type="button"
                   onClick={copyMint}
                   className="text-slate-400 hover:text-emerald-400 transition-colors"
+                  title="Sao chép CA"
                 >
                   {copied ? 'Đã chép' : <Copy className="h-3.5 w-3.5" />}
                 </button>
@@ -132,12 +142,13 @@ export function TokenInspector({
           {/* Quick Action Links */}
           <div className="flex flex-wrap items-center gap-2.5">
             <a
-              href={token.debotUrl}
+              href={token.debotUrl || `https://app.debot.ai/token/solana/${token.mint}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 transition-colors shadow-sm"
+              title="Mở CA trong app Debot.ai trên iPhone"
             >
-              <span>Mở Debot</span>
+              <span>Mở Debot App</span>
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
             <a
