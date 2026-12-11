@@ -597,9 +597,10 @@ async function runLiveScanCycle(): Promise<void> {
       });
     }
 
-    // 3. Identify priority tokens (within MC + Age window, unhydrated, multi-call, or manual)
+    // 3. Identify priority tokens (within MC >= $60K + Age window, unhydrated, multi-call, or manual)
     const tokensArr = Array.from(tokenStore.values());
     const priorityTokens = tokensArr.filter((t) => {
+      if (t.liveMc === null || t.liveMc < 60_000) return false;
       const needsHydration =
         t.holders === null ||
         t.calls.some((c) => /^\d+$/.test(c.tweetId) && !c.engagementLoaded);
@@ -1452,6 +1453,7 @@ async function startServer() {
       const gate5SniperTargets: Gate5SniperTarget[] = Array.from(tokenStore.values())
         .filter(
           (t) =>
+            (t.liveMc ?? 0) >= 60_000 &&
             t.gates.mcPass === true &&
             t.gates.agePass === true &&
             t.gates.holdersPass === true &&

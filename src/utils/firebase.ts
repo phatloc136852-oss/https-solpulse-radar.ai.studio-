@@ -520,8 +520,8 @@ export async function saveRadarCriteriaToCloud(
 ): Promise<void> {
   const path = `users/${uid}/radarCriteria/default`;
   const ref = doc(db, 'users', uid, 'radarCriteria', 'default');
-  const mcMin = clampNum(crit.mcMin, 0, 100_000_000, 35_000);
-  const mcMax = clampNum(crit.mcMax, mcMin, 1_000_000_000, Math.max(mcMin, 250_000));
+  const mcMin = clampNum(crit.mcMin, 0, 100_000_000, 70_000);
+  const mcMax = clampNum(crit.mcMax, mcMin, 1_000_000_000, Math.max(mcMin, 170_000));
   const ageMinMinutes = clampNum(crit.ageMinMinutes, 0, 100_000, 360);
   const ageMaxMinutes = clampNum(
     crit.ageMaxMinutes,

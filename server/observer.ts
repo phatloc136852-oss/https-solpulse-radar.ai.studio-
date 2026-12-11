@@ -241,10 +241,10 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
   // Cohort breakdowns
   const cohorts: ObserverCohortDimension[] = [
     buildCohortDimension('mc', 'Hiệu suất theo Vốn hóa (MC lúc vào)', positions, [
-      { label: '< $70K', match: (p) => p.entryMc < 70_000 },
-      { label: '$70K – $130K', match: (p) => p.entryMc >= 70_000 && p.entryMc <= 130_000 },
-      { label: '$130K – $250K', match: (p) => p.entryMc > 130_000 && p.entryMc <= 250_000 },
-      { label: '> $250K', match: (p) => p.entryMc > 250_000 },
+      { label: '< $60K', match: (p) => p.entryMc < 60_000 },
+      { label: '$60K – $70K', match: (p) => p.entryMc >= 60_000 && p.entryMc < 70_000 },
+      { label: '$70K – $170K', match: (p) => p.entryMc >= 70_000 && p.entryMc <= 170_000 },
+      { label: '> $170K', match: (p) => p.entryMc > 170_000 },
     ]),
     buildCohortDimension('age', 'Hiệu suất theo Tuổi coin lúc vào', positions, [
       { label: '6h – 24h', match: (p) => p.entryAgeMinutes < 1440 },
@@ -336,21 +336,24 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
       const best = sorted[0];
       const worst = sorted[sorted.length - 1];
       if ((best.winRatePct ?? 0) - (worst.winRatePct ?? 0) >= 25) {
-        if (worst.label === '$130K – $250K' && criteria.mcMax > 130_000) {
+        if (worst.label === '> $170K' && criteria.mcMax > 170_000) {
           recommendations.push({
             id: 'tighten_mc_max',
             priority: ready ? 'high' : 'medium',
-            title: 'Thu hẹp trần vốn hóa (MC Max) xuống $130K',
+            title: 'Thu hẹp trần vốn hóa (MC Max) xuống $170K',
             evidence: `Nhóm ${best.label} đang đạt Win-Rate ${best.winRatePct}% (${best.tpCount} TP / ${best.slCount} SL), trong khi nhóm ${worst.label} chỉ đạt ${worst.winRatePct}% (${worst.tpCount} TP / ${worst.slCount} SL).`,
-            actionLabel: 'Áp dụng MC Max = $130K',
-            criteriaPatch: { mcMax: 130_000 },
+            actionLabel: 'Áp dụng MC Max = $170K',
+            criteriaPatch: { mcMax: 170_000 },
           });
-        } else if (worst.label === '< $70K' && criteria.mcMin < 70_000) {
+        } else if (
+          (worst.label === '< $60K' || worst.label === '$60K – $70K') &&
+          criteria.mcMin < 70_000
+        ) {
           recommendations.push({
             id: 'raise_mc_min',
             priority: ready ? 'high' : 'medium',
             title: 'Nâng sàn vốn hóa (MC Min) lên $70K để tránh nhiễu sớm',
-            evidence: `Nhóm < $70K có Win-Rate ${worst.winRatePct}% (${worst.tpCount} TP / ${worst.slCount} SL), thấp hơn đáng kể so với nhóm ${best.label} (${best.winRatePct}%).`,
+            evidence: `Nhóm ${worst.label} có Win-Rate ${worst.winRatePct}% (${worst.tpCount} TP / ${worst.slCount} SL), thấp hơn đáng kể so với nhóm ${best.label} (${best.winRatePct}%).`,
             actionLabel: 'Áp dụng MC Min = $70K',
             criteriaPatch: { mcMin: 70_000 },
           });

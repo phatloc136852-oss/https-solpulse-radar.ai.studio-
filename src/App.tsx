@@ -391,10 +391,13 @@ export default function App() {
           }
 
           if (cloud.radarCriteria) {
+            const isLegacyDefaultMc =
+              cloud.radarCriteria.mcMin === 35_000 && cloud.radarCriteria.mcMax === 250_000;
             const mergedCriteria: FilterCriteria = {
               ...DEFAULT_FILTER_CRITERIA,
               ...criteriaRef.current,
               ...cloud.radarCriteria,
+              ...(isLegacyDefaultMc ? { mcMin: 70_000, mcMax: 170_000 } : {}),
             };
             lastCriteriaHashRef.current = JSON.stringify({
               mcMin: mergedCriteria.mcMin,
@@ -406,6 +409,9 @@ export default function App() {
               minFollowers: mergedCriteria.minFollowers,
               excludeBots: mergedCriteria.excludeBots,
             });
+            if (isLegacyDefaultMc) {
+              void saveRadarCriteriaToCloud(user.uid, mergedCriteria);
+            }
             await fetch('/api/criteria', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },

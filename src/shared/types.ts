@@ -11,8 +11,8 @@ export interface FilterCriteria {
 }
 
 export const DEFAULT_FILTER_CRITERIA: FilterCriteria = {
-  mcMin: 35000,
-  mcMax: 250000,
+  mcMin: 70000,
+  mcMax: 170000,
   ageMinMinutes: 360, // 6 hours
   ageMaxMinutes: 10080, // 7 days
   minHolders: 420,
