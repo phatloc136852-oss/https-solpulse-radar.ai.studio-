@@ -10,8 +10,64 @@ import { fetchDexScreenerBatch } from './liveFetcher.ts';
 
 const REQUEST_TIMEOUT_MS = 8000;
 const APIFY_TIMEOUT_MS = 45000;
-const APIFY_MIN_INTERVAL_MS = 3 * 60_000;
-let lastApifyRunMs = 0;
+const APIFY_MIN_INTERVAL_MS = Math.max(
+  5 * 60_000,
+  (Number(process.env.APIFY_INTERVAL_MINUTES) || 30) * 60_000
+);
+const APIFY_MAX_ITEMS = Math.min(
+  50,
+  Math.max(5, Number(process.env.APIFY_MAX_ITEMS) || 18)
+);
+const APIFY_DAILY_TWEET_BUDGET = Math.max(
+  100,
+  Number(process.env.APIFY_DAILY_TWEET_BUDGET) || 950
+);
+const APIFY_MANUAL_GUARD_MS = 90_000;
+const APIFY_BUDGET_PATH = path.resolve(process.cwd(), '.data', 'apify_budget.json');
+
+interface ApifyBudgetState {
+  dayKey: string;
+  tweetsUsed: number;
+  lastRunMs: number;
+  queryCursor: number;
+}
+
+function getUtcDayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function loadApifyBudgetState(): ApifyBudgetState {
+  const today = getUtcDayKey();
+  try {
+    if (fs.existsSync(APIFY_BUDGET_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(APIFY_BUDGET_PATH, 'utf8')) as Partial<ApifyBudgetState>;
+      const sameDay = parsed.dayKey === today;
+      return {
+        dayKey: today,
+        tweetsUsed: sameDay && typeof parsed.tweetsUsed === 'number' ? parsed.tweetsUsed : 0,
+        lastRunMs: typeof parsed.lastRunMs === 'number' ? parsed.lastRunMs : 0,
+        queryCursor: typeof parsed.queryCursor === 'number' ? parsed.queryCursor : 0,
+      };
+    }
+  } catch {
+    // fallback below
+  }
+  return { dayKey: today, tweetsUsed: 0, lastRunMs: 0, queryCursor: 0 };
+}
+
+function saveApifyBudgetState(state: ApifyBudgetState): void {
+  try {
+    const dir = path.dirname(APIFY_BUDGET_PATH);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${APIFY_BUDGET_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
+    fs.renameSync(tmp, APIFY_BUDGET_PATH);
+  } catch {
+    // non-fatal
+  }
+}
+
+let apifyBudgetState: ApifyBudgetState = loadApifyBudgetState();
 
 export function hasXSearchKey(): boolean {
   return Boolean(
@@ -911,6 +967,7 @@ export async function runXSearchApiSource(
   candidates: HuntedSignalCandidate[];
   error: string | null;
   needsKey?: boolean;
+  skipped?: boolean;
 }> {
   const apifyToken = process.env.APIFY_API_TOKEN?.trim();
   const twitterIoKey = process.env.TWITTERAPI_IO_KEY?.trim();
@@ -929,10 +986,31 @@ export async function runXSearchApiSource(
 
   if (apifyToken) {
     const nowMs = Date.now();
-    if (!force && lastApifyRunMs > 0 && nowMs - lastApifyRunMs < APIFY_MIN_INTERVAL_MS) {
-      return { candidates: [], error: null };
+    const today = getUtcDayKey();
+    if (apifyBudgetState.dayKey !== today) {
+      apifyBudgetState = {
+        dayKey: today,
+        tweetsUsed: 0,
+        lastRunMs: apifyBudgetState.lastRunMs,
+        queryCursor: apifyBudgetState.queryCursor,
+      };
+      saveApifyBudgetState(apifyBudgetState);
     }
-    lastApifyRunMs = nowMs;
+
+    const elapsedMs = nowMs - apifyBudgetState.lastRunMs;
+    if (!force && apifyBudgetState.lastRunMs > 0 && elapsedMs < APIFY_MIN_INTERVAL_MS) {
+      return { candidates: [], error: null, skipped: true };
+    }
+    if (force && apifyBudgetState.lastRunMs > 0 && elapsedMs < APIFY_MANUAL_GUARD_MS) {
+      return { candidates: [], error: null, skipped: true };
+    }
+    if (!force && apifyBudgetState.tweetsUsed >= APIFY_DAILY_TWEET_BUDGET) {
+      return {
+        candidates: [],
+        error: null,
+        skipped: true,
+      };
+    }
 
     const rawActorId =
       process.env.APIFY_TWITTER_ACTOR_ID?.trim() ||
@@ -943,31 +1021,40 @@ export async function runXSearchApiSource(
     const normalizedQuery = query
       .replace(/-is:retweet\b/gi, '-filter:retweets')
       .trim();
-    const searchTerms = Array.from(
-      new Set([
-        'dexscreener.com/solana -filter:retweets',
-        'pump.fun solana -filter:retweets',
-        '(solana OR pump) ("CA:" OR "ca ") -filter:retweets',
-        ...(normalizedQuery && normalizedQuery !== '("pump" OR "dexscreener.com/solana")'
-          ? [
-              normalizedQuery.includes('-filter:retweets')
-                ? normalizedQuery
-                : `${normalizedQuery} -filter:retweets`,
-            ]
-          : []),
-      ])
-    );
+
+    const rotatingQueries = [
+      '"dexscreener.com/solana" -filter:retweets',
+      '"pump.fun" solana -filter:retweets',
+      '"gmgn.ai/sol" OR "birdeye.so/token" OR ("pump" "solana" "CA:") -filter:retweets',
+    ];
+    if (
+      normalizedQuery &&
+      normalizedQuery !== '("pump" OR "dexscreener.com/solana")'
+    ) {
+      rotatingQueries.unshift(
+        normalizedQuery.includes('-filter:retweets')
+          ? normalizedQuery
+          : `${normalizedQuery} -filter:retweets`
+      );
+    }
+    const chosenQuery =
+      rotatingQueries[apifyBudgetState.queryCursor % rotatingQueries.length];
+    apifyBudgetState.lastRunMs = nowMs;
+    apifyBudgetState.queryCursor = (apifyBudgetState.queryCursor + 1) % 1000;
+    saveApifyBudgetState(apifyBudgetState);
+
+    const searchTerms = [chosenQuery];
 
     const requestBody = actorId.includes('apidojo')
       ? {
           searchTerms,
           sort: 'Latest',
-          maxItems: 45,
+          maxItems: APIFY_MAX_ITEMS,
         }
       : {
           searchTerms,
           queryType: 'Latest',
-          maxItems: 45,
+          maxItems: APIFY_MAX_ITEMS,
         };
 
     const res = await fetchWithTimeout(
@@ -1073,6 +1160,11 @@ export async function runXSearchApiSource(
             authorJoined: tw.author?.joined ?? tw.author?.createdAt ?? null,
           });
         }
+      }
+
+      if (validTweetCount > 0) {
+        apifyBudgetState.tweetsUsed += validTweetCount;
+        saveApifyBudgetState(apifyBudgetState);
       }
 
       if (validTweetCount === 0 && (demoFlag || itemErrorMsg || noResultsFlag)) {

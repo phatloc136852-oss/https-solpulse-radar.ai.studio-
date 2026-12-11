@@ -1447,6 +1447,7 @@ async function startServer() {
             candidates: HuntedSignalCandidate[];
             error: string | null;
             needsKey?: boolean;
+            skipped?: boolean;
           } = { candidates: [], error: null };
 
           if (src.kind === 'gmgn_smart_rank') {
@@ -1465,7 +1466,9 @@ async function startServer() {
             result = await runXSearchApiSource(src.id, src.target, forceXSearch);
           }
 
-          src.lastRunAt = nowIso;
+          if (!result.skipped) {
+            src.lastRunAt = nowIso;
+          }
           if (result.needsKey) {
             src.status = 'needs_key';
             src.enabled = false;
