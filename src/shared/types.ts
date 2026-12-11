@@ -254,6 +254,8 @@ export interface PaperTradePosition {
   entryLp: number | null;
   entryHolders: number;
   entryAgeMinutes: number;
+  entryPriceChange5m?: number | null;
+  entryBuySellRatio?: number | null;
   gmgnKolCount: number | null;
   gmgnSmartMoneyCount: number | null;
   gmgnBundlerRate: number | null;
@@ -552,12 +554,16 @@ export interface CaiConfig {
   enabled: boolean;
   minScore: number;
   autoRetrainOnClose: boolean;
+  autoCalibrateOnRetrain?: boolean;
+  preTradeAiGate?: boolean;
 }
 
 export const DEFAULT_CAI_CONFIG: CaiConfig = {
   enabled: true,
   minScore: 52,
   autoRetrainOnClose: true,
+  autoCalibrateOnRetrain: true,
+  preTradeAiGate: true,
 };
 
 export interface CaiFactorContribution {
@@ -595,6 +601,8 @@ export interface CaiCallEvent {
   entryLp: number | null;
   entryHolders: number;
   entryAgeMinutes: number;
+  entryPriceChange5m?: number | null;
+  entryBuySellRatio?: number | null;
   gmgnSmartMoneyCount: number | null;
   gmgnKolCount: number | null;
   gmgnBundlerRate: number | null;
@@ -654,16 +662,56 @@ export interface CaiLiveCandidate {
   evaluation: CaiEvaluation;
 }
 
+export interface CaiLessonEntry {
+  id: string;
+  createdAt: string;
+  modelVersion: number;
+  summary: string;
+  adjustmentNote: string;
+}
+
+export interface CaiPreTradeRejectLog {
+  id: string;
+  mint: string;
+  symbol: string;
+  score: number;
+  reason: string;
+  decidedAt: string;
+}
+
+export interface CaiLongTermMemory {
+  modelVersion: number;
+  trainedAt: string | null;
+  trainedTradesCount: number;
+  regimeCutoffIso: string;
+  dimensionMultipliers: Record<string, number>;
+  aiBlockedCombos: string[];
+  aiLessons: CaiLessonEntry[];
+  lastAutoCalibratedMinScore: number | null;
+  lastBreakEvenWinPct: number;
+  lastAiLearnAt: string | null;
+  lastAiLearnError: string | null;
+  preTradeGateStats: {
+    checked: number;
+    approved: number;
+    rejected: number;
+    fallback: number;
+  };
+  preTradeRejectLogs: CaiPreTradeRejectLog[];
+}
+
 export interface CaiSnapshot {
   config: CaiConfig;
   modelVersion: number;
   trainedAt: string | null;
   trainedTradesCount: number;
   baselineWinRatePct: number | null;
+  breakEvenWinRatePct?: number;
   learnedPatterns: CaiDistilledPattern[];
   backtest: CaiBacktestSummary;
   calls: CaiCallEvent[];
   liveCandidates: CaiLiveCandidate[];
   forensics?: DeepQuantForensics;
+  memory?: CaiLongTermMemory;
 }
 

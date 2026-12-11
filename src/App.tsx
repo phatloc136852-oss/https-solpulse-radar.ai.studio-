@@ -36,6 +36,7 @@ import {
   type CloudCaiSyncState,
   type CloudTradeSyncState,
   loadCloudState,
+  saveCaiBrainToCloud,
   saveCaiConfigToCloud,
   savePaperConfigToCloud,
   saveRadarCriteriaToCloud,
@@ -140,11 +141,13 @@ export default function App() {
 
   const cloudHydratedUidRef = useRef<string | null>(null);
   const caiCloudDisabledRef = useRef(false);
+  const caiBrainCloudDisabledRef = useRef(false);
   const tradeSyncMapRef = useRef<Map<string, CloudTradeSyncState>>(new Map());
   const caiCallSyncMapRef = useRef<Map<string, CloudCaiSyncState>>(new Map());
   const sourceSyncMapRef = useRef<Map<string, string>>(new Map());
   const lastConfigHashRef = useRef('');
   const lastCaiConfigHashRef = useRef('');
+  const lastCaiBrainHashRef = useRef('');
   const lastCriteriaHashRef = useRef('');
   const lastStatusHashRef = useRef('');
   const lastCaiStatusHashRef = useRef('');
@@ -313,11 +316,13 @@ export default function App() {
       if (!user) {
         cloudHydratedUidRef.current = null;
         caiCloudDisabledRef.current = false;
+        caiBrainCloudDisabledRef.current = false;
         tradeSyncMapRef.current.clear();
         caiCallSyncMapRef.current.clear();
         sourceSyncMapRef.current.clear();
         lastConfigHashRef.current = '';
         lastCaiConfigHashRef.current = '';
+        lastCaiBrainHashRef.current = '';
         lastCriteriaHashRef.current = '';
         lastStatusHashRef.current = '';
         lastCaiStatusHashRef.current = '';
@@ -366,6 +371,7 @@ export default function App() {
           }
 
           caiCloudDisabledRef.current = cloud.caiRulesMissing;
+          caiBrainCloudDisabledRef.current = cloud.caiBrainRulesMissing;
           if (!cloud.caiRulesMissing) {
             const caiHydrateRes = await fetch('/api/cai/hydrate', {
               method: 'POST',
@@ -373,6 +379,7 @@ export default function App() {
               body: JSON.stringify({
                 config: cloud.caiConfig,
                 calls: cloud.caiCalls,
+                memory: cloud.caiBrain,
               }),
             });
             if (caiHydrateRes.ok && active) {
@@ -382,7 +389,15 @@ export default function App() {
                 if (cloud.caiConfig) {
                   lastCaiConfigHashRef.current = JSON.stringify(caiData.cai.config);
                 }
+                if (cloud.caiBrain) {
+                  lastCaiBrainHashRef.current = JSON.stringify(cloud.caiBrain);
+                }
               }
+            }
+            if (cloud.caiBrainRulesMissing && active) {
+              setCloudError(
+                'Firestore chưa cập nhật Rules mới cho Bộ nhớ dài hạn CAI (caiBrain). Vào Firebase Console → Firestore → Rules dán firestore.rules mới rồi Publish.'
+              );
             }
           } else if (active) {
             setCloudError(
@@ -573,12 +588,58 @@ export default function App() {
         .then(() => {
           lastCaiConfigHashRef.current = hash;
         })
-        .catch(() => {
-          setCloudError('Lỗi lưu cấu hình module CAI lên Firestore.');
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : '';
+          if (msg.includes('permission-denied') || msg.includes('insufficient permissions')) {
+            setCloudError(
+              'Firestore chưa có quyền lưu cấu hình CAI mới (autoCalibrate/preTradeGate). Vui lòng Publish bản firestore.rules mới.'
+            );
+          } else {
+            setCloudError('Lỗi lưu cấu hình module CAI lên Firestore.');
+          }
         });
     }, 500);
     return () => window.clearTimeout(timer);
   }, [cloudUser, loading, caiSnapshot.config]);
+
+  // Sync CAI Long-Term Memory (caiBrain) to Firestore
+  useEffect(() => {
+    if (
+      !cloudUser ||
+      cloudHydratedUidRef.current !== cloudUser.uid ||
+      caiCloudDisabledRef.current ||
+      caiBrainCloudDisabledRef.current ||
+      loading ||
+      !caiSnapshot.memory
+    ) {
+      return;
+    }
+    const mem = caiSnapshot.memory;
+    const hash = JSON.stringify(mem);
+    if (hash === lastCaiBrainHashRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void saveCaiBrainToCloud(cloudUser.uid, mem)
+        .then(() => {
+          lastCaiBrainHashRef.current = hash;
+          setCloudError((prev) =>
+            prev && prev.includes('caiBrain') ? null : prev
+          );
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : '';
+          if (msg.includes('permission-denied') || msg.includes('insufficient permissions')) {
+            caiBrainCloudDisabledRef.current = true;
+            setCloudError(
+              'Firestore chưa cập nhật Rules mới cho Bộ nhớ dài hạn CAI (caiBrain). Vào Firebase Console → Firestore → Rules dán firestore.rules mới rồi Publish.'
+            );
+          } else {
+            setCloudError('Lỗi đồng bộ Bộ nhớ dài hạn CAI lên Firestore.');
+          }
+        });
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [cloudUser, loading, caiSnapshot.memory]);
 
   // Sync Sổ Kèo CAI Đã Gọi (caiCalls) to Firestore
   useEffect(() => {

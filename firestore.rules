@@ -43,6 +43,10 @@ service cloud.firestore {
       return !(field in data) || data[field] == null || (data[field] is number);
     }
 
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] == null || (data[field] is bool);
+    }
+
     function isStringList(arr, maxLen, itemMaxLen) {
       return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= itemMaxLen));
     }
@@ -89,7 +93,8 @@ service cloud.firestore {
           'ownerId', 'id', 'mint', 'symbol', 'name', 'imageUrl', 'dexUrl', 'alertId',
           'alertKind', 'caller', 'callerFollowers', 'interactions', 'status', 'openedAt',
           'closedAt', 'amountSol', 'entryPriceUsd', 'entryMc', 'entryLp', 'entryHolders',
-          'entryAgeMinutes', 'gmgnKolCount', 'gmgnSmartMoneyCount', 'gmgnBundlerRate',
+          'entryAgeMinutes', 'entryPriceChange5m', 'entryBuySellRatio',
+          'gmgnKolCount', 'gmgnSmartMoneyCount', 'gmgnBundlerRate',
           'currentPriceUsd', 'currentMc', 'exitPriceUsd', 'exitMc', 'currentChangePct',
           'netPnlPct', 'netPnlSol', 'maxPeakPct', 'maxDrawdownPct', 'lastCheckedAt',
           'closeReason', 'createdAt', 'updatedAt'
@@ -115,6 +120,8 @@ service cloud.firestore {
         isOptionalNum(d, 'entryLp') &&
         d.entryHolders is number && d.entryHolders >= 0 &&
         d.entryAgeMinutes is number && d.entryAgeMinutes >= 0 &&
+        isOptionalNum(d, 'entryPriceChange5m') &&
+        isOptionalNum(d, 'entryBuySellRatio') &&
         isOptionalNum(d, 'gmgnKolCount') &&
         isOptionalNum(d, 'gmgnSmartMoneyCount') &&
         isOptionalNum(d, 'gmgnBundlerRate') &&
@@ -176,12 +183,105 @@ service cloud.firestore {
           'ownerId', 'enabled', 'minScore', 'autoRetrainOnClose', 'updatedAt'
         ]) &&
         d.keys().hasOnly([
-          'ownerId', 'enabled', 'minScore', 'autoRetrainOnClose', 'updatedAt'
+          'ownerId', 'enabled', 'minScore', 'autoRetrainOnClose',
+          'autoCalibrateOnRetrain', 'preTradeAiGate', 'updatedAt'
         ]) &&
         d.ownerId is string && d.ownerId == userId && d.ownerId.size() <= 128 &&
         d.enabled is bool &&
         d.minScore is number && d.minScore >= 40 && d.minScore <= 85 &&
         d.autoRetrainOnClose is bool &&
+        isOptionalBool(d, 'autoCalibrateOnRetrain') &&
+        isOptionalBool(d, 'preTradeAiGate') &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidMultipliersMap(m) {
+      return m is map &&
+        m.keys().hasOnly([
+          'mcBucket', 'smartMoneyBucket', 'bundlerBucket', 'gmgnKolBucket',
+          'holdersBucket', 'lpRatioBucket', 'momentum5mBucket', 'buyPressureBucket',
+          'interactionsBucket', 'ageBucket'
+        ]) &&
+        isOptionalNum(m, 'mcBucket') &&
+        isOptionalNum(m, 'smartMoneyBucket') &&
+        isOptionalNum(m, 'bundlerBucket') &&
+        isOptionalNum(m, 'gmgnKolBucket') &&
+        isOptionalNum(m, 'holdersBucket') &&
+        isOptionalNum(m, 'lpRatioBucket') &&
+        isOptionalNum(m, 'momentum5mBucket') &&
+        isOptionalNum(m, 'buyPressureBucket') &&
+        isOptionalNum(m, 'interactionsBucket') &&
+        isOptionalNum(m, 'ageBucket');
+    }
+
+    function isValidGateStats(s) {
+      return s is map &&
+        s.keys().hasAll(['checked', 'approved', 'rejected', 'fallback']) &&
+        s.keys().hasOnly(['checked', 'approved', 'rejected', 'fallback']) &&
+        s.checked is number && s.checked >= 0 &&
+        s.approved is number && s.approved >= 0 &&
+        s.rejected is number && s.rejected >= 0 &&
+        s.fallback is number && s.fallback >= 0;
+    }
+
+    function isValidLessonList(arr) {
+      return arr is list && arr.size() <= 12 && (
+        arr.size() == 0 || (
+          arr[0] is map &&
+          arr[0].keys().hasAll(['id', 'createdAt', 'modelVersion', 'summary', 'adjustmentNote']) &&
+          arr[0].keys().hasOnly(['id', 'createdAt', 'modelVersion', 'summary', 'adjustmentNote']) &&
+          isNonEmptyStr(arr[0].id, 80) &&
+          isNonEmptyStr(arr[0].createdAt, 64) &&
+          arr[0].modelVersion is number &&
+          isNonEmptyStr(arr[0].summary, 220) &&
+          arr[0].adjustmentNote is string && arr[0].adjustmentNote.size() <= 200
+        )
+      );
+    }
+
+    function isValidRejectLogList(arr) {
+      return arr is list && arr.size() <= 15 && (
+        arr.size() == 0 || (
+          arr[0] is map &&
+          arr[0].keys().hasAll(['id', 'mint', 'symbol', 'score', 'reason', 'decidedAt']) &&
+          arr[0].keys().hasOnly(['id', 'mint', 'symbol', 'score', 'reason', 'decidedAt']) &&
+          isNonEmptyStr(arr[0].id, 80) &&
+          isNonEmptyStr(arr[0].mint, 64) &&
+          arr[0].symbol is string && arr[0].symbol.size() <= 32 &&
+          arr[0].score is number &&
+          isNonEmptyStr(arr[0].reason, 200) &&
+          isNonEmptyStr(arr[0].decidedAt, 64)
+        )
+      );
+    }
+
+    function isValidCaiBrain(d, userId) {
+      return d.keys().hasAll([
+          'ownerId', 'modelVersion', 'trainedTradesCount', 'regimeCutoffIso',
+          'dimensionMultipliers', 'aiBlockedCombos', 'aiLessons',
+          'lastBreakEvenWinPct', 'preTradeGateStats', 'preTradeRejectLogs', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'ownerId', 'modelVersion', 'trainedAt', 'trainedTradesCount', 'regimeCutoffIso',
+          'dimensionMultipliers', 'aiBlockedCombos', 'aiLessons',
+          'lastAutoCalibratedMinScore', 'lastBreakEvenWinPct',
+          'lastAiLearnAt', 'lastAiLearnError',
+          'preTradeGateStats', 'preTradeRejectLogs', 'updatedAt'
+        ]) &&
+        d.ownerId is string && d.ownerId == userId && d.ownerId.size() <= 128 &&
+        d.modelVersion is number && d.modelVersion >= 0 &&
+        isOptionalStr(d, 'trainedAt', 64) &&
+        d.trainedTradesCount is number && d.trainedTradesCount >= 0 &&
+        isNonEmptyStr(d.regimeCutoffIso, 64) &&
+        isValidMultipliersMap(d.dimensionMultipliers) &&
+        isStringList(d.aiBlockedCombos, 10, 120) &&
+        isValidLessonList(d.aiLessons) &&
+        isOptionalNum(d, 'lastAutoCalibratedMinScore') &&
+        d.lastBreakEvenWinPct is number && d.lastBreakEvenWinPct >= 5 && d.lastBreakEvenWinPct <= 95 &&
+        isOptionalStr(d, 'lastAiLearnAt', 64) &&
+        isOptionalStr(d, 'lastAiLearnError', 200) &&
+        isValidGateStats(d.preTradeGateStats) &&
+        isValidRejectLogList(d.preTradeRejectLogs) &&
         d.updatedAt is timestamp;
     }
 
@@ -196,7 +296,8 @@ service cloud.firestore {
         d.keys().hasOnly([
           'ownerId', 'id', 'mint', 'symbol', 'name', 'imageUrl', 'dexUrl', 'debotUrl', 'tweetUrl',
           'caller', 'interactions', 'calledAt', 'entryPriceUsd', 'entryMc', 'entryLp',
-          'entryHolders', 'entryAgeMinutes', 'gmgnSmartMoneyCount', 'gmgnKolCount', 'gmgnBundlerRate',
+          'entryHolders', 'entryAgeMinutes', 'entryPriceChange5m', 'entryBuySellRatio',
+          'gmgnSmartMoneyCount', 'gmgnKolCount', 'gmgnBundlerRate',
           'score', 'winProbPct', 'matchedReasons', 'riskFlags',
           'currentPriceUsd', 'currentMc', 'currentChangePct', 'outcomeStatus', 'netPnlSol',
           'createdAt', 'updatedAt'
@@ -218,6 +319,8 @@ service cloud.firestore {
         isOptionalNum(d, 'entryLp') &&
         d.entryHolders is number && d.entryHolders >= 0 &&
         d.entryAgeMinutes is number && d.entryAgeMinutes >= 0 &&
+        isOptionalNum(d, 'entryPriceChange5m') &&
+        isOptionalNum(d, 'entryBuySellRatio') &&
         isOptionalNum(d, 'gmgnSmartMoneyCount') &&
         isOptionalNum(d, 'gmgnKolCount') &&
         isOptionalNum(d, 'gmgnBundlerRate') &&
@@ -362,9 +465,32 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'enabled', 'minScore', 'autoRetrainOnClose', 'updatedAt'
+            'enabled', 'minScore', 'autoRetrainOnClose',
+            'autoCalibrateOnRetrain', 'preTradeAiGate', 'updatedAt'
           ]);
         allow delete: if isOwner(userId) && isValidId(configId);
+      }
+
+      match /caiBrain/{brainId} {
+        allow get: if isOwner(userId) && isValidId(brainId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(brainId) &&
+          brainId == 'default' &&
+          isValidCaiBrain(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(brainId) &&
+          brainId == 'default' &&
+          isValidCaiBrain(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'modelVersion', 'trainedAt', 'trainedTradesCount', 'regimeCutoffIso',
+            'dimensionMultipliers', 'aiBlockedCombos', 'aiLessons',
+            'lastAutoCalibratedMinScore', 'lastBreakEvenWinPct',
+            'lastAiLearnAt', 'lastAiLearnError',
+            'preTradeGateStats', 'preTradeRejectLogs', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(brainId);
       }
 
       match /caiCalls/{callId} {

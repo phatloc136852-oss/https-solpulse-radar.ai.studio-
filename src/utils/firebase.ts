@@ -37,6 +37,9 @@ const firebaseConfig = {
 import type {
   CaiCallEvent,
   CaiConfig,
+  CaiLessonEntry,
+  CaiLongTermMemory,
+  CaiPreTradeRejectLog,
   FilterCriteria,
   KolHunterSource,
   PaperTradeConfig,
@@ -187,6 +190,8 @@ export interface LoadedCloudState {
   caiCalls: CaiCallEvent[];
   caiCallSyncMap: Map<string, CloudCaiSyncState>;
   caiRulesMissing: boolean;
+  caiBrain: CaiLongTermMemory | null;
+  caiBrainRulesMissing: boolean;
 }
 
 const SOLANA_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -243,6 +248,8 @@ export async function loadCloudState(uid: string): Promise<LoadedCloudState> {
   const hunterSources: LoadedCloudState['hunterSources'] = [];
   const caiCalls: CaiCallEvent[] = [];
   let caiRulesMissing = false;
+  let caiBrain: CaiLongTermMemory | null = null;
+  let caiBrainRulesMissing = false;
 
   try {
     const configSnap = await getDoc(doc(db, 'users', uid, 'paperConfig', 'default'));
@@ -320,6 +327,10 @@ export async function loadCloudState(uid: string): Promise<LoadedCloudState> {
         entryLp: typeof d.entryLp === 'number' ? d.entryLp : null,
         entryHolders: typeof d.entryHolders === 'number' ? d.entryHolders : 0,
         entryAgeMinutes: typeof d.entryAgeMinutes === 'number' ? d.entryAgeMinutes : 0,
+        entryPriceChange5m:
+          typeof d.entryPriceChange5m === 'number' ? d.entryPriceChange5m : null,
+        entryBuySellRatio:
+          typeof d.entryBuySellRatio === 'number' ? d.entryBuySellRatio : null,
         gmgnKolCount: typeof d.gmgnKolCount === 'number' ? d.gmgnKolCount : null,
         gmgnSmartMoneyCount: typeof d.gmgnSmartMoneyCount === 'number' ? d.gmgnSmartMoneyCount : null,
         gmgnBundlerRate: typeof d.gmgnBundlerRate === 'number' ? d.gmgnBundlerRate : null,
@@ -375,6 +386,12 @@ export async function loadCloudState(uid: string): Promise<LoadedCloudState> {
           minScore: typeof d.minScore === 'number' ? d.minScore : undefined,
           autoRetrainOnClose:
             typeof d.autoRetrainOnClose === 'boolean' ? d.autoRetrainOnClose : undefined,
+          autoCalibrateOnRetrain:
+            typeof d.autoCalibrateOnRetrain === 'boolean'
+              ? d.autoCalibrateOnRetrain
+              : undefined,
+          preTradeAiGate:
+            typeof d.preTradeAiGate === 'boolean' ? d.preTradeAiGate : undefined,
         };
       }
 
@@ -411,6 +428,10 @@ export async function loadCloudState(uid: string): Promise<LoadedCloudState> {
           entryLp: typeof d.entryLp === 'number' ? d.entryLp : null,
           entryHolders: typeof d.entryHolders === 'number' ? d.entryHolders : 0,
           entryAgeMinutes: typeof d.entryAgeMinutes === 'number' ? d.entryAgeMinutes : 0,
+          entryPriceChange5m:
+            typeof d.entryPriceChange5m === 'number' ? d.entryPriceChange5m : null,
+          entryBuySellRatio:
+            typeof d.entryBuySellRatio === 'number' ? d.entryBuySellRatio : null,
           gmgnSmartMoneyCount:
             typeof d.gmgnSmartMoneyCount === 'number' ? d.gmgnSmartMoneyCount : null,
           gmgnKolCount: typeof d.gmgnKolCount === 'number' ? d.gmgnKolCount : null,
@@ -452,6 +473,108 @@ export async function loadCloudState(uid: string): Promise<LoadedCloudState> {
         handleFirestoreError(caiErr, OperationType.GET, `users/${uid}/caiCalls`);
       }
     }
+
+    if (!caiRulesMissing) {
+      try {
+        const brainSnap = await getDoc(doc(db, 'users', uid, 'caiBrain', 'default'));
+        if (brainSnap.exists()) {
+          const b = brainSnap.data();
+          const rawMults =
+            b.dimensionMultipliers && typeof b.dimensionMultipliers === 'object'
+              ? (b.dimensionMultipliers as Record<string, unknown>)
+              : {};
+          const dimensionMultipliers: Record<string, number> = {};
+          for (const key of ALLOWED_MULTIPLIER_KEYS) {
+            const val = rawMults[key];
+            if (typeof val === 'number' && Number.isFinite(val)) {
+              dimensionMultipliers[key] = clampNum(val, 0.5, 1.6, 1);
+            }
+          }
+          const aiLessons: CaiLessonEntry[] = Array.isArray(b.aiLessons)
+            ? b.aiLessons
+                .filter(
+                  (item): item is Record<string, unknown> =>
+                    Boolean(item) && typeof item === 'object'
+                )
+                .slice(0, 12)
+                .map((item) => ({
+                  id: String(item.id || '').slice(0, 80),
+                  createdAt: String(item.createdAt || new Date().toISOString()).slice(0, 64),
+                  modelVersion:
+                    typeof item.modelVersion === 'number' ? item.modelVersion : 0,
+                  summary: String(item.summary || '').slice(0, 220),
+                  adjustmentNote: String(item.adjustmentNote || '').slice(0, 200),
+                }))
+                .filter((item) => item.id.length > 0 && item.summary.length > 0)
+            : [];
+          const preTradeRejectLogs: CaiPreTradeRejectLog[] = Array.isArray(
+            b.preTradeRejectLogs
+          )
+            ? b.preTradeRejectLogs
+                .filter(
+                  (item): item is Record<string, unknown> =>
+                    Boolean(item) && typeof item === 'object'
+                )
+                .slice(0, 15)
+                .map((item) => ({
+                  id: String(item.id || '').slice(0, 80),
+                  mint: String(item.mint || '').slice(0, 64),
+                  symbol: String(item.symbol || '').slice(0, 32),
+                  score: typeof item.score === 'number' ? item.score : 0,
+                  reason: String(item.reason || '').slice(0, 200),
+                  decidedAt: String(item.decidedAt || new Date().toISOString()).slice(0, 64),
+                }))
+                .filter((item) => item.id.length > 0 && item.reason.length > 0)
+            : [];
+          const rawStats =
+            b.preTradeGateStats && typeof b.preTradeGateStats === 'object'
+              ? (b.preTradeGateStats as Record<string, unknown>)
+              : {};
+          caiBrain = {
+            modelVersion: typeof b.modelVersion === 'number' ? b.modelVersion : 0,
+            trainedAt: typeof b.trainedAt === 'string' ? b.trainedAt : null,
+            trainedTradesCount:
+              typeof b.trainedTradesCount === 'number' ? b.trainedTradesCount : 0,
+            regimeCutoffIso:
+              typeof b.regimeCutoffIso === 'string' && b.regimeCutoffIso
+                ? b.regimeCutoffIso
+                : new Date().toISOString(),
+            dimensionMultipliers,
+            aiBlockedCombos: Array.isArray(b.aiBlockedCombos)
+              ? b.aiBlockedCombos
+                  .filter((x): x is string => typeof x === 'string')
+                  .slice(0, 10)
+              : [],
+            aiLessons,
+            lastAutoCalibratedMinScore:
+              typeof b.lastAutoCalibratedMinScore === 'number'
+                ? b.lastAutoCalibratedMinScore
+                : null,
+            lastBreakEvenWinPct:
+              typeof b.lastBreakEvenWinPct === 'number' ? b.lastBreakEvenWinPct : 52,
+            lastAiLearnAt: typeof b.lastAiLearnAt === 'string' ? b.lastAiLearnAt : null,
+            lastAiLearnError:
+              typeof b.lastAiLearnError === 'string' ? b.lastAiLearnError : null,
+            preTradeGateStats: {
+              checked: typeof rawStats.checked === 'number' ? rawStats.checked : 0,
+              approved: typeof rawStats.approved === 'number' ? rawStats.approved : 0,
+              rejected: typeof rawStats.rejected === 'number' ? rawStats.rejected : 0,
+              fallback: typeof rawStats.fallback === 'number' ? rawStats.fallback : 0,
+            },
+            preTradeRejectLogs,
+          };
+        }
+      } catch (brainErr) {
+        const msg = brainErr instanceof Error ? brainErr.message : String(brainErr);
+        if (msg.includes('permission-denied') || msg.includes('insufficient permissions')) {
+          caiBrainRulesMissing = true;
+        } else {
+          handleFirestoreError(brainErr, OperationType.GET, `users/${uid}/caiBrain/default`);
+        }
+      }
+    } else {
+      caiBrainRulesMissing = true;
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, `users/${uid}`);
   }
@@ -467,8 +590,23 @@ export async function loadCloudState(uid: string): Promise<LoadedCloudState> {
     caiCalls,
     caiCallSyncMap,
     caiRulesMissing,
+    caiBrain,
+    caiBrainRulesMissing,
   };
 }
+
+const ALLOWED_MULTIPLIER_KEYS = [
+  'mcBucket',
+  'smartMoneyBucket',
+  'bundlerBucket',
+  'gmgnKolBucket',
+  'holdersBucket',
+  'lpRatioBucket',
+  'momentum5mBucket',
+  'buyPressureBucket',
+  'interactionsBucket',
+  'ageBucket',
+] as const;
 
 function clampNum(val: number, min: number, max: number, fallback: number): number {
   if (!Number.isFinite(val)) return fallback;
@@ -670,6 +808,14 @@ export async function syncPaperPositionsToCloud(
             entryLp: typeof pos.entryLp === 'number' ? pos.entryLp : null,
             entryHolders: Math.max(0, Number(pos.entryHolders) || 0),
             entryAgeMinutes: Math.max(0, Number(pos.entryAgeMinutes) || 0),
+            entryPriceChange5m:
+              typeof pos.entryPriceChange5m === 'number' && Number.isFinite(pos.entryPriceChange5m)
+                ? pos.entryPriceChange5m
+                : null,
+            entryBuySellRatio:
+              typeof pos.entryBuySellRatio === 'number' && Number.isFinite(pos.entryBuySellRatio)
+                ? pos.entryBuySellRatio
+                : null,
             gmgnKolCount: typeof pos.gmgnKolCount === 'number' ? pos.gmgnKolCount : null,
             gmgnSmartMoneyCount:
               typeof pos.gmgnSmartMoneyCount === 'number' ? pos.gmgnSmartMoneyCount : null,
@@ -876,6 +1022,8 @@ export async function saveCaiConfigToCloud(
     enabled: Boolean(cfg.enabled),
     minScore: clampNum(Math.round(cfg.minScore), 40, 85, 52),
     autoRetrainOnClose: Boolean(cfg.autoRetrainOnClose),
+    autoCalibrateOnRetrain: cfg.autoCalibrateOnRetrain !== false,
+    preTradeAiGate: cfg.preTradeAiGate !== false,
     updatedAt: serverTimestamp(),
   };
 
@@ -888,8 +1036,96 @@ export async function saveCaiConfigToCloud(
         enabled: payload.enabled,
         minScore: payload.minScore,
         autoRetrainOnClose: payload.autoRetrainOnClose,
+        autoCalibrateOnRetrain: payload.autoCalibrateOnRetrain,
+        preTradeAiGate: payload.preTradeAiGate,
         updatedAt: serverTimestamp(),
       });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function saveCaiBrainToCloud(
+  uid: string,
+  memory: CaiLongTermMemory
+): Promise<void> {
+  const path = `users/${uid}/caiBrain/default`;
+  const ref = doc(db, 'users', uid, 'caiBrain', 'default');
+
+  const dimensionMultipliers: Record<string, number> = {};
+  for (const key of ALLOWED_MULTIPLIER_KEYS) {
+    const raw = memory.dimensionMultipliers?.[key];
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      dimensionMultipliers[key] = Number(clampNum(raw, 0.5, 1.6, 1).toFixed(2));
+    }
+  }
+
+  const aiBlockedCombos = (memory.aiBlockedCombos || [])
+    .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+    .slice(0, 10)
+    .map((x) => x.slice(0, 120));
+
+  const aiLessons = (memory.aiLessons || [])
+    .filter((l) => Boolean(l?.id) && Boolean(l?.summary))
+    .slice(0, 12)
+    .map((l) => ({
+      id: String(l.id).slice(0, 80),
+      createdAt: String(l.createdAt || new Date().toISOString()).slice(0, 64),
+      modelVersion: Math.max(0, Number(l.modelVersion) || 0),
+      summary: String(l.summary).slice(0, 220),
+      adjustmentNote: String(l.adjustmentNote || '').slice(0, 200),
+    }));
+
+  const preTradeRejectLogs = (memory.preTradeRejectLogs || [])
+    .filter((r) => Boolean(r?.id) && Boolean(r?.reason))
+    .slice(0, 15)
+    .map((r) => ({
+      id: String(r.id).slice(0, 80),
+      mint: String(r.mint || '').slice(0, 64),
+      symbol: String(r.symbol || '').slice(0, 32),
+      score: clampNum(Number(r.score) || 0, 0, 100, 0),
+      reason: String(r.reason).slice(0, 200),
+      decidedAt: String(r.decidedAt || new Date().toISOString()).slice(0, 64),
+    }));
+
+  const fields = {
+    modelVersion: Math.max(0, Math.round(Number(memory.modelVersion) || 0)),
+    trainedAt: memory.trainedAt ? String(memory.trainedAt).slice(0, 64) : null,
+    trainedTradesCount: Math.max(0, Math.round(Number(memory.trainedTradesCount) || 0)),
+    regimeCutoffIso: (memory.regimeCutoffIso || new Date().toISOString()).slice(0, 64),
+    dimensionMultipliers,
+    aiBlockedCombos,
+    aiLessons,
+    lastAutoCalibratedMinScore:
+      typeof memory.lastAutoCalibratedMinScore === 'number' &&
+      Number.isFinite(memory.lastAutoCalibratedMinScore)
+        ? clampNum(Math.round(memory.lastAutoCalibratedMinScore), 40, 85, 52)
+        : null,
+    lastBreakEvenWinPct: clampNum(Math.round(memory.lastBreakEvenWinPct || 52), 5, 95, 52),
+    lastAiLearnAt: memory.lastAiLearnAt ? String(memory.lastAiLearnAt).slice(0, 64) : null,
+    lastAiLearnError: memory.lastAiLearnError
+      ? String(memory.lastAiLearnError).slice(0, 200)
+      : null,
+    preTradeGateStats: {
+      checked: Math.max(0, Math.round(Number(memory.preTradeGateStats?.checked) || 0)),
+      approved: Math.max(0, Math.round(Number(memory.preTradeGateStats?.approved) || 0)),
+      rejected: Math.max(0, Math.round(Number(memory.preTradeGateStats?.rejected) || 0)),
+      fallback: Math.max(0, Math.round(Number(memory.preTradeGateStats?.fallback) || 0)),
+    },
+    preTradeRejectLogs,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      await setDoc(ref, {
+        ownerId: uid,
+        ...fields,
+      });
+    } else {
+      await updateDoc(ref, fields);
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
@@ -1005,6 +1241,14 @@ export async function syncCaiCallsToCloud(
             entryLp: typeof ev.entryLp === 'number' ? ev.entryLp : null,
             entryHolders: Math.max(0, Number(ev.entryHolders) || 0),
             entryAgeMinutes: Math.max(0, Number(ev.entryAgeMinutes) || 0),
+            entryPriceChange5m:
+              typeof ev.entryPriceChange5m === 'number' && Number.isFinite(ev.entryPriceChange5m)
+                ? ev.entryPriceChange5m
+                : null,
+            entryBuySellRatio:
+              typeof ev.entryBuySellRatio === 'number' && Number.isFinite(ev.entryBuySellRatio)
+                ? ev.entryBuySellRatio
+                : null,
             gmgnSmartMoneyCount:
               typeof ev.gmgnSmartMoneyCount === 'number' ? ev.gmgnSmartMoneyCount : null,
             gmgnKolCount: typeof ev.gmgnKolCount === 'number' ? ev.gmgnKolCount : null,

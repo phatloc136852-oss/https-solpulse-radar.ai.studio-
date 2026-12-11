@@ -2,12 +2,14 @@ import {
   Activity,
   AlertTriangle,
   Bot,
+  Brain,
   CheckCircle2,
   ExternalLink,
   Flame,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   TrendingUp,
@@ -36,6 +38,19 @@ const CAI_QUICK_PROMPTS = [
   'Ngưỡng điểm CAI bao nhiêu là tối ưu nhất giữa tỷ lệ thắng và số lượng kèo?',
   'Nhận xét các kèo đang đạt 5/5 trên Radar theo góc nhìn của bộ não CAI',
 ];
+
+const DIMENSION_LABELS: Record<string, string> = {
+  mcBucket: 'Vốn hóa (MC)',
+  smartMoneyBucket: 'Smart Money',
+  bundlerBucket: 'Ví gom (Bundler)',
+  momentum5mBucket: 'Động lượng 5m',
+  gmgnKolBucket: 'KOL GMGN',
+  lpRatioBucket: 'Độ dày LP/MC',
+  holdersBucket: 'Holders',
+  buyPressureBucket: 'Áp lực Mua/Bán',
+  interactionsBucket: 'Tương tác X',
+  ageBucket: 'Tuổi coin',
+};
 
 function formatSolSigned(val: number): string {
   const prefix = val > 0 ? '+' : '';
@@ -80,7 +95,16 @@ export function CaiModuleView({
   onResetCalls,
   onSelectToken,
 }: CaiModuleViewProps) {
-  const { config, backtest, learnedPatterns, calls, liveCandidates, forensics } = snapshot;
+  const {
+    config,
+    backtest,
+    learnedPatterns,
+    calls,
+    liveCandidates,
+    forensics,
+    memory,
+    breakEvenWinRatePct,
+  } = snapshot;
 
   const [minScoreInput, setMinScoreInput] = useState(config.minScore);
   const lastServerMinScoreRef = useRef(config.minScore);
@@ -159,8 +183,18 @@ export function CaiModuleView({
 
   const handleRetrainClick = async () => {
     setRetraining(true);
+    setConfigFeedback(null);
     try {
       await onRetrain();
+      setConfigFeedback({
+        kind: 'ok',
+        text: 'Đã học lại bộ nhớ dài hạn và tự nạp trọng số mới cho CAI.',
+      });
+    } catch {
+      setConfigFeedback({
+        kind: 'err',
+        text: 'Lỗi khi chạy chu kỳ tự học lại CAI.',
+      });
     } finally {
       setRetraining(false);
     }
@@ -312,7 +346,8 @@ export function CaiModuleView({
             {backtest.caiWinRatePct !== null ? `${backtest.caiWinRatePct}%` : '—'}
           </div>
           <div className="mt-1 text-xs font-mono-tabular text-slate-400">
-            So với gốc: {backtest.baselineWinRatePct ?? '—'}% · PF{' '}
+            Gốc: {backtest.baselineWinRatePct ?? '—'}% · Hòa vốn thực ~
+            {breakEvenWinRatePct ?? memory?.lastBreakEvenWinPct ?? 52}% · PF{' '}
             {backtest.caiProfitFactor ?? '—'}
           </div>
         </div>
@@ -435,7 +470,29 @@ export function CaiModuleView({
                 onChange={(e) => void onUpdateConfig({ autoRetrainOnClose: e.target.checked })}
                 className="rounded border-white/20 bg-[#0B0F17] accent-emerald-500"
               />
-              <span>Tự học lại mỗi khi đóng lệnh</span>
+              <span>Tự học lại khi đóng lệnh</span>
+            </label>
+
+            <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.autoCalibrateOnRetrain !== false}
+                onChange={(e) =>
+                  void onUpdateConfig({ autoCalibrateOnRetrain: e.target.checked })
+                }
+                className="rounded border-white/20 bg-[#0B0F17] accent-emerald-500"
+              />
+              <span>Tự nạp ngưỡng &amp; trọng số</span>
+            </label>
+
+            <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.preTradeAiGate !== false}
+                onChange={(e) => void onUpdateConfig({ preTradeAiGate: e.target.checked })}
+                className="rounded border-white/20 bg-[#0B0F17] accent-emerald-500"
+              />
+              <span>Cổng duyệt cuối Gemini (Bài X)</span>
             </label>
           </div>
         </div>
@@ -449,6 +506,168 @@ export function CaiModuleView({
           </div>
         )}
       </section>
+
+      {/* Long-Term Brain Memory & Pre-Trade AI Gate */}
+      {memory && (
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="rounded-lg border border-white/10 bg-[#111723] p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Brain className="h-4 w-4 text-emerald-400 shrink-0" />
+                <h2 className="font-display text-sm font-semibold text-slate-100">
+                  Bộ nhớ dài hạn CAI &amp; Gemini Tự Học
+                </h2>
+              </div>
+              <span className="rounded border border-white/10 bg-[#0B0F17] px-2 py-0.5 text-[11px] font-mono-tabular text-slate-300">
+                Mốc giảm trọng số cũ: {formatTimeAgo(memory.regimeCutoffIso)} (35%)
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-tabular text-slate-300">
+              <span className="rounded border border-emerald-500/20 bg-emerald-500/5 px-2 py-0.5 text-emerald-300">
+                Auto-Calibrate: {memory.lastAutoCalibratedMinScore ?? config.minScore}đ
+              </span>
+              <span className="rounded border border-white/10 bg-[#0B0F17] px-2 py-0.5">
+                Hòa vốn thực: {breakEvenWinRatePct ?? memory.lastBreakEvenWinPct}%
+              </span>
+              <span className="rounded border border-white/10 bg-[#0B0F17] px-2 py-0.5">
+                Chặn bẫy 2D: {memory.aiBlockedCombos.length}
+              </span>
+              {memory.lastAiLearnAt && (
+                <span className="text-slate-400">
+                  Gemini học lần cuối: {formatTimeAgo(memory.lastAiLearnAt)}
+                </span>
+              )}
+            </div>
+
+            {Object.keys(memory.dimensionMultipliers).length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(memory.dimensionMultipliers).map(([dimId, mult]) => (
+                  <span
+                    key={dimId}
+                    className={`rounded border px-2 py-0.5 text-[11px] font-mono-tabular ${
+                      mult > 1
+                        ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
+                        : mult < 1
+                          ? 'border-amber-500/25 bg-amber-500/10 text-amber-300'
+                          : 'border-white/10 bg-[#0B0F17] text-slate-300'
+                    }`}
+                  >
+                    {DIMENSION_LABELS[dimId] || dimId}: x{mult.toFixed(2)}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {memory.lastAiLearnError && (
+              <div className="rounded border border-amber-500/30 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-200">
+                Lưu ý Gemini tự học: {memory.lastAiLearnError}
+              </div>
+            )}
+
+            {memory.aiLessons.length === 0 ? (
+              <div className="rounded border border-white/10 bg-[#0B0F17]/60 px-3 py-3 text-xs text-slate-400">
+                Chưa có bài học Gemini nào được nạp. Bấm <strong className="text-slate-200">Tự học lại ngay</strong> để Gemini tự rà soát dữ liệu thật và lưu quy luật vào bộ nhớ dài hạn.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {memory.aiLessons.slice(0, 5).map((lesson) => (
+                  <div
+                    key={lesson.id}
+                    className="rounded border border-white/10 bg-[#0B0F17]/80 px-3 py-2 text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular text-slate-400">
+                      <span>v{lesson.modelVersion} · {formatTimeAgo(lesson.createdAt)}</span>
+                      {lesson.adjustmentNote && (
+                        <span className="text-emerald-400 truncate max-w-[65%]">
+                          {lesson.adjustmentNote}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-slate-200 leading-relaxed">{lesson.summary}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-white/10 bg-[#111723] p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-sky-400 shrink-0" />
+                <h2 className="font-display text-sm font-semibold text-slate-100">
+                  Cổng Duyệt Cuối Gemini (Đọc Bài X)
+                </h2>
+              </div>
+              <span
+                className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                  config.preTradeAiGate !== false
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : 'border-white/10 bg-[#0B0F17] text-slate-400'
+                }`}
+              >
+                {config.preTradeAiGate !== false ? 'Đang bật trước khi vào lệnh' : 'Đang tắt'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2 text-center font-mono-tabular">
+              <div className="rounded border border-white/10 bg-[#0B0F17]/70 p-2">
+                <div className="text-[10px] text-slate-400 font-sans">Đã kiểm</div>
+                <div className="text-sm font-bold text-slate-100">
+                  {memory.preTradeGateStats.checked}
+                </div>
+              </div>
+              <div className="rounded border border-emerald-500/20 bg-[#0B0F17]/70 p-2">
+                <div className="text-[10px] text-slate-400 font-sans">Cho vào</div>
+                <div className="text-sm font-bold text-emerald-400">
+                  {memory.preTradeGateStats.approved}
+                </div>
+              </div>
+              <div className="rounded border border-rose-500/20 bg-[#0B0F17]/70 p-2">
+                <div className="text-[10px] text-slate-400 font-sans">Chặn bẫy</div>
+                <div className="text-sm font-bold text-rose-400">
+                  {memory.preTradeGateStats.rejected}
+                </div>
+              </div>
+              <div className="rounded border border-white/10 bg-[#0B0F17]/70 p-2">
+                <div className="text-[10px] text-slate-400 font-sans">Dự phòng</div>
+                <div className="text-sm font-bold text-slate-300">
+                  {memory.preTradeGateStats.fallback}
+                </div>
+              </div>
+            </div>
+
+            {memory.preTradeRejectLogs.length === 0 ? (
+              <div className="rounded border border-white/10 bg-[#0B0F17]/60 px-3 py-3 text-xs text-slate-400">
+                Chưa có kèo nào bị Cổng Duyệt Cuối chặn. Khi có CA đạt điểm CAI ≥ {config.minScore}, Gemini sẽ kiểm tra nội dung tweet X, momentum 5m và LP/MC trước khi gọi lệnh.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {memory.preTradeRejectLogs.slice(0, 6).map((rej) => (
+                  <div
+                    key={rej.id}
+                    className="rounded border border-rose-500/20 bg-[#0B0F17]/80 px-3 py-2 text-xs space-y-0.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 font-mono-tabular">
+                      <button
+                        type="button"
+                        onClick={() => onSelectToken(rej.mint)}
+                        className="font-semibold text-rose-300 hover:text-rose-200"
+                      >
+                        Chặn ${rej.symbol} ({rej.score}đ CAI)
+                      </button>
+                      <span className="text-[11px] text-slate-400">
+                        {formatTimeAgo(rej.decidedAt)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">{rej.reason}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* CAI Calls Feed */}
       <section className="rounded-lg border border-white/10 bg-[#111723] p-5">

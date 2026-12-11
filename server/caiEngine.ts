@@ -7,7 +7,10 @@ import type {
   CaiDistilledPattern,
   CaiEvaluation,
   CaiFactorContribution,
+  CaiLessonEntry,
   CaiLiveCandidate,
+  CaiLongTermMemory,
+  CaiPreTradeRejectLog,
   CaiSnapshot,
   DeepQuantForensics,
   MonitoredToken,
@@ -24,12 +27,15 @@ import {
 } from './forensics.ts';
 import type { DexPair, GeckoOhlcvCandle } from './liveFetcher.ts';
 
-interface FeatureVector {
+export interface FeatureVector {
   mcBucket: string | null;
   smartMoneyBucket: string | null;
   bundlerBucket: string | null;
   gmgnKolBucket: string | null;
   holdersBucket: string | null;
+  lpRatioBucket: string | null;
+  momentum5mBucket: string | null;
+  buyPressureBucket: string | null;
   ageBucket: string | null;
   interactionsBucket: string;
   callerKey: string;
@@ -47,29 +53,37 @@ interface BucketStats {
   winRatePct: number;
 }
 
+export type CaiDimensionId = keyof Omit<FeatureVector, 'callerKey' | 'comboKeys'>;
+
 interface DimensionSpec {
-  id: keyof Omit<FeatureVector, 'callerKey' | 'comboKeys'>;
+  id: CaiDimensionId;
   title: string;
   weight: number;
 }
 
-// Core signal dimensions ranked by out-of-sample stability on SolPulse data
-const DIMENSIONS: DimensionSpec[] = [
+// Core signal dimensions ranked by stability & anti-instant-dump relevance
+export const CAI_DIMENSIONS: DimensionSpec[] = [
   { id: 'mcBucket', title: 'Vốn hóa (MC)', weight: 1.35 },
   { id: 'smartMoneyBucket', title: 'Smart Money GMGN', weight: 1.25 },
   { id: 'bundlerBucket', title: 'Ví gom (Bundler)', weight: 1.2 },
+  { id: 'momentum5mBucket', title: 'Động lượng 5m', weight: 1.15 },
   { id: 'gmgnKolBucket', title: 'KOL GMGN', weight: 1.1 },
+  { id: 'lpRatioBucket', title: 'Độ dày LP/MC', weight: 1.05 },
   { id: 'holdersBucket', title: 'Holders', weight: 1.0 },
+  { id: 'buyPressureBucket', title: 'Áp lực Mua/Bán', weight: 0.75 },
   { id: 'interactionsBucket', title: 'Tương tác X', weight: 0.45 },
   { id: 'ageBucket', title: 'Tuổi coin', weight: 0.4 },
 ];
 
 const CALLER_WEIGHT = 0.65;
-const COMBO_WEIGHT = 0.45; // Damped to reduce double-counting with 1D dimensions
+const COMBO_WEIGHT = 0.45;
 const SMOOTHING_ALPHA = 6;
 const RELIABILITY_K = 6;
-const TIME_DECAY_HALF_LIFE_DAYS = 14;
-const MIN_TIME_WEIGHT = 0.15;
+const TIME_DECAY_HALF_LIFE_DAYS = 10;
+const MIN_TIME_WEIGHT = 0.1;
+const LEGACY_REGIME_WEIGHT = 0.35;
+const OUT_OF_BAND_MC_WEIGHT = 0.5;
+const CAI_SELF_FEEDBACK_WEIGHT = 0.65;
 const NB_CORRELATION_DAMPING = 0.45;
 const SCORE_LOGIT_SCALE = 32;
 const MIN_TRAIN_TRADES = 3;
@@ -80,9 +94,27 @@ const SL_REENTRY_COOLDOWN_MS = 6 * 60 * 60_000;
 const EARLY_UNLOCK_MIN_MS = 60 * 60_000;
 const MAX_SL_PER_24H = 2;
 
+export interface PendingPreTradeApproval {
+  token: MonitoredToken;
+  evaluation: CaiEvaluation;
+  earlyUnlocked: boolean;
+}
+
+export interface GeminiBrainPatch {
+  lessonSummary: string;
+  recommendedMinScore?: number;
+  dimensionAdjustments?: Array<{
+    dimensionId: string;
+    multiplier: number;
+    reason?: string;
+  }>;
+  trapComboKeysToPenalize?: string[];
+}
+
 interface PersistedCaiState {
   config: CaiConfig;
   calls: CaiCallEvent[];
+  memory?: CaiLongTermMemory;
 }
 
 function clampProb(p: number): number {
@@ -108,10 +140,36 @@ function computeTimeWeight(isoDate: string | null | undefined, nowMs: number): n
   return Math.max(MIN_TIME_WEIGHT, Math.exp((-Math.LN2 * ageDays) / TIME_DECAY_HALF_LIFE_DAYS));
 }
 
+function createDefaultMemory(nowIso = new Date().toISOString()): CaiLongTermMemory {
+  return {
+    modelVersion: 0,
+    trainedAt: null,
+    trainedTradesCount: 0,
+    regimeCutoffIso: nowIso,
+    dimensionMultipliers: {},
+    aiBlockedCombos: [],
+    aiLessons: [],
+    lastAutoCalibratedMinScore: null,
+    lastBreakEvenWinPct: 40,
+    lastAiLearnAt: null,
+    lastAiLearnError: null,
+    preTradeGateStats: {
+      checked: 0,
+      approved: 0,
+      rejected: 0,
+      fallback: 0,
+    },
+    preTradeRejectLogs: [],
+  };
+}
+
 function extractFeatureVector(input: {
   mc: number | null;
+  lp: number | null | undefined;
   holders: number | null;
   ageMinutes: number | null;
+  priceChange5m: number | null | undefined;
+  buySellRatio: number | null | undefined;
   interactions: number;
   gmgnSmartMoneyCount: number | null | undefined;
   gmgnKolCount: number | null | undefined;
@@ -131,6 +189,49 @@ function extractFeatureVector(input: {
             : mc <= 350_000
               ? 'MC $150K–$350K'
               : 'MC > $350K';
+
+  const lp = input.lp;
+  let lpRatioBucket: string | null = null;
+  if (
+    mc !== null &&
+    mc !== undefined &&
+    Number.isFinite(mc) &&
+    mc > 0 &&
+    lp !== null &&
+    lp !== undefined &&
+    Number.isFinite(lp) &&
+    lp > 0
+  ) {
+    const ratio = lp / mc;
+    lpRatioBucket =
+      ratio < 0.12
+        ? 'LP mỏng < 12% MC'
+        : ratio <= 0.25
+          ? 'LP vừa 12%–25% MC'
+          : 'LP dày > 25% MC';
+  }
+
+  const p5m = input.priceChange5m;
+  const momentum5mBucket =
+    p5m === null || p5m === undefined || !Number.isFinite(p5m)
+      ? null
+      : p5m <= -5
+        ? '5m ≤ -5% (Đang xả)'
+        : p5m < 0
+          ? '5m -5%..0% (Đỏ nhẹ)'
+          : p5m <= 12
+            ? '5m 0%..+12% (Đà tăng đẹp)'
+            : '5m > +12% (FOMO nóng)';
+
+  const bsr = input.buySellRatio;
+  const buyPressureBucket =
+    bsr === null || bsr === undefined || !Number.isFinite(bsr) || bsr < 0
+      ? null
+      : bsr < 0.9
+        ? 'Bán đè (Mua/Bán < 0.9)'
+        : bsr <= 1.35
+          ? 'Cân bằng (0.9–1.35)'
+          : 'Mua mạnh (> 1.35)';
 
   const sm = input.gmgnSmartMoneyCount;
   const smartMoneyBucket =
@@ -210,6 +311,9 @@ function extractFeatureVector(input: {
     bundlerBucket,
     gmgnKolBucket,
     holdersBucket,
+    lpRatioBucket,
+    momentum5mBucket,
+    buyPressureBucket,
     ageBucket,
     interactionsBucket,
     callerKey,
@@ -220,10 +324,9 @@ function extractFeatureVector(input: {
 export class CaiLearningEngine {
   private config: CaiConfig = { ...DEFAULT_CAI_CONFIG, minScore: 52 };
   private calls: CaiCallEvent[] = [];
+  private memory: CaiLongTermMemory = createDefaultMemory();
+  private hasPersistedMemory = false;
   private readonly persistPath: string;
-  private modelVersion = 0;
-  private trainedAt: string | null = null;
-  private trainedTradesCount = 0;
   private baselineWinRate = 0.35;
   private weightedBaselineWinRate = 0.35;
   private weightedTotalTp = 0;
@@ -264,6 +367,110 @@ export class CaiLearningEngine {
     this.loadFromDisk();
   }
 
+  private sanitizeMemory(input: Partial<CaiLongTermMemory>, base: CaiLongTermMemory): CaiLongTermMemory {
+    const validDims = new Set<string>(CAI_DIMENSIONS.map((d) => d.id));
+    const multipliers: Record<string, number> = {};
+    if (input.dimensionMultipliers && typeof input.dimensionMultipliers === 'object') {
+      for (const [k, v] of Object.entries(input.dimensionMultipliers)) {
+        if (validDims.has(k) && typeof v === 'number' && Number.isFinite(v)) {
+          multipliers[k] = Number(Math.min(1.8, Math.max(0.4, v)).toFixed(2));
+        }
+      }
+    }
+
+    const aiBlockedCombos = Array.isArray(input.aiBlockedCombos)
+      ? input.aiBlockedCombos
+          .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+          .map((s) => s.trim().slice(0, 120))
+          .slice(0, 10)
+      : base.aiBlockedCombos;
+
+    const aiLessons: CaiLessonEntry[] = Array.isArray(input.aiLessons)
+      ? input.aiLessons
+          .filter(
+            (l): l is CaiLessonEntry =>
+              Boolean(l && typeof l.id === 'string' && typeof l.summary === 'string')
+          )
+          .map((l) => ({
+            id: l.id.slice(0, 80),
+            createdAt: String(l.createdAt || new Date().toISOString()).slice(0, 64),
+            modelVersion:
+              typeof l.modelVersion === 'number' && Number.isFinite(l.modelVersion)
+                ? Math.max(0, Math.round(l.modelVersion))
+                : 0,
+            summary: l.summary.trim().slice(0, 220),
+            adjustmentNote: String(l.adjustmentNote || '').trim().slice(0, 200),
+          }))
+          .slice(0, 12)
+      : base.aiLessons;
+
+    const preTradeRejectLogs: CaiPreTradeRejectLog[] = Array.isArray(input.preTradeRejectLogs)
+      ? input.preTradeRejectLogs
+          .filter(
+            (r): r is CaiPreTradeRejectLog =>
+              Boolean(r && typeof r.id === 'string' && typeof r.mint === 'string' && typeof r.reason === 'string')
+          )
+          .map((r) => ({
+            id: r.id.slice(0, 80),
+            mint: r.mint.slice(0, 64),
+            symbol: String(r.symbol || '').slice(0, 32),
+            score: typeof r.score === 'number' && Number.isFinite(r.score) ? Math.round(r.score) : 0,
+            reason: r.reason.trim().slice(0, 200),
+            decidedAt: String(r.decidedAt || new Date().toISOString()).slice(0, 64),
+          }))
+          .slice(0, 15)
+      : base.preTradeRejectLogs;
+
+    const stats = input.preTradeGateStats;
+    const preTradeGateStats =
+      stats && typeof stats === 'object'
+        ? {
+            checked: typeof stats.checked === 'number' && stats.checked >= 0 ? Math.round(stats.checked) : 0,
+            approved: typeof stats.approved === 'number' && stats.approved >= 0 ? Math.round(stats.approved) : 0,
+            rejected: typeof stats.rejected === 'number' && stats.rejected >= 0 ? Math.round(stats.rejected) : 0,
+            fallback: typeof stats.fallback === 'number' && stats.fallback >= 0 ? Math.round(stats.fallback) : 0,
+          }
+        : base.preTradeGateStats;
+
+    return {
+      modelVersion:
+        typeof input.modelVersion === 'number' && Number.isFinite(input.modelVersion)
+          ? Math.max(0, Math.round(input.modelVersion))
+          : base.modelVersion,
+      trainedAt: typeof input.trainedAt === 'string' ? input.trainedAt.slice(0, 64) : base.trainedAt,
+      trainedTradesCount:
+        typeof input.trainedTradesCount === 'number' && Number.isFinite(input.trainedTradesCount)
+          ? Math.max(0, Math.round(input.trainedTradesCount))
+          : base.trainedTradesCount,
+      regimeCutoffIso:
+        typeof input.regimeCutoffIso === 'string' && input.regimeCutoffIso.length > 0
+          ? input.regimeCutoffIso.slice(0, 64)
+          : base.regimeCutoffIso,
+      dimensionMultipliers: Object.keys(multipliers).length > 0 ? multipliers : base.dimensionMultipliers,
+      aiBlockedCombos,
+      aiLessons,
+      lastAutoCalibratedMinScore:
+        typeof input.lastAutoCalibratedMinScore === 'number' &&
+        Number.isFinite(input.lastAutoCalibratedMinScore)
+          ? Math.min(85, Math.max(40, Math.round(input.lastAutoCalibratedMinScore)))
+          : base.lastAutoCalibratedMinScore,
+      lastBreakEvenWinPct:
+        typeof input.lastBreakEvenWinPct === 'number' && Number.isFinite(input.lastBreakEvenWinPct)
+          ? Math.min(95, Math.max(5, Math.round(input.lastBreakEvenWinPct)))
+          : base.lastBreakEvenWinPct,
+      lastAiLearnAt:
+        typeof input.lastAiLearnAt === 'string' ? input.lastAiLearnAt.slice(0, 64) : base.lastAiLearnAt,
+      lastAiLearnError:
+        typeof input.lastAiLearnError === 'string'
+          ? input.lastAiLearnError.slice(0, 200)
+          : input.lastAiLearnError === null
+            ? null
+            : base.lastAiLearnError,
+      preTradeGateStats,
+      preTradeRejectLogs,
+    };
+  }
+
   private loadFromDisk(): void {
     try {
       if (!fs.existsSync(this.persistPath)) return;
@@ -271,6 +478,10 @@ export class CaiLearningEngine {
       const parsed = JSON.parse(raw) as Partial<PersistedCaiState>;
       if (parsed.config && typeof parsed.config === 'object') {
         this.config = this.sanitizeConfig(parsed.config, this.config);
+      }
+      if (parsed.memory && typeof parsed.memory === 'object') {
+        this.memory = this.sanitizeMemory(parsed.memory, this.memory);
+        this.hasPersistedMemory = true;
       }
       if (Array.isArray(parsed.calls)) {
         this.calls = parsed.calls
@@ -301,10 +512,12 @@ export class CaiLearningEngine {
       const payload: PersistedCaiState = {
         config: this.config,
         calls: this.calls.slice(0, 300),
+        memory: this.memory,
       };
       const tmpPath = `${this.persistPath}.tmp`;
       fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
       fs.renameSync(tmpPath, this.persistPath);
+      this.hasPersistedMemory = true;
     } catch {
       // Non-fatal persistence error
     }
@@ -321,17 +534,37 @@ export class CaiLearningEngine {
         typeof input.autoRetrainOnClose === 'boolean'
           ? input.autoRetrainOnClose
           : base.autoRetrainOnClose,
+      autoCalibrateOnRetrain:
+        typeof input.autoCalibrateOnRetrain === 'boolean'
+          ? input.autoCalibrateOnRetrain
+          : base.autoCalibrateOnRetrain ?? true,
+      preTradeAiGate:
+        typeof input.preTradeAiGate === 'boolean'
+          ? input.preTradeAiGate
+          : base.preTradeAiGate ?? true,
     };
   }
 
-  private getBreakEvenWinProb(): number {
-    const sl = Math.max(1, this.stopLossPct);
-    const tp = Math.max(1, this.takeProfitPct);
-    return clampProb(sl / (sl + tp));
+  // True mathematical break-even including round-trip slippage fee
+  public getBreakEvenWinProb(): number {
+    const slLoss = Math.max(1, this.stopLossPct + this.slippageFeePct);
+    const tpGain = Math.max(0.5, this.takeProfitPct - this.slippageFeePct);
+    return clampProb(slLoss / (slLoss + tpGain));
   }
 
   public getConfig(): CaiConfig {
     return { ...this.config };
+  }
+
+  public getLongTermMemory(): CaiLongTermMemory {
+    return {
+      ...this.memory,
+      dimensionMultipliers: { ...this.memory.dimensionMultipliers },
+      aiBlockedCombos: [...this.memory.aiBlockedCombos],
+      aiLessons: [...this.memory.aiLessons],
+      preTradeGateStats: { ...this.memory.preTradeGateStats },
+      preTradeRejectLogs: [...this.memory.preTradeRejectLogs],
+    };
   }
 
   public updateConfig(
@@ -366,6 +599,7 @@ export class CaiLearningEngine {
     if (typeof params.maxHoldHours === 'number' && Number.isFinite(params.maxHoldHours) && params.maxHoldHours > 0) {
       this.maxHoldHours = params.maxHoldHours;
     }
+    this.memory.lastBreakEvenWinPct = Math.round(this.getBreakEvenWinProb() * 100);
   }
 
   public getOpenMints(): string[] {
@@ -377,7 +611,7 @@ export class CaiLearningEngine {
   }
 
   public isModelReady(): boolean {
-    return this.trainedTradesCount >= MIN_TRAIN_TRADES;
+    return this.memory.trainedTradesCount >= MIN_TRAIN_TRADES;
   }
 
   private recordCallClosed(callEv: CaiCallEvent, closedAtMs: number): void {
@@ -445,7 +679,6 @@ export class CaiLearningEngine {
       return { allowed: true, earlyUnlocked: false };
     }
 
-    // Smart Early Unlock after SL: >= 60m + positive momentum + fresh signal/surge + CAI score +6
     if (elapsedMs >= EARLY_UNLOCK_MIN_MS) {
       const highThreshold = Math.min(85, this.config.minScore + 6);
       const momentumOk = (tok.priceChange5m ?? 0) > 0;
@@ -460,15 +693,102 @@ export class CaiLearningEngine {
     return { allowed: false, earlyUnlocked: false };
   }
 
+  private computeAutoCalibratedMinScore(positions: PaperTradePosition[]): number | null {
+    const decided = positions.filter((p) => p.status === 'tp_hit' || p.status === 'sl_hit');
+    if (decided.length < 12) return null;
+
+    const nowMs = Date.now();
+    const minSample = Math.max(4, Math.floor(decided.length * 0.12));
+    const cutoffMs = Date.parse(this.memory.regimeCutoffIso) || nowMs;
+    const candidates = [48, 50, 52, 54, 56, 58, 60, 62, 64, 66];
+
+    // Precompute LOO scores for every decided trade once
+    const sortedChrono = [...decided].sort(
+      (a, b) => (Date.parse(a.openedAt) || 0) - (Date.parse(b.openedAt) || 0)
+    );
+    const mintSeenCount = new Map<string, number>();
+    const evaluated: Array<{
+      score: number;
+      isWin: boolean;
+      pnlSol: number;
+      weight: number;
+    }> = [];
+
+    for (const pos of sortedChrono) {
+      const occ = mintSeenCount.get(pos.mint) ?? 0;
+      mintSeenCount.set(pos.mint, occ + 1);
+      const repeatFactor = occ === 0 ? 1.0 : occ === 1 ? 0.55 : 0.25;
+      const closedIso = pos.closedAt || pos.openedAt;
+      const closedMs = Date.parse(closedIso) || nowMs;
+      const legacyFactor = closedMs < cutoffMs ? LEGACY_REGIME_WEIGHT : 1.0;
+      const outOfBand =
+        pos.entryMc > 0 && (pos.entryMc < 60_000 || pos.entryMc > 180_000)
+          ? OUT_OF_BAND_MC_WEIGHT
+          : 1.0;
+      const tw = Math.max(0.05, computeTimeWeight(closedIso, nowMs) * repeatFactor * legacyFactor * outOfBand);
+
+      const fv = extractFeatureVector({
+        mc: pos.entryMc,
+        lp: pos.entryLp,
+        holders: pos.entryHolders,
+        ageMinutes: pos.entryAgeMinutes,
+        priceChange5m: pos.entryPriceChange5m ?? null,
+        buySellRatio: pos.entryBuySellRatio ?? null,
+        interactions: pos.interactions,
+        gmgnSmartMoneyCount: pos.gmgnSmartMoneyCount,
+        gmgnKolCount: pos.gmgnKolCount,
+        gmgnBundlerRate: pos.gmgnBundlerRate,
+        caller: pos.caller,
+      });
+      const isWin = pos.status === 'tp_hit';
+      const evalRes = this.evaluateVector(fv, { isWin, timeWeight: tw });
+      evaluated.push({
+        score: evalRes.score,
+        isWin,
+        pnlSol: pos.netPnlSol,
+        weight: tw,
+      });
+    }
+
+    let bestThreshold: number | null = null;
+    let bestObjective = -Infinity;
+
+    for (const th of candidates) {
+      const picked = evaluated.filter((e) => e.score >= th);
+      if (picked.length < minSample) continue;
+
+      let wWin = 0;
+      let wTot = 0;
+      let wPnl = 0;
+      for (const p of picked) {
+        wTot += p.weight;
+        if (p.isWin) wWin += p.weight;
+        wPnl += p.pnlSol * p.weight;
+      }
+      if (wTot <= 0) continue;
+      const wr = wWin / wTot;
+      const avgPnl = wPnl / wTot;
+      const objective = avgPnl * Math.sqrt(picked.length) + (wr - this.baselineWinRate) * 2.5;
+      if (objective > bestObjective) {
+        bestObjective = objective;
+        bestThreshold = th;
+      }
+    }
+
+    return bestThreshold;
+  }
+
   public retrain(
     positions: PaperTradePosition[],
     stopLossPct = 10,
     takeProfitPct = 20,
     slippageFeePct = this.slippageFeePct,
     buyAmountSol = this.buyAmountSol,
-    maxHoldHours = this.maxHoldHours
+    maxHoldHours = this.maxHoldHours,
+    options?: { bumpVersion?: boolean; skipAutoCalibrate?: boolean }
   ): CaiSnapshot {
     const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
     this.syncTradeParams({
       stopLossPct,
       takeProfitPct,
@@ -481,10 +801,25 @@ export class CaiLearningEngine {
     const tpTotal = decided.filter((p) => p.status === 'tp_hit').length;
     const slTotal = decided.length - tpTotal;
 
-    this.trainedTradesCount = decided.length;
+    // On first initialization of persistent memory with an existing legacy sample, mark cutoff now
+    // so legacy trades automatically fade down (0.35x) without wiping historical knowledge.
+    if (!this.hasPersistedMemory && decided.length >= 20) {
+      this.memory.regimeCutoffIso = nowIso;
+    }
+
+    const prevTradesCount = this.memory.trainedTradesCount;
+    const shouldBump =
+      options?.bumpVersion !== undefined
+        ? options.bumpVersion
+        : decided.length !== prevTradesCount || this.memory.modelVersion === 0;
+
+    this.memory.trainedTradesCount = decided.length;
     this.baselineWinRate = decided.length > 0 ? tpTotal / decided.length : 0.35;
-    this.modelVersion += 1;
-    this.trainedAt = new Date(nowMs).toISOString();
+    if (shouldBump) {
+      this.memory.modelVersion += 1;
+    }
+    this.memory.trainedAt = nowIso;
+    this.memory.lastBreakEvenWinPct = Math.round(this.getBreakEvenWinProb() * 100);
 
     const nextDimStats = new Map<string, Map<string, BucketStats>>();
     const nextCallerStats = new Map<string, BucketStats>();
@@ -500,16 +835,40 @@ export class CaiLearningEngine {
     let totalWTp = 0;
     let totalWSl = 0;
 
-    for (const pos of decided) {
-      const tw = computeTimeWeight(pos.closedAt || pos.openedAt, nowMs);
+    // Sort chronologically so repeat entries get progressively lower training weight
+    const sortedChrono = [...decided].sort(
+      (a, b) => (Date.parse(a.openedAt) || 0) - (Date.parse(b.openedAt) || 0)
+    );
+    const mintSeenCount = new Map<string, number>();
+    const cutoffMs = Date.parse(this.memory.regimeCutoffIso) || nowMs;
+
+    for (const pos of sortedChrono) {
+      const occ = mintSeenCount.get(pos.mint) ?? 0;
+      mintSeenCount.set(pos.mint, occ + 1);
+      const repeatFactor = occ === 0 ? 1.0 : occ === 1 ? 0.55 : 0.25;
+      const closedIso = pos.closedAt || pos.openedAt;
+      const closedMs = Date.parse(closedIso) || nowMs;
+      const legacyFactor = closedMs < cutoffMs ? LEGACY_REGIME_WEIGHT : 1.0;
+      const outOfBand =
+        pos.entryMc > 0 && (pos.entryMc < 60_000 || pos.entryMc > 180_000)
+          ? OUT_OF_BAND_MC_WEIGHT
+          : 1.0;
+
+      const tw = Math.max(
+        0.05,
+        computeTimeWeight(closedIso, nowMs) * repeatFactor * legacyFactor * outOfBand
+      );
       const isWin = pos.status === 'tp_hit';
       if (isWin) totalWTp += tw;
       else totalWSl += tw;
 
       const fv = extractFeatureVector({
         mc: pos.entryMc,
+        lp: pos.entryLp,
         holders: pos.entryHolders,
         ageMinutes: pos.entryAgeMinutes,
+        priceChange5m: pos.entryPriceChange5m ?? null,
+        buySellRatio: pos.entryBuySellRatio ?? null,
         interactions: pos.interactions,
         gmgnSmartMoneyCount: pos.gmgnSmartMoneyCount,
         gmgnKolCount: pos.gmgnKolCount,
@@ -517,7 +876,7 @@ export class CaiLearningEngine {
         caller: pos.caller,
       });
 
-      for (const dim of DIMENSIONS) {
+      for (const dim of CAI_DIMENSIONS) {
         const bKey = fv[dim.id];
         if (!bKey) continue;
 
@@ -558,6 +917,61 @@ export class CaiLearningEngine {
       }
     }
 
+    // Closed-loop self-feedback from CAI's own settled live calls (this.calls)
+    for (const c of this.calls) {
+      if (c.outcomeStatus !== 'tp_hit' && c.outcomeStatus !== 'sl_hit') continue;
+      const callMs = Date.parse(c.calledAt) || nowMs;
+      const legacyCallFactor = callMs < cutoffMs ? 0.5 : 1.0;
+      const fbWeight = Math.max(
+        0.08,
+        computeTimeWeight(c.calledAt, nowMs) * CAI_SELF_FEEDBACK_WEIGHT * legacyCallFactor
+      );
+      const isWin = c.outcomeStatus === 'tp_hit';
+      if (isWin) totalWTp += fbWeight * 0.5;
+      else totalWSl += fbWeight * 0.5;
+
+      const fv = extractFeatureVector({
+        mc: c.entryMc,
+        lp: c.entryLp,
+        holders: c.entryHolders,
+        ageMinutes: c.entryAgeMinutes,
+        priceChange5m: c.entryPriceChange5m ?? null,
+        buySellRatio: c.entryBuySellRatio ?? null,
+        interactions: c.interactions,
+        gmgnSmartMoneyCount: c.gmgnSmartMoneyCount,
+        gmgnKolCount: c.gmgnKolCount,
+        gmgnBundlerRate: c.gmgnBundlerRate,
+        caller: c.caller,
+      });
+
+      for (const dim of CAI_DIMENSIONS) {
+        const bKey = fv[dim.id];
+        if (!bKey) continue;
+        let dimMap = rawDimAccum.get(dim.id);
+        if (!dimMap) {
+          dimMap = new Map();
+          rawDimAccum.set(dim.id, dimMap);
+        }
+        const curr = dimMap.get(bKey) ?? { tp: 0, sl: 0, wTp: 0, wSl: 0, pnlSol: 0 };
+        if (isWin) curr.wTp += fbWeight;
+        else curr.wSl += fbWeight;
+        dimMap.set(bKey, curr);
+      }
+
+      if (fv.callerKey !== 'unknown') {
+        const cCurr = rawCallerAccum.get(fv.callerKey) ?? {
+          tp: 0,
+          sl: 0,
+          wTp: 0,
+          wSl: 0,
+          pnlSol: 0,
+        };
+        if (isWin) cCurr.wTp += fbWeight;
+        else cCurr.wSl += fbWeight;
+        rawCallerAccum.set(fv.callerKey, cCurr);
+      }
+    }
+
     this.weightedTotalTp = totalWTp;
     this.weightedTotalSl = totalWSl;
     const totalW = totalWTp + totalWSl;
@@ -567,7 +981,7 @@ export class CaiLearningEngine {
 
     const patterns: CaiDistilledPattern[] = [];
 
-    for (const dim of DIMENSIONS) {
+    for (const dim of CAI_DIMENSIONS) {
       const dimAccum = rawDimAccum.get(dim.id) ?? new Map();
       const dimOut = new Map<string, BucketStats>();
       for (const [label, acc] of dimAccum.entries()) {
@@ -665,7 +1079,103 @@ export class CaiLearningEngine {
       .slice(0, 6);
     this.learnedPatterns = [...winDrivers, ...lossTraps];
 
+    // Auto-calibrate minScore from LOO backtest when enabled
+    if (!options?.skipAutoCalibrate) {
+      const calibrated = this.computeAutoCalibratedMinScore(positions);
+      if (calibrated !== null) {
+        this.memory.lastAutoCalibratedMinScore = calibrated;
+        if (this.config.autoCalibrateOnRetrain !== false) {
+          this.config.minScore = calibrated;
+        }
+      }
+    }
+
     this.recomputeBacktest(positions, slTotal, tpTotal);
+    this.saveToDisk();
+    return this.getSnapshot();
+  }
+
+  public applyGeminiBrainUpdate(
+    patch: GeminiBrainPatch | null,
+    positions: PaperTradePosition[],
+    meta?: { error?: string | null }
+  ): CaiSnapshot {
+    const nowIso = new Date().toISOString();
+    if (meta?.error) {
+      this.memory.lastAiLearnError = meta.error.slice(0, 200);
+      this.saveToDisk();
+      return this.getSnapshot();
+    }
+    if (!patch) return this.getSnapshot();
+
+    this.memory.lastAiLearnAt = nowIso;
+    this.memory.lastAiLearnError = null;
+
+    const validDims = new Set<string>(CAI_DIMENSIONS.map((d) => d.id));
+    const appliedNotes: string[] = [];
+
+    if (Array.isArray(patch.dimensionAdjustments)) {
+      for (const adj of patch.dimensionAdjustments.slice(0, 5)) {
+        if (!adj || !validDims.has(adj.dimensionId)) continue;
+        if (typeof adj.multiplier !== 'number' || !Number.isFinite(adj.multiplier)) continue;
+        const clamped = Number(Math.min(1.6, Math.max(0.5, adj.multiplier)).toFixed(2));
+        this.memory.dimensionMultipliers[adj.dimensionId] = clamped;
+        const dimTitle = CAI_DIMENSIONS.find((d) => d.id === adj.dimensionId)?.title || adj.dimensionId;
+        appliedNotes.push(`${dimTitle} x${clamped}`);
+      }
+    }
+
+    if (Array.isArray(patch.trapComboKeysToPenalize)) {
+      const knownKeys = new Set(this.comboStats.keys());
+      const validBlocked = patch.trapComboKeysToPenalize
+        .filter((k) => typeof k === 'string' && knownKeys.has(k))
+        .slice(0, 8);
+      if (validBlocked.length > 0) {
+        this.memory.aiBlockedCombos = Array.from(
+          new Set([...validBlocked, ...this.memory.aiBlockedCombos])
+        ).slice(0, 10);
+        appliedNotes.push(`Chặn ${validBlocked.length} bẫy 2D`);
+      }
+    }
+
+    // Recompute weights & run LOO auto-calibration with Gemini's updated multipliers
+    this.retrain(
+      positions,
+      this.stopLossPct,
+      this.takeProfitPct,
+      this.slippageFeePct,
+      this.buyAmountSol,
+      this.maxHoldHours,
+      { bumpVersion: false }
+    );
+
+    // Blend Gemini's recommendedMinScore cautiously if auto-calibrate is enabled and within LOO safe band
+    if (
+      this.config.autoCalibrateOnRetrain !== false &&
+      typeof patch.recommendedMinScore === 'number' &&
+      Number.isFinite(patch.recommendedMinScore)
+    ) {
+      const gemScore = Math.min(72, Math.max(48, Math.round(patch.recommendedMinScore)));
+      const looScore = this.memory.lastAutoCalibratedMinScore ?? this.config.minScore;
+      const blended = Math.round((looScore * 2 + gemScore) / 3);
+      this.config.minScore = Math.min(75, Math.max(46, blended));
+      this.memory.lastAutoCalibratedMinScore = this.config.minScore;
+      appliedNotes.push(`Ngưỡng ${this.config.minScore}đ`);
+      this.recomputeBacktest(positions);
+    }
+
+    if (patch.lessonSummary && patch.lessonSummary.trim().length > 0) {
+      const lesson: CaiLessonEntry = {
+        id: `lesson-${Date.now()}`,
+        createdAt: nowIso,
+        modelVersion: this.memory.modelVersion,
+        summary: patch.lessonSummary.trim().slice(0, 220),
+        adjustmentNote: appliedNotes.join(' · ').slice(0, 200) || 'Cập nhật trọng số cân bằng',
+      };
+      this.memory.aiLessons = [lesson, ...this.memory.aiLessons].slice(0, 12);
+    }
+
+    this.saveToDisk();
     return this.getSnapshot();
   }
 
@@ -673,7 +1183,7 @@ export class CaiLearningEngine {
     fv: FeatureVector,
     leaveOut?: { isWin: boolean; timeWeight: number }
   ): CaiEvaluation {
-    if (this.trainedTradesCount < MIN_TRAIN_TRADES) {
+    if (this.memory.trainedTradesCount < MIN_TRAIN_TRADES) {
       return {
         score: 50,
         winProbPct: Math.round(this.baselineWinRate * 100),
@@ -698,7 +1208,7 @@ export class CaiLearningEngine {
     let rawLogitSum = 0;
     const factors: CaiFactorContribution[] = [];
 
-    for (const dim of DIMENSIONS) {
+    for (const dim of CAI_DIMENSIONS) {
       const bucket = fv[dim.id];
       if (!bucket) continue;
       const stats = this.dimensionStats.get(dim.id)?.get(bucket);
@@ -726,7 +1236,8 @@ export class CaiLearningEngine {
       const total = tp + sl;
       if (total <= 0) continue;
 
-      const contribution = dim.weight * reliability * deltaLogit;
+      const aiMultiplier = this.memory.dimensionMultipliers[dim.id] ?? 1.0;
+      const contribution = dim.weight * aiMultiplier * reliability * deltaLogit;
       rawLogitSum += contribution;
 
       factors.push({
@@ -780,6 +1291,7 @@ export class CaiLearningEngine {
     }
 
     const matchedCombos: Array<{
+      key: string;
       label: string;
       tp: number;
       sl: number;
@@ -812,6 +1324,7 @@ export class CaiLearningEngine {
       }
 
       matchedCombos.push({
+        key: cKey,
         label: st.label,
         tp,
         sl,
@@ -837,6 +1350,21 @@ export class CaiLearningEngine {
       });
     }
 
+    // Apply explicit Gemini AI trap combo penalty from long-term memory
+    const blockedMatch = matchedCombos.find((c) => this.memory.aiBlockedCombos.includes(c.key));
+    if (blockedMatch) {
+      const trapPenalty = -0.35;
+      rawLogitSum += trapPenalty;
+      factors.push({
+        feature: 'Cảnh báo não AI',
+        bucket: `Bẫy ${blockedMatch.label}`,
+        impact: Number((trapPenalty * NB_CORRELATION_DAMPING * SCORE_LOGIT_SCALE).toFixed(1)),
+        sampleTp: blockedMatch.tp,
+        sampleSl: blockedMatch.sl,
+        winRatePct: blockedMatch.winRatePct,
+      });
+    }
+
     const dampedLogitShift = rawLogitSum * NB_CORRELATION_DAMPING;
     const finalLogit = baseLogit + dampedLogitShift;
     const estWinProb = sigmoid(finalLogit);
@@ -844,7 +1372,7 @@ export class CaiLearningEngine {
 
     const breakEvenProb = this.getBreakEvenWinProb();
     const bePenalty =
-      estWinProb < breakEvenProb ? Math.min(3, Math.round((breakEvenProb - estWinProb) * 15)) : 0;
+      estWinProb < breakEvenProb ? Math.min(8, Math.round((breakEvenProb - estWinProb) * 28)) : 0;
     const score = Math.max(
       0,
       Math.min(100, Math.round(50 + dampedLogitShift * SCORE_LOGIT_SCALE - bePenalty))
@@ -868,7 +1396,7 @@ export class CaiLearningEngine {
 
     if (estWinProb < breakEvenProb) {
       riskFlags.unshift(
-        `Xác suất thắng (${winProbPct}%) dưới ngưỡng hòa vốn (${Math.round(breakEvenProb * 100)}%)`
+        `Xác suất thắng (${winProbPct}%) dưới hòa vốn thực (${Math.round(breakEvenProb * 100)}%)`
       );
     }
 
@@ -908,13 +1436,16 @@ export class CaiLearningEngine {
     let grossProfit = 0;
     let grossLoss = 0;
 
-    const modelReady = this.trainedTradesCount >= MIN_TRAIN_TRADES;
+    const modelReady = this.memory.trainedTradesCount >= MIN_TRAIN_TRADES;
     if (modelReady) {
       for (const pos of decided) {
         const fv = extractFeatureVector({
           mc: pos.entryMc,
+          lp: pos.entryLp,
           holders: pos.entryHolders,
           ageMinutes: pos.entryAgeMinutes,
+          priceChange5m: pos.entryPriceChange5m ?? null,
+          buySellRatio: pos.entryBuySellRatio ?? null,
           interactions: pos.interactions,
           gmgnSmartMoneyCount: pos.gmgnSmartMoneyCount,
           gmgnKolCount: pos.gmgnKolCount,
@@ -923,7 +1454,6 @@ export class CaiLearningEngine {
         });
         const isWin = pos.status === 'tp_hit';
         const tw = computeTimeWeight(pos.closedAt || pos.openedAt, nowMs);
-        // Leave-One-Out out-of-sample evaluation to eliminate in-sample leakage
         const evalResult = this.evaluateVector(fv, { isWin, timeWeight: tw });
         if (evalResult.score >= this.config.minScore) {
           if (isWin) caiTp += 1;
@@ -961,10 +1491,17 @@ export class CaiLearningEngine {
 
   public evaluateToken(token: MonitoredToken): CaiEvaluation {
     const bestCall = token.calls.find((c) => c.handle === token.bestCaller) || token.calls[0];
+    const buySellRatio =
+      typeof token.buys24h === 'number' && typeof token.sells24h === 'number' && token.sells24h > 0
+        ? Number((token.buys24h / token.sells24h).toFixed(2))
+        : null;
     const fv = extractFeatureVector({
       mc: token.liveMc,
+      lp: token.liveLp ?? null,
       holders: token.holders,
       ageMinutes: token.liveAgeMinutes,
+      priceChange5m: token.priceChange5m ?? null,
+      buySellRatio,
       interactions: bestCall?.totalInteractions ?? 0,
       gmgnSmartMoneyCount: token.gmgnSmartDegenCount ?? null,
       gmgnKolCount: token.gmgnRenownedCount ?? null,
@@ -1143,10 +1680,118 @@ export class CaiLearningEngine {
     return { updated, closedAny };
   }
 
+  private openCallInternal(
+    tok: MonitoredToken,
+    evalResult: CaiEvaluation,
+    earlyUnlocked: boolean,
+    nowMs: number,
+    aiNote?: string | null
+  ): CaiCallEvent {
+    const bestCall = tok.calls.find((c) => c.handle === tok.bestCaller) || tok.calls[0];
+    const debotUrl = `https://debot.ai/token/solana/${tok.mint}`;
+    const initNetSol = Number(((-this.slippageFeePct / 100) * this.buyAmountSol).toFixed(4));
+    const baseReasons = [...evalResult.matchedReasons];
+    if (aiNote && aiNote.trim().length > 0) {
+      baseReasons.unshift(`AI Duyệt: ${aiNote.trim().slice(0, 175)}`);
+    }
+    if (earlyUnlocked) {
+      baseReasons.unshift('Phá băng sớm sau SL (hồi + điểm CAI cao)');
+    }
+    const buySellRatio =
+      typeof tok.buys24h === 'number' && typeof tok.sells24h === 'number' && tok.sells24h > 0
+        ? Number((tok.buys24h / tok.sells24h).toFixed(2))
+        : null;
+
+    const callEv: CaiCallEvent = {
+      id: `cai-${tok.mint.slice(0, 6)}-${nowMs}`,
+      mint: tok.mint,
+      symbol: tok.symbol,
+      name: tok.name,
+      imageUrl: tok.imageUrl,
+      dexUrl: tok.dexUrl,
+      debotUrl,
+      tweetUrl: bestCall?.tweetUrl || '',
+      caller: tok.bestCaller || 'unknown',
+      interactions: bestCall?.totalInteractions ?? 0,
+      calledAt: new Date(nowMs).toISOString(),
+      entryPriceUsd: tok.priceUsd ?? 0,
+      entryMc: tok.liveMc ?? 0,
+      entryLp: tok.liveLp ?? null,
+      entryHolders: tok.holders ?? 0,
+      entryAgeMinutes: tok.liveAgeMinutes ?? 0,
+      entryPriceChange5m: tok.priceChange5m ?? null,
+      entryBuySellRatio: buySellRatio,
+      gmgnSmartMoneyCount: tok.gmgnSmartDegenCount ?? null,
+      gmgnKolCount: tok.gmgnRenownedCount ?? null,
+      gmgnBundlerRate: tok.gmgnBundlerRate ?? null,
+      score: evalResult.score,
+      winProbPct: evalResult.winProbPct,
+      matchedReasons: baseReasons.slice(0, 10),
+      riskFlags: evalResult.riskFlags,
+      currentPriceUsd: tok.priceUsd ?? 0,
+      currentMc: tok.liveMc ?? 0,
+      currentChangePct: 0,
+      outcomeStatus: 'open',
+      netPnlSol: initNetSol,
+    };
+    this.calls.unshift(callEv);
+    if (this.calls.length > 300) this.calls.length = 300;
+    this.lastCheckedMsByCallId.set(callEv.id, nowMs);
+    return callEv;
+  }
+
+  public commitPreTradeDecision(
+    tok: MonitoredToken,
+    evalResult: CaiEvaluation,
+    earlyUnlocked: boolean,
+    decision: { approved: boolean; note: string; isFallback?: boolean }
+  ): CaiCallEvent | null {
+    const nowMs = Date.now();
+    this.memory.preTradeGateStats.checked += 1;
+
+    if (decision.isFallback) {
+      this.memory.preTradeGateStats.fallback += 1;
+    }
+
+    if (!decision.approved) {
+      this.memory.preTradeGateStats.rejected += 1;
+      const log: CaiPreTradeRejectLog = {
+        id: `rej-${tok.mint.slice(0, 6)}-${nowMs}`,
+        mint: tok.mint,
+        symbol: tok.symbol,
+        score: evalResult.score,
+        reason: decision.note.trim().slice(0, 200) || 'AI chặn do dấu hiệu rủi ro',
+        decidedAt: new Date(nowMs).toISOString(),
+      };
+      this.memory.preTradeRejectLogs = [log, ...this.memory.preTradeRejectLogs].slice(0, 15);
+      this.saveToDisk();
+      return null;
+    }
+
+    // Re-verify re-entry guard right before opening
+    const reentry = this.checkCallReentry(tok, evalResult.score, nowMs);
+    if (!reentry.allowed || tok.priceUsd === null || tok.priceUsd <= 0) {
+      this.saveToDisk();
+      return null;
+    }
+
+    if (!decision.isFallback) {
+      this.memory.preTradeGateStats.approved += 1;
+    }
+    const opened = this.openCallInternal(tok, evalResult, earlyUnlocked, nowMs, decision.note);
+    this.saveToDisk();
+    return opened;
+  }
+
   public syncLiveTokensAndPositions(
     tokens: Iterable<MonitoredToken>,
-    _positions: PaperTradePosition[]
-  ): { newlyCalled: CaiCallEvent[]; updated: boolean } {
+    _positions: PaperTradePosition[],
+    deferPreTradeGate = false
+  ): {
+    newlyCalled: CaiCallEvent[];
+    pendingPreTradeApprovals: PendingPreTradeApproval[];
+    updated: boolean;
+  } {
     const allTokenByMint = new Map<string, MonitoredToken>();
     const matchedTokens: MonitoredToken[] = [];
     for (const t of tokens) {
@@ -1158,6 +1803,7 @@ export class CaiLearningEngine {
 
     const candidates: CaiLiveCandidate[] = [];
     const newlyCalled: CaiCallEvent[] = [];
+    const pendingPreTradeApprovals: PendingPreTradeApproval[] = [];
     const nowMs = Date.now();
     let changed = false;
 
@@ -1186,52 +1832,24 @@ export class CaiLearningEngine {
 
       if (
         this.config.enabled &&
-        this.trainedTradesCount >= MIN_TRAIN_TRADES &&
+        this.memory.trainedTradesCount >= MIN_TRAIN_TRADES &&
         evalResult.score >= this.config.minScore &&
         tok.priceUsd !== null &&
         tok.priceUsd > 0
       ) {
         const reentry = this.checkCallReentry(tok, evalResult.score, nowMs);
         if (reentry.allowed) {
-          const initNetSol = Number(((-this.slippageFeePct / 100) * this.buyAmountSol).toFixed(4));
-          const reasons = reentry.earlyUnlocked
-            ? ['Phá băng sớm sau SL (hồi + điểm CAI cao)', ...evalResult.matchedReasons].slice(0, 10)
-            : evalResult.matchedReasons;
-          const callEv: CaiCallEvent = {
-            id: `cai-${tok.mint.slice(0, 6)}-${nowMs}`,
-            mint: tok.mint,
-            symbol: tok.symbol,
-            name: tok.name,
-            imageUrl: tok.imageUrl,
-            dexUrl: tok.dexUrl,
-            debotUrl,
-            tweetUrl: bestCall?.tweetUrl || '',
-            caller: tok.bestCaller || 'unknown',
-            interactions: bestCall?.totalInteractions ?? 0,
-            calledAt: new Date(nowMs).toISOString(),
-            entryPriceUsd: tok.priceUsd,
-            entryMc: tok.liveMc ?? 0,
-            entryLp: tok.liveLp ?? null,
-            entryHolders: tok.holders ?? 0,
-            entryAgeMinutes: tok.liveAgeMinutes ?? 0,
-            gmgnSmartMoneyCount: tok.gmgnSmartDegenCount ?? null,
-            gmgnKolCount: tok.gmgnRenownedCount ?? null,
-            gmgnBundlerRate: tok.gmgnBundlerRate ?? null,
-            score: evalResult.score,
-            winProbPct: evalResult.winProbPct,
-            matchedReasons: reasons,
-            riskFlags: evalResult.riskFlags,
-            currentPriceUsd: tok.priceUsd,
-            currentMc: tok.liveMc ?? 0,
-            currentChangePct: 0,
-            outcomeStatus: 'open',
-            netPnlSol: initNetSol,
-          };
-          this.calls.unshift(callEv);
-          if (this.calls.length > 300) this.calls.length = 300;
-          this.lastCheckedMsByCallId.set(callEv.id, nowMs);
-          newlyCalled.push(callEv);
-          changed = true;
+          if (this.config.preTradeAiGate !== false && deferPreTradeGate) {
+            pendingPreTradeApprovals.push({
+              token: tok,
+              evaluation: evalResult,
+              earlyUnlocked: reentry.earlyUnlocked,
+            });
+          } else {
+            const callEv = this.openCallInternal(tok, evalResult, reentry.earlyUnlocked, nowMs);
+            newlyCalled.push(callEv);
+            changed = true;
+          }
         }
       }
     }
@@ -1239,7 +1857,6 @@ export class CaiLearningEngine {
     candidates.sort((a, b) => b.evaluation.score - a.evaluation.score);
     this.liveCandidates = candidates;
 
-    // Independent live spot tracking + auto TP/SL/Timeout for open CAI calls
     for (const c of this.calls) {
       if (c.outcomeStatus !== 'open') continue;
       const liveTok = allTokenByMint.get(c.mint);
@@ -1258,16 +1875,79 @@ export class CaiLearningEngine {
       this.saveToDisk();
     }
 
-    return { newlyCalled, updated: changed };
+    return { newlyCalled, pendingPreTradeApprovals, updated: changed };
   }
 
   public mergeFromCloud(
     cloudConfig: Partial<CaiConfig> | null | undefined,
     cloudCalls: CaiCallEvent[],
-    positions: PaperTradePosition[]
+    positions: PaperTradePosition[],
+    cloudMemory?: Partial<CaiLongTermMemory> | null
   ): CaiSnapshot {
     if (cloudConfig && typeof cloudConfig === 'object') {
       this.config = this.sanitizeConfig(cloudConfig, this.config);
+    }
+
+    if (cloudMemory && typeof cloudMemory === 'object') {
+      const sanitizedCloudMem = this.sanitizeMemory(cloudMemory, this.memory);
+      const localVer = this.memory.modelVersion;
+      const cloudVer = sanitizedCloudMem.modelVersion;
+      const localAiTs = Date.parse(this.memory.lastAiLearnAt || '') || 0;
+      const cloudAiTs = Date.parse(sanitizedCloudMem.lastAiLearnAt || '') || 0;
+
+      // Prefer whichever long-term memory is more advanced; merge AI lessons cleanly
+      const mergedLessonsMap = new Map<string, CaiLessonEntry>();
+      for (const l of [...sanitizedCloudMem.aiLessons, ...this.memory.aiLessons]) {
+        mergedLessonsMap.set(l.id, l);
+      }
+      const mergedLessons = Array.from(mergedLessonsMap.values())
+        .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+        .slice(0, 12);
+
+      const mergedRejectMap = new Map<string, CaiPreTradeRejectLog>();
+      for (const r of [...sanitizedCloudMem.preTradeRejectLogs, ...this.memory.preTradeRejectLogs]) {
+        mergedRejectMap.set(r.id, r);
+      }
+      const mergedRejects = Array.from(mergedRejectMap.values())
+        .sort((a, b) => (Date.parse(b.decidedAt) || 0) - (Date.parse(a.decidedAt) || 0))
+        .slice(0, 15);
+
+      const useCloudWeights = cloudVer > localVer || cloudAiTs > localAiTs;
+      this.memory = {
+        ...(useCloudWeights ? sanitizedCloudMem : this.memory),
+        modelVersion: Math.max(localVer, cloudVer),
+        regimeCutoffIso:
+          (Date.parse(sanitizedCloudMem.regimeCutoffIso) || 0) > 0 &&
+          ((Date.parse(sanitizedCloudMem.regimeCutoffIso) || 0) <
+            (Date.parse(this.memory.regimeCutoffIso) || Infinity) ||
+            !this.hasPersistedMemory)
+            ? sanitizedCloudMem.regimeCutoffIso
+            : this.memory.regimeCutoffIso,
+        aiLessons: mergedLessons,
+        aiBlockedCombos: Array.from(
+          new Set([...this.memory.aiBlockedCombos, ...sanitizedCloudMem.aiBlockedCombos])
+        ).slice(0, 10),
+        preTradeRejectLogs: mergedRejects,
+        preTradeGateStats: {
+          checked: Math.max(
+            this.memory.preTradeGateStats.checked,
+            sanitizedCloudMem.preTradeGateStats.checked
+          ),
+          approved: Math.max(
+            this.memory.preTradeGateStats.approved,
+            sanitizedCloudMem.preTradeGateStats.approved
+          ),
+          rejected: Math.max(
+            this.memory.preTradeGateStats.rejected,
+            sanitizedCloudMem.preTradeGateStats.rejected
+          ),
+          fallback: Math.max(
+            this.memory.preTradeGateStats.fallback,
+            sanitizedCloudMem.preTradeGateStats.fallback
+          ),
+        },
+      };
+      this.hasPersistedMemory = true;
     }
 
     const byId = new Map<string, CaiCallEvent>();
@@ -1319,8 +1999,16 @@ export class CaiLearningEngine {
     }
 
     this.calls = deduped.slice(0, 300);
-    this.saveToDisk();
-    this.recomputeBacktest(positions);
+    // Rebuild weights using merged calls + cloudMemory without bumping version or overwriting cloud minScore unnecessarily
+    this.retrain(
+      positions,
+      this.stopLossPct,
+      this.takeProfitPct,
+      this.slippageFeePct,
+      this.buyAmountSol,
+      this.maxHoldHours,
+      { bumpVersion: false, skipAutoCalibrate: true }
+    );
     return this.getSnapshot();
   }
 
@@ -1377,16 +2065,18 @@ export class CaiLearningEngine {
   public getSnapshot(): CaiSnapshot {
     return {
       config: { ...this.config },
-      modelVersion: this.modelVersion,
-      trainedAt: this.trainedAt,
-      trainedTradesCount: this.trainedTradesCount,
+      modelVersion: this.memory.modelVersion,
+      trainedAt: this.memory.trainedAt,
+      trainedTradesCount: this.memory.trainedTradesCount,
       baselineWinRatePct:
-        this.trainedTradesCount > 0 ? Math.round(this.baselineWinRate * 100) : null,
+        this.memory.trainedTradesCount > 0 ? Math.round(this.baselineWinRate * 100) : null,
+      breakEvenWinRatePct: Math.round(this.getBreakEvenWinProb() * 100),
       learnedPatterns: this.learnedPatterns,
       backtest: this.backtest,
       calls: this.calls,
       liveCandidates: this.liveCandidates,
       forensics: this.forensics,
+      memory: this.getLongTermMemory(),
     };
   }
 }

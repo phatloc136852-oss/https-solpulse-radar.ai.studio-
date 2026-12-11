@@ -43,7 +43,15 @@ import {
   fetchPoolOhlcvCandles,
   fetchTokenHoldersAndRisk,
 } from './server/liveFetcher.ts';
-import { CaiLearningEngine } from './server/caiEngine.ts';
+import {
+  CaiLearningEngine,
+  type PendingPreTradeApproval,
+} from './server/caiEngine.ts';
+import {
+  evaluatePreTradeWithGemini,
+  hasGeminiApiKey,
+  runGeminiBrainReflection,
+} from './server/caiGemini.ts';
 import {
   analyzeCaiWithGemini,
   analyzeObserverWithGemini,
@@ -92,7 +100,8 @@ const caiEngine = new CaiLearningEngine(CAI_STATE_PATH);
     pSnap.config.takeProfitPct,
     pSnap.config.slippageFeePct,
     pSnap.config.buyAmountSol,
-    pSnap.config.maxHoldHours
+    pSnap.config.maxHoldHours,
+    { bumpVersion: false, skipAutoCalibrate: true }
   );
 }
 const rollingIndex = new RollingCAIndex({
@@ -261,16 +270,85 @@ function broadcast(message: WsServerMessage): void {
   }
 }
 
+const PRE_TRADE_GATE_COOLDOWN_MS = 15 * 60_000;
+const AUTO_AI_LEARN_COOLDOWN_MS = 20 * 60_000;
+const preTradeGateCooldownByMint = new Map<string, number>();
+const preTradeInFlightMints = new Set<string>();
+let isCaiAiLearning = false;
+let lastAutoAiLearnMs = 0;
+let closedTradesSinceAiLearn = 0;
+
+async function processPendingPreTradeApprovals(
+  pending: PendingPreTradeApproval[]
+): Promise<void> {
+  if (pending.length === 0) return;
+  const nowMs = Date.now();
+  let changed = false;
+
+  for (const item of pending) {
+    const mint = item.token.mint;
+    if (preTradeInFlightMints.has(mint)) continue;
+    const cooldownUntil = preTradeGateCooldownByMint.get(mint) ?? 0;
+    if (nowMs < cooldownUntil) continue;
+
+    preTradeInFlightMints.add(mint);
+    preTradeGateCooldownByMint.set(mint, nowMs + PRE_TRADE_GATE_COOLDOWN_MS);
+    try {
+      const memory = caiEngine.getLongTermMemory();
+      const decision = await evaluatePreTradeWithGemini(item.token, item.evaluation, memory);
+      const opened = caiEngine.commitPreTradeDecision(
+        item.token,
+        item.evaluation,
+        item.earlyUnlocked,
+        decision
+      );
+      if (opened) {
+        broadcast({ type: 'cai:called', payload: opened });
+      }
+      changed = true;
+    } finally {
+      preTradeInFlightMints.delete(mint);
+    }
+  }
+
+  if (changed) {
+    broadcast({ type: 'cai:updated', payload: caiEngine.getSnapshot() });
+  }
+}
+
+async function triggerCaiGeminiBrainLearning(): Promise<void> {
+  if (isCaiAiLearning || !hasGeminiApiKey()) return;
+  isCaiAiLearning = true;
+  try {
+    const pSnap = paperTrader.getSnapshot();
+    const res = await runGeminiBrainReflection(caiEngine.getSnapshot(), pSnap.positions);
+    caiEngine.applyGeminiBrainUpdate(res.ok ? res.patch : null, pSnap.positions, {
+      error: res.ok ? null : res.error,
+    });
+    lastAutoAiLearnMs = Date.now();
+    closedTradesSinceAiLearn = 0;
+  } finally {
+    isCaiAiLearning = false;
+  }
+}
+
 function syncCaiAndBroadcast(forceBroadcast = false): void {
-  const { newlyCalled, updated } = caiEngine.syncLiveTokensAndPositions(
-    tokenStore.values(),
-    paperTrader.getSnapshot().positions
-  );
+  const deferPreTradeGate =
+    hasGeminiApiKey() && caiEngine.getConfig().preTradeAiGate !== false;
+  const { newlyCalled, pendingPreTradeApprovals, updated } =
+    caiEngine.syncLiveTokensAndPositions(
+      tokenStore.values(),
+      paperTrader.getSnapshot().positions,
+      deferPreTradeGate
+    );
   for (const callEv of newlyCalled) {
     broadcast({ type: 'cai:called', payload: callEv });
   }
   if (forceBroadcast || updated || newlyCalled.length > 0) {
     broadcast({ type: 'cai:updated', payload: caiEngine.getSnapshot() });
+  }
+  if (pendingPreTradeApprovals.length > 0) {
+    void processPendingPreTradeApprovals(pendingPreTradeApprovals);
   }
 }
 
@@ -544,6 +622,16 @@ async function runPaperPollCycle(): Promise<void> {
             nextSnap.config.buyAmountSol,
             nextSnap.config.maxHoldHours
           );
+          closedTradesSinceAiLearn += 1;
+          if (
+            closedTradesSinceAiLearn >= 5 &&
+            Date.now() - lastAutoAiLearnMs >= AUTO_AI_LEARN_COOLDOWN_MS &&
+            hasGeminiApiKey()
+          ) {
+            void triggerCaiGeminiBrainLearning().then(() => {
+              syncCaiAndBroadcast(true);
+            });
+          }
         }
       }
 
@@ -2020,7 +2108,7 @@ async function startServer() {
     res.json(caiEngine.getSnapshot());
   });
 
-  app.post('/api/cai/retrain', (_req, res) => {
+  app.post('/api/cai/retrain', async (_req, res) => {
     const pSnap = paperTrader.getSnapshot();
     caiEngine.retrain(
       pSnap.positions,
@@ -2030,6 +2118,7 @@ async function startServer() {
       pSnap.config.buyAmountSol,
       pSnap.config.maxHoldHours
     );
+    await triggerCaiGeminiBrainLearning();
     syncCaiAndBroadcast(true);
     res.json({ ok: true, cai: caiEngine.getSnapshot() });
   });
@@ -2041,6 +2130,12 @@ async function startServer() {
       minScore: typeof body?.minScore === 'number' ? body.minScore : undefined,
       autoRetrainOnClose:
         typeof body?.autoRetrainOnClose === 'boolean' ? body.autoRetrainOnClose : undefined,
+      autoCalibrateOnRetrain:
+        typeof body?.autoCalibrateOnRetrain === 'boolean'
+          ? body.autoCalibrateOnRetrain
+          : undefined,
+      preTradeAiGate:
+        typeof body?.preTradeAiGate === 'boolean' ? body.preTradeAiGate : undefined,
     };
     const pSnap = paperTrader.getSnapshot();
     caiEngine.syncTradeParams({
@@ -2064,6 +2159,10 @@ async function startServer() {
     const cloudCalls = Array.isArray(body?.calls)
       ? (body.calls as import('./src/shared/types.ts').CaiCallEvent[])
       : [];
+    const cloudMemory =
+      body?.memory && typeof body.memory === 'object'
+        ? (body.memory as Partial<import('./src/shared/types.ts').CaiLongTermMemory>)
+        : null;
 
     const pSnap = paperTrader.getSnapshot();
     caiEngine.syncTradeParams({
@@ -2073,7 +2172,7 @@ async function startServer() {
       buyAmountSol: pSnap.config.buyAmountSol,
       maxHoldHours: pSnap.config.maxHoldHours,
     });
-    caiEngine.mergeFromCloud(cloudConfig, cloudCalls, pSnap.positions);
+    caiEngine.mergeFromCloud(cloudConfig, cloudCalls, pSnap.positions, cloudMemory);
     syncCaiAndBroadcast(true);
     res.json({ ok: true, cai: caiEngine.getSnapshot() });
   });

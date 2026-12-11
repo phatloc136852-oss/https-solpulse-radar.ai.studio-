@@ -115,6 +115,8 @@
         "entryLp": { "type": "number" },
         "entryHolders": { "type": "number" },
         "entryAgeMinutes": { "type": "number" },
+        "entryPriceChange5m": { "type": "number" },
+        "entryBuySellRatio": { "type": "number" },
         "gmgnKolCount": { "type": "number" },
         "gmgnSmartMoneyCount": { "type": "number" },
         "gmgnBundlerRate": { "type": "number" },
@@ -225,7 +227,7 @@
     },
     "CaiConfig": {
       "title": "CaiConfig",
-      "description": "Self-learning CAI module configuration (auto-enable, minScore threshold, auto-retrain).",
+      "description": "Self-learning CAI module configuration (auto-enable, minScore threshold, auto-retrain, auto-calibrate, pre-trade Gemini gate).",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -236,6 +238,8 @@
         "enabled": { "type": "boolean" },
         "minScore": { "type": "number" },
         "autoRetrainOnClose": { "type": "boolean" },
+        "autoCalibrateOnRetrain": { "type": "boolean" },
+        "preTradeAiGate": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "enabled", "minScore", "autoRetrainOnClose", "updatedAt"]
@@ -274,6 +278,8 @@
         "entryLp": { "type": "number" },
         "entryHolders": { "type": "number" },
         "entryAgeMinutes": { "type": "number" },
+        "entryPriceChange5m": { "type": "number" },
+        "entryBuySellRatio": { "type": "number" },
         "gmgnSmartMoneyCount": { "type": "number" },
         "gmgnKolCount": { "type": "number" },
         "gmgnBundlerRate": { "type": "number" },
@@ -328,6 +334,45 @@
         "updatedAt"
       ]
     },
+    "CaiBrainMemory": {
+      "title": "CaiBrainMemory",
+      "description": "Persistent long-term memory for CAI learned multipliers, AI trap rules, lessons, and pre-trade gate stats.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "modelVersion": { "type": "number" },
+        "trainedAt": { "type": "string", "maxLength": 64 },
+        "trainedTradesCount": { "type": "number" },
+        "regimeCutoffIso": { "type": "string", "maxLength": 64 },
+        "dimensionMultipliers": { "type": "object" },
+        "aiBlockedCombos": { "type": "array" },
+        "aiLessons": { "type": "array" },
+        "lastAutoCalibratedMinScore": { "type": "number" },
+        "lastBreakEvenWinPct": { "type": "number" },
+        "lastAiLearnAt": { "type": "string", "maxLength": 64 },
+        "lastAiLearnError": { "type": "string", "maxLength": 200 },
+        "preTradeGateStats": { "type": "object" },
+        "preTradeRejectLogs": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "modelVersion",
+        "trainedTradesCount",
+        "regimeCutoffIso",
+        "dimensionMultipliers",
+        "aiBlockedCombos",
+        "aiLessons",
+        "lastBreakEvenWinPct",
+        "preTradeGateStats",
+        "preTradeRejectLogs",
+        "updatedAt"
+      ]
+    },
     "ConnectionCheck": {
       "title": "ConnectionCheck",
       "description": "Startup Firestore connection check sentinel.",
@@ -361,6 +406,10 @@
     "/users/{userId}/caiConfig/{configId}": {
       "schema": { "$ref": "#/entities/CaiConfig" },
       "description": "Persisted CAI self-learning filter configuration."
+    },
+    "/users/{userId}/caiBrain/{brainId}": {
+      "schema": { "$ref": "#/entities/CaiBrainMemory" },
+      "description": "Persisted long-term CAI brain memory, Gemini lessons, multipliers, and pre-trade gate stats."
     },
     "/users/{userId}/caiCalls/{callId}": {
       "schema": { "$ref": "#/entities/CaiCallEvent" },

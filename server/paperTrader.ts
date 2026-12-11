@@ -259,6 +259,14 @@ export class PaperTradingEngine {
         : alert.mc;
     const nowIso = new Date().toISOString();
 
+    const entryBuySellRatio =
+      token &&
+      typeof token.buys24h === 'number' &&
+      typeof token.sells24h === 'number' &&
+      token.sells24h > 0
+        ? Number((token.buys24h / token.sells24h).toFixed(2))
+        : null;
+
     const pos: PaperTradePosition = {
       id: `pt-${alert.mint.slice(0, 6)}-${Date.now()}`,
       mint: alert.mint,
@@ -280,6 +288,8 @@ export class PaperTradingEngine {
       entryLp: token?.liveLp ?? null,
       entryHolders: token?.holders ?? alert.holders,
       entryAgeMinutes: token?.liveAgeMinutes ?? alert.ageMinutes,
+      entryPriceChange5m: token?.priceChange5m ?? null,
+      entryBuySellRatio,
       gmgnKolCount: token?.gmgnRenownedCount ?? null,
       gmgnSmartMoneyCount: token?.gmgnSmartDegenCount ?? null,
       gmgnBundlerRate: token?.gmgnBundlerRate ?? null,
