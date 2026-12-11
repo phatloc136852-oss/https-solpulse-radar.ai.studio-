@@ -19,6 +19,7 @@ import {
   hasGmgnApiKey,
 } from './server/gmgn.ts';
 import {
+  hasXSearchKey,
   loadHunterSources,
   normalizeTelegramSlug,
   runDexKeywordSource,
@@ -432,6 +433,14 @@ function ingestMarkdownLog(
   return { addedTokens, addedCalls, multiCallAlerts };
 }
 
+function getCaiReentryContextForToken(tok: MonitoredToken) {
+  return {
+    score: caiEngine.evaluateToken(tok).score,
+    minScore: caiEngine.getConfig().minScore,
+    modelReady: caiEngine.isModelReady(),
+  };
+}
+
 function reevaluateAllAndCheckAlerts(): void {
   syncSignalsAndClusters();
   let paperUpdated = false;
@@ -469,13 +478,19 @@ function reevaluateAllAndCheckAlerts(): void {
       if (alertsHistory.length > 100) alertsHistory.length = 100;
       broadcast({ type: 'alert:triggered', payload: alert });
       void dispatchExternalWebhook(alert);
-      if (paperTrader.onAlertTriggered(alert, updated)) {
+      if (paperTrader.onAlertTriggered(alert, updated, false, getCaiReentryContextForToken(updated))) {
         paperUpdated = true;
       }
     }
   }
 
-  if (paperTrader.reconcileActiveSignals(tokenStore.values(), alertsHistory) > 0) {
+  if (
+    paperTrader.reconcileActiveSignals(
+      tokenStore.values(),
+      alertsHistory,
+      getCaiReentryContextForToken
+    ) > 0
+  ) {
     paperUpdated = true;
   }
 
@@ -1305,7 +1320,7 @@ async function startServer() {
             alertsHistory.unshift(multiAlert);
             if (alertsHistory.length > 100) alertsHistory.length = 100;
             broadcast({ type: 'alert:triggered', payload: multiAlert });
-            if (paperTrader.onAlertTriggered(multiAlert, tok)) {
+            if (paperTrader.onAlertTriggered(multiAlert, tok, false, getCaiReentryContextForToken(tok))) {
               broadcast({ type: 'paper:updated', payload: paperTrader.getSnapshot() });
             }
             void dispatchExternalWebhook(multiAlert);
@@ -1385,7 +1400,7 @@ async function startServer() {
     return { addedKols, addedTokens, addedCalls, perSourceStats };
   }
 
-  async function runHunterCycle(): Promise<{
+  async function runHunterCycle(forceXSearch = false): Promise<{
     addedKols: number;
     addedTokens: number;
     addedCalls: number;
@@ -1401,11 +1416,20 @@ async function startServer() {
 
     try {
       const gmgnReady = hasGmgnApiKey();
+      const xSearchReady = hasXSearchKey();
       for (const src of hunterSources) {
         if (
           (src.kind === 'gmgn_smart_rank' || src.kind === 'gmgn_kol_feed') &&
           src.status === 'needs_key' &&
           gmgnReady
+        ) {
+          src.enabled = true;
+          src.status = 'active';
+          src.lastError = null;
+        } else if (
+          src.kind === 'x_search_api' &&
+          src.status === 'needs_key' &&
+          xSearchReady
         ) {
           src.enabled = true;
           src.status = 'active';
@@ -1438,7 +1462,7 @@ async function startServer() {
           } else if (src.kind === 'telegram_channel') {
             result = await runTelegramChannelSource(src.id, src.target);
           } else if (src.kind === 'x_search_api') {
-            result = await runXSearchApiSource(src.id, src.target);
+            result = await runXSearchApiSource(src.id, src.target, forceXSearch);
           }
 
           src.lastRunAt = nowIso;
@@ -1503,7 +1527,7 @@ async function startServer() {
   }
 
   app.post('/api/hunter/run', async (_req, res) => {
-    const summary = await runHunterCycle();
+    const summary = await runHunterCycle(true);
     res.json({ ok: true, ...summary, hunterSources });
   });
 
@@ -1593,9 +1617,9 @@ async function startServer() {
       res.status(404).json({ error: 'Không tìm thấy nguồn săn.' });
       return;
     }
-    if (src.kind === 'x_search_api' && !process.env.TWITTERAPI_IO_KEY && !process.env.X_BEARER_TOKEN) {
+    if (src.kind === 'x_search_api' && !hasXSearchKey()) {
       res.status(400).json({
-        error: 'Cần cấu hình X_BEARER_TOKEN hoặc TWITTERAPI_IO_KEY trong biến môi trường server.',
+        error: 'Cần cấu hình APIFY_API_TOKEN, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trong biến môi trường server.',
       });
       return;
     }

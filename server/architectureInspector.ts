@@ -257,7 +257,9 @@ export function buildSystemArchitectureSnapshot(
   const gmgnApiKeyConfigured = hasGmgnApiKey();
   const geminiApiKeyConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
   const xSearchApiConfigured = Boolean(
-    process.env.TWITTERAPI_IO_KEY?.trim() || process.env.X_BEARER_TOKEN?.trim()
+    process.env.APIFY_API_TOKEN?.trim() ||
+      process.env.TWITTERAPI_IO_KEY?.trim() ||
+      process.env.X_BEARER_TOKEN?.trim()
   );
 
   const trackedFiles = [
@@ -312,7 +314,7 @@ export function buildSystemArchitectureSnapshot(
         ? `các link /status/ hiện đã tải ${numericTweetHydrationPct}% (${engagementLoadedCount}/${tokensWithNumericTweetCount})`
         : 'hiện chưa có link /status/ nào';
     const xKeyHint = !xSearchApiConfigured
-      ? ' Có thể gắn TWITTERAPI_IO_KEY để săn trực tiếp bài đăng /status/ theo CA.'
+      ? ' Có thể gắn APIFY_API_TOKEN (hoặc TWITTERAPI_IO_KEY) để săn trực tiếp bài đăng /status/ theo CA.'
       : '';
     structuralRisks.push(
       `Cổng 5 đang có ${profileOnlyPendingCount}/${totalMonitored} CA chờ vì nguồn săn (GMGN / DexScreener) chỉ gắn link trang cá nhân X (x.com/handle) mà chưa có link bài đăng /status/<id> để FxTwitter/VxTwitter đọc tương tác (${statusReadPctText}).${xKeyHint}`

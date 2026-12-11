@@ -11,6 +11,12 @@ import type {
 import { DEFAULT_PAPER_TRADE_CONFIG } from '../src/shared/types.ts';
 import type { DexPair, GeckoOhlcvCandle } from './liveFetcher.ts';
 
+export interface CaiReentryContext {
+  score: number;
+  minScore: number;
+  modelReady: boolean;
+}
+
 interface PersistedPaperState {
   config: PaperTradeConfig;
   positions: PaperTradePosition[];
@@ -129,7 +135,10 @@ export class PaperTradingEngine {
   }
 
   private resetAtMs = 0;
-  private static readonly MINT_REENTRY_COOLDOWN_MS = 2 * 60 * 60_000;
+  private static readonly TP_REENTRY_COOLDOWN_MS = 60 * 60_000;
+  private static readonly SL_REENTRY_COOLDOWN_MS = 6 * 60 * 60_000;
+  private static readonly EARLY_UNLOCK_MIN_MS = 60 * 60_000;
+  private static readonly MAX_SL_PER_24H = 2;
 
   public getConfig(): PaperTradeConfig {
     return { ...this.config };
@@ -153,28 +162,88 @@ export class PaperTradingEngine {
     return this.positions.some((p) => p.mint === mint && p.status === 'open');
   }
 
-  public isMintInCooldown(mint: string): boolean {
+  public canReenterMint(
+    mint: string,
+    token?: MonitoredToken,
+    caiCtx?: CaiReentryContext | null
+  ): boolean {
+    if (this.hasOpenMint(mint)) return false;
+
     const now = Date.now();
-    return this.positions.some((p) => {
-      if (p.mint !== mint) return false;
-      if (p.status === 'open') return true;
-      const closedMs = p.closedAt ? Date.parse(p.closedAt) : 0;
-      return Number.isFinite(closedMs) && now - closedMs < PaperTradingEngine.MINT_REENTRY_COOLDOWN_MS;
-    });
+    const closedForMint = this.positions.filter((p) => p.mint === mint && p.status !== 'open');
+    if (closedForMint.length === 0) return true;
+
+    const slCount24h = closedForMint.filter((p) => {
+      if (p.status !== 'sl_hit') return false;
+      const closedMs = Date.parse(p.closedAt || p.openedAt) || 0;
+      return now - closedMs < 24 * 3_600_000;
+    }).length;
+    if (slCount24h >= PaperTradingEngine.MAX_SL_PER_24H) {
+      return false;
+    }
+
+    let latestClosed = closedForMint[0];
+    let latestClosedMs = Date.parse(latestClosed.closedAt || latestClosed.openedAt) || 0;
+    for (const p of closedForMint) {
+      const ms = Date.parse(p.closedAt || p.openedAt) || 0;
+      if (ms > latestClosedMs) {
+        latestClosedMs = ms;
+        latestClosed = p;
+      }
+    }
+
+    const elapsedMs = Math.max(0, now - latestClosedMs);
+    const wasProfit =
+      latestClosed.status === 'tp_hit' ||
+      (latestClosed.status === 'manual_closed' && latestClosed.netPnlSol > 0);
+
+    if (wasProfit) {
+      return elapsedMs >= PaperTradingEngine.TP_REENTRY_COOLDOWN_MS;
+    }
+
+    if (elapsedMs >= PaperTradingEngine.SL_REENTRY_COOLDOWN_MS) {
+      return true;
+    }
+
+    // Smart Early Unlock after SL: wait >= 60m AND require positive momentum + fresh signal/surge + strong CAI score
+    if (elapsedMs >= PaperTradingEngine.EARLY_UNLOCK_MIN_MS && token) {
+      const momentumOk = (token.priceChange5m ?? 0) > 0;
+      const hasFreshSignal =
+        token.calls.some((c) => (Date.parse(c.calledAt) || 0) > latestClosedMs) ||
+        (token.priceChange5m ?? 0) >= 2;
+      const caiOk =
+        !caiCtx?.modelReady || caiCtx.score >= Math.min(85, caiCtx.minScore + 6);
+      return momentumOk && hasFreshSignal && caiOk;
+    }
+
+    return false;
+  }
+
+  public isMintInCooldown(
+    mint: string,
+    token?: MonitoredToken,
+    caiCtx?: CaiReentryContext | null
+  ): boolean {
+    return !this.canReenterMint(mint, token, caiCtx);
   }
 
   public onAlertTriggered(
     alert: PushAlertEvent,
     token: MonitoredToken | undefined,
-    forceOpen = false
+    forceOpen = false,
+    caiCtx?: CaiReentryContext | null
   ): PaperTradePosition | null {
     if (!forceOpen && !this.config.enabled) return null;
     if (!forceOpen && this.config.triggerMode === 'five_gates' && alert.alertKind !== 'five_gates') {
       return null;
     }
 
-    // Never duplicate open positions; for auto triggers also respect 2h post-close cooldown
-    if (forceOpen ? this.hasOpenMint(alert.mint) : this.isMintInCooldown(alert.mint)) {
+    // Never duplicate open positions; auto triggers respect Smart Re-entry rules
+    if (
+      forceOpen
+        ? this.hasOpenMint(alert.mint)
+        : !this.canReenterMint(alert.mint, token, caiCtx)
+    ) {
       return null;
     }
 
@@ -235,7 +304,8 @@ export class PaperTradingEngine {
 
   public reconcileActiveSignals(
     tokens: Iterable<MonitoredToken>,
-    alerts: PushAlertEvent[]
+    alerts: PushAlertEvent[],
+    getCaiContext?: (token: MonitoredToken) => CaiReentryContext | null
   ): number {
     if (!this.config.enabled) return 0;
 
@@ -254,7 +324,8 @@ export class PaperTradingEngine {
         this.config.triggerMode === 'all_alerts' && tok.signal.isMultiCallAlert;
       if (!fiveGatesReady && !multiCallReady) continue;
       if (tok.priceUsd === null || tok.priceUsd <= 0) continue;
-      if (this.isMintInCooldown(tok.mint)) continue;
+      const caiCtx = getCaiContext ? getCaiContext(tok) : null;
+      if (!this.canReenterMint(tok.mint, tok, caiCtx)) continue;
 
       const existingAlert = alertByMint.get(tok.mint);
 
@@ -280,7 +351,7 @@ export class PaperTradingEngine {
           : 'Tự động khớp tín hiệu Multi-Call độc lập',
       };
 
-      if (this.onAlertTriggered(fallbackAlert, tok, false)) {
+      if (this.onAlertTriggered(fallbackAlert, tok, false, caiCtx)) {
         opened += 1;
       }
     }

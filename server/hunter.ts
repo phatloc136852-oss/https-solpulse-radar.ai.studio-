@@ -9,6 +9,17 @@ import {
 import { fetchDexScreenerBatch } from './liveFetcher.ts';
 
 const REQUEST_TIMEOUT_MS = 8000;
+const APIFY_TIMEOUT_MS = 45000;
+const APIFY_MIN_INTERVAL_MS = 3 * 60_000;
+let lastApifyRunMs = 0;
+
+export function hasXSearchKey(): boolean {
+  return Boolean(
+    process.env.APIFY_API_TOKEN?.trim() ||
+      process.env.TWITTERAPI_IO_KEY?.trim() ||
+      process.env.X_BEARER_TOKEN?.trim()
+  );
+}
 
 const RESERVED_X_HANDLES = new Set([
   'i',
@@ -51,7 +62,7 @@ export interface HuntedSignalCandidate {
 }
 
 export function getDefaultHunterSources(): KolHunterSource[] {
-  const hasXKey = Boolean(process.env.TWITTERAPI_IO_KEY || process.env.X_BEARER_TOKEN);
+  const hasXKey = hasXSearchKey();
   const hasGmgn = hasGmgnApiKey();
   const gmgnMissingMsg =
     'Chưa có GMGN_API_KEY trong file .env (thư mục gốc) hoặc biến môi trường server';
@@ -125,7 +136,7 @@ export function getDefaultHunterSources(): KolHunterSource[] {
     {
       id: 'builtin-x-search-api',
       kind: 'x_search_api',
-      label: 'X Search API (Từ khóa CA Solana)',
+      label: 'X Search API (Apify / X Scraper)',
       target: '("pump" OR "dexscreener.com/solana")',
       builtIn: true,
       enabled: hasXKey,
@@ -133,7 +144,7 @@ export function getDefaultHunterSources(): KolHunterSource[] {
       lastRunAt: null,
       lastError: hasXKey
         ? null
-        : 'Chưa cấu hình biến môi trường X_BEARER_TOKEN hoặc TWITTERAPI_IO_KEY trên server',
+        : 'Chưa cấu hình APIFY_API_TOKEN, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trên server',
       discoveredKolsCount: 0,
       discoveredCasCount: 0,
     },
@@ -148,10 +159,12 @@ export function loadHunterSources(persistPath: string): KolHunterSource[] {
     const parsed = JSON.parse(raw) as KolHunterSource[];
     if (!Array.isArray(parsed) || parsed.length === 0) return defaults;
 
-    const hasXKey = Boolean(process.env.TWITTERAPI_IO_KEY || process.env.X_BEARER_TOKEN);
+    const hasXKey = hasXSearchKey();
     const hasGmgn = hasGmgnApiKey();
     const gmgnMissingMsg =
       'Chưa có GMGN_API_KEY trong file .env (thư mục gốc) hoặc biến môi trường server';
+    const xMissingMsg =
+      'Chưa cấu hình APIFY_API_TOKEN, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trên server';
 
     const byId = new Map<string, KolHunterSource>();
     for (const d of defaults) byId.set(d.id, d);
@@ -177,13 +190,18 @@ export function loadHunterSources(persistPath: string): KolHunterSource[] {
             : gmgnMissingMsg,
         });
       } else if (item.id === 'builtin-x-search-api') {
+        const shouldAutoEnable =
+          hasXKey && (item.status === 'needs_key' ? true : item.enabled);
         byId.set(item.id, {
           ...item,
-          enabled: hasXKey ? item.enabled : false,
-          status: hasXKey ? (item.enabled ? 'active' : 'idle') : 'needs_key',
+          label: 'X Search API (Apify / X Scraper)',
+          enabled: shouldAutoEnable,
+          status: hasXKey ? (shouldAutoEnable ? 'active' : 'idle') : 'needs_key',
           lastError: hasXKey
-            ? item.lastError
-            : 'Chưa cấu hình biến môi trường X_BEARER_TOKEN hoặc TWITTERAPI_IO_KEY trên server',
+            ? item.status === 'needs_key'
+              ? null
+              : item.lastError
+            : xMissingMsg,
         });
       } else {
         byId.set(item.id, item);
@@ -211,10 +229,11 @@ export function saveHunterSources(persistPath: string, sources: KolHunterSource[
 
 async function fetchWithTimeout(
   url: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  timeoutMs = REQUEST_TIMEOUT_MS
 ): Promise<Response | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       ...init,
@@ -812,27 +831,283 @@ interface XApiV2Response {
   };
 }
 
+interface ApifyUrlEntity {
+  url?: string;
+  expanded_url?: string;
+  display_url?: string;
+}
+
+interface ApifyTweetItem {
+  id?: string;
+  id_str?: string;
+  url?: string;
+  twitterUrl?: string;
+  text?: string;
+  fullText?: string;
+  createdAt?: string;
+  likeCount?: number;
+  retweetCount?: number;
+  replyCount?: number;
+  viewCount?: number;
+  entities?: {
+    urls?: ApifyUrlEntity[];
+  };
+  extendedEntities?: {
+    urls?: ApifyUrlEntity[];
+  };
+  quoted_tweet?: {
+    text?: string;
+    entities?: {
+      urls?: ApifyUrlEntity[];
+    };
+  };
+  author?: {
+    userName?: string;
+    username?: string;
+    name?: string;
+    profilePicture?: string;
+    followers?: number;
+    following?: number;
+    isBlueVerified?: boolean;
+    isVerified?: boolean;
+    description?: string;
+    biography?: string;
+    createdAt?: string;
+    joined?: string;
+  };
+  username?: string;
+  userName?: string;
+  demo?: boolean;
+  noResults?: boolean;
+  error?: string | { message?: string };
+  message?: string;
+}
+
+function extractSolanaMintsFromText(text: string): string[] {
+  const found = new Set<string>();
+  const urlPatterns = [
+    /(?:dexscreener\.com\/solana|pump\.fun\/(?:coin\/)?|debot\.ai\/token\/solana|gmgn\.ai\/sol\/token|birdeye\.so\/token)\/([1-9A-HJ-NP-Za-km-z]{32,44})/gi,
+  ];
+  for (const re of urlPatterns) {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      if (m[1]) found.add(m[1]);
+    }
+  }
+  const rawMatches = text.match(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g) ?? [];
+  for (const cand of rawMatches) {
+    if (/[a-z]/.test(cand) && /[A-Z0-9]/.test(cand)) {
+      found.add(cand);
+    }
+  }
+  return Array.from(found);
+}
+
 export async function runXSearchApiSource(
   sourceId: string,
-  query: string
+  query: string,
+  force = false
 ): Promise<{
   candidates: HuntedSignalCandidate[];
   error: string | null;
   needsKey?: boolean;
 }> {
+  const apifyToken = process.env.APIFY_API_TOKEN?.trim();
   const twitterIoKey = process.env.TWITTERAPI_IO_KEY?.trim();
   const xBearer = process.env.X_BEARER_TOKEN?.trim();
 
-  if (!twitterIoKey && !xBearer) {
+  if (!apifyToken && !twitterIoKey && !xBearer) {
     return {
       candidates: [],
       needsKey: true,
-      error: 'Chưa cấu hình biến môi trường X_BEARER_TOKEN hoặc TWITTERAPI_IO_KEY trên server',
+      error: 'Chưa cấu hình APIFY_API_TOKEN, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trên server',
     };
   }
 
   const candidates: HuntedSignalCandidate[] = [];
   const seenKeys = new Set<string>();
+
+  if (apifyToken) {
+    const nowMs = Date.now();
+    if (!force && lastApifyRunMs > 0 && nowMs - lastApifyRunMs < APIFY_MIN_INTERVAL_MS) {
+      return { candidates: [], error: null };
+    }
+    lastApifyRunMs = nowMs;
+
+    const rawActorId =
+      process.env.APIFY_TWITTER_ACTOR_ID?.trim() ||
+      'kaitoeasyapi~twitter-x-data-tweet-scraper-pay-per-result-cheapest';
+    const actorId = rawActorId.replace(/\//g, '~');
+    const url = `https://api.apify.com/v2/actors/${encodeURIComponent(actorId)}/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}`;
+
+    const normalizedQuery = query
+      .replace(/-is:retweet\b/gi, '-filter:retweets')
+      .trim();
+    const searchTerms = Array.from(
+      new Set([
+        'dexscreener.com/solana -filter:retweets',
+        'pump.fun solana -filter:retweets',
+        '(solana OR pump) ("CA:" OR "ca ") -filter:retweets',
+        ...(normalizedQuery && normalizedQuery !== '("pump" OR "dexscreener.com/solana")'
+          ? [
+              normalizedQuery.includes('-filter:retweets')
+                ? normalizedQuery
+                : `${normalizedQuery} -filter:retweets`,
+            ]
+          : []),
+      ])
+    );
+
+    const requestBody = actorId.includes('apidojo')
+      ? {
+          searchTerms,
+          sort: 'Latest',
+          maxItems: 45,
+        }
+      : {
+          searchTerms,
+          queryType: 'Latest',
+          maxItems: 45,
+        };
+
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(requestBody),
+      },
+      APIFY_TIMEOUT_MS
+    );
+
+    if (res && res.ok) {
+      let items: ApifyTweetItem[] = [];
+      try {
+        const parsed = (await res.json()) as unknown;
+        if (Array.isArray(parsed)) {
+          items = parsed as ApifyTweetItem[];
+        }
+      } catch {
+        items = [];
+      }
+
+      let demoFlag = false;
+      let noResultsFlag = false;
+      let itemErrorMsg: string | null = null;
+      let validTweetCount = 0;
+
+      for (const tw of items) {
+        if (tw.demo) demoFlag = true;
+        if (tw.noResults) noResultsFlag = true;
+        if (!itemErrorMsg && (tw.error || tw.message)) {
+          itemErrorMsg =
+            typeof tw.error === 'string'
+              ? tw.error
+              : tw.error?.message || tw.message || null;
+        }
+
+        const text = tw.text || tw.fullText || '';
+        const rawUrl = tw.url || tw.twitterUrl || '';
+        const parsedFromUrl = rawUrl ? extractXHandleOrStatus(rawUrl) : null;
+        const handle =
+          tw.author?.userName ||
+          tw.author?.username ||
+          tw.username ||
+          tw.userName ||
+          parsedFromUrl?.handle;
+        const tweetId = tw.id || tw.id_str || parsedFromUrl?.tweetId;
+        if (!handle || !tweetId || RESERVED_X_HANDLES.has(handle.toLowerCase())) continue;
+
+        validTweetCount += 1;
+
+        const entityUrls = [
+          ...(tw.entities?.urls ?? []),
+          ...(tw.extendedEntities?.urls ?? []),
+          ...(tw.quoted_tweet?.entities?.urls ?? []),
+        ]
+          .flatMap((u) => [u.expanded_url, u.url, u.display_url])
+          .filter((v): v is string => Boolean(v));
+
+        const combinedText = [
+          text,
+          rawUrl,
+          tw.quoted_tweet?.text ?? '',
+          ...entityUrls,
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        const mints = extractSolanaMintsFromText(combinedText);
+        for (const mint of mints) {
+          const key = `${mint}:${handle.toLowerCase()}:${tweetId}`;
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+
+          candidates.push({
+            mint,
+            handle,
+            tweetId,
+            tweetUrl: `https://x.com/${handle}/status/${tweetId}`,
+            calledAt:
+              tw.createdAt && Number.isFinite(Date.parse(tw.createdAt))
+                ? new Date(Date.parse(tw.createdAt)).toISOString()
+                : new Date().toISOString(),
+            text,
+            discoveredVia: 'x_search_api',
+            sourceId,
+            likes: typeof tw.likeCount === 'number' ? tw.likeCount : 0,
+            retweets: typeof tw.retweetCount === 'number' ? tw.retweetCount : 0,
+            replies: typeof tw.replyCount === 'number' ? tw.replyCount : 0,
+            views: typeof tw.viewCount === 'number' ? tw.viewCount : null,
+            authorFollowers:
+              typeof tw.author?.followers === 'number' ? tw.author.followers : null,
+            authorFollowing:
+              typeof tw.author?.following === 'number' ? tw.author.following : null,
+            authorName: tw.author?.name ?? null,
+            authorAvatar: tw.author?.profilePicture ?? null,
+            authorVerified: Boolean(tw.author?.isBlueVerified ?? tw.author?.isVerified),
+            authorBio: tw.author?.biography ?? tw.author?.description ?? null,
+            authorJoined: tw.author?.joined ?? tw.author?.createdAt ?? null,
+          });
+        }
+      }
+
+      if (validTweetCount === 0 && (demoFlag || itemErrorMsg || noResultsFlag)) {
+        const reason = demoFlag
+          ? `Apify actor (${actorId}) chỉ chạy chế độ Demo hoặc bị giới hạn Free tier.`
+          : itemErrorMsg
+            ? `Apify actor trả về thông báo: ${itemErrorMsg.slice(0, 180)}`
+            : `Apify actor (${actorId}) trả về 0 tweet khớp query.`;
+        console.warn(`[Hunter] Apify returned 0 tweets: ${reason}`);
+        return { candidates: [], error: reason };
+      }
+
+      return { candidates, error: null };
+    }
+
+    let apifyErrDetail = '';
+    if (res) {
+      try {
+        const errBody = (await res.json()) as { error?: { message?: string } };
+        if (errBody?.error?.message) {
+          apifyErrDetail = ` (${errBody.error.message.slice(0, 160)})`;
+        }
+      } catch {
+        // ignore JSON parse failure
+      }
+    }
+    console.warn(`[Hunter] Apify HTTP ${res?.status ?? 'timeout'} on actor ${actorId}${apifyErrDetail}`);
+
+    if (!twitterIoKey && !xBearer) {
+      return {
+        candidates: [],
+        error: `Apify X Search trả về mã ${res?.status ?? 'timeout'}${apifyErrDetail}. Kiểm tra APIFY_API_TOKEN hoặc actor.`,
+      };
+    }
+  }
 
   if (twitterIoKey) {
     const url = `https://api.twitterapi.io/twitter/tweet/advanced_search?query=${encodeURIComponent(query)}&queryType=Latest`;
@@ -852,9 +1127,7 @@ export async function runXSearchApiSource(
       const text = tw.text || '';
       if (!handle || !tweetId) continue;
 
-      const mints = Array.from(new Set(text.match(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g) ?? [])).filter(
-        (m) => /[a-z]/.test(m) && /[A-Z0-9]/.test(m)
-      );
+      const mints = extractSolanaMintsFromText(text);
       for (const mint of mints) {
         const key = `${mint}:${handle.toLowerCase()}:${tweetId}`;
         if (seenKeys.has(key)) continue;
@@ -907,9 +1180,7 @@ export async function runXSearchApiSource(
   for (const tw of data.data ?? []) {
     const user = userMap.get(tw.author_id);
     if (!user?.username) continue;
-    const mints = Array.from(new Set(tw.text.match(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g) ?? [])).filter(
-      (m) => /[a-z]/.test(m) && /[A-Z0-9]/.test(m)
-    );
+    const mints = extractSolanaMintsFromText(tw.text);
     for (const mint of mints) {
       const key = `${mint}:${user.username.toLowerCase()}:${tw.id}`;
       if (seenKeys.has(key)) continue;

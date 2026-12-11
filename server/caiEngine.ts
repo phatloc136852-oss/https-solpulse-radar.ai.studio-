@@ -12,6 +12,7 @@ import type {
   DeepQuantForensics,
   MonitoredToken,
   PaperTradePosition,
+  PaperTradeStatus,
 } from '../src/shared/types.ts';
 import { DEFAULT_CAI_CONFIG } from '../src/shared/types.ts';
 import {
@@ -74,7 +75,10 @@ const SCORE_LOGIT_SCALE = 32;
 const MIN_TRAIN_TRADES = 3;
 const PRIOR_PSEUDO_COUNT = 6;
 const PRIOR_WIN_RATE = 0.35;
-const CALL_COOLDOWN_MS = 2 * 60 * 60_000;
+const TP_REENTRY_COOLDOWN_MS = 60 * 60_000;
+const SL_REENTRY_COOLDOWN_MS = 6 * 60 * 60_000;
+const EARLY_UNLOCK_MIN_MS = 60 * 60_000;
+const MAX_SL_PER_24H = 2;
 
 interface PersistedCaiState {
   config: CaiConfig;
@@ -230,6 +234,10 @@ export class CaiLearningEngine {
   private buyAmountSol = 1;
   private maxHoldHours = 24;
   private lastCheckedMsByCallId = new Map<string, number>();
+  private lastClosedInfoByMint = new Map<
+    string,
+    { closedAtMs: number; status: PaperTradeStatus; netPnlSol: number }
+  >();
   private dimensionStats = new Map<string, Map<string, BucketStats>>();
   private callerStats = new Map<string, BucketStats>();
   private comboStats = new Map<string, LearnedComboStat>();
@@ -366,6 +374,90 @@ export class CaiLearningEngine {
       if (c.outcomeStatus === 'open') mints.add(c.mint);
     }
     return Array.from(mints);
+  }
+
+  public isModelReady(): boolean {
+    return this.trainedTradesCount >= MIN_TRAIN_TRADES;
+  }
+
+  private recordCallClosed(callEv: CaiCallEvent, closedAtMs: number): void {
+    const prev = this.lastClosedInfoByMint.get(callEv.mint);
+    if (!prev || closedAtMs >= prev.closedAtMs) {
+      this.lastClosedInfoByMint.set(callEv.mint, {
+        closedAtMs,
+        status: callEv.outcomeStatus,
+        netPnlSol: callEv.netPnlSol,
+      });
+    }
+  }
+
+  private checkCallReentry(
+    tok: MonitoredToken,
+    evalScore: number,
+    nowMs: number
+  ): { allowed: boolean; earlyUnlocked: boolean } {
+    if (this.calls.some((c) => c.mint === tok.mint && c.outcomeStatus === 'open')) {
+      return { allowed: false, earlyUnlocked: false };
+    }
+
+    const closedForMint = this.calls.filter(
+      (c) => c.mint === tok.mint && c.outcomeStatus !== 'open'
+    );
+    if (closedForMint.length === 0) {
+      return { allowed: true, earlyUnlocked: false };
+    }
+
+    const slCount24h = closedForMint.filter((c) => {
+      if (c.outcomeStatus !== 'sl_hit') return false;
+      const ms = Date.parse(c.calledAt) || 0;
+      return nowMs - ms < 24 * 3_600_000;
+    }).length;
+    if (slCount24h >= MAX_SL_PER_24H) {
+      return { allowed: false, earlyUnlocked: false };
+    }
+
+    let latestClosed = closedForMint[0];
+    let latestCallMs = Date.parse(latestClosed.calledAt) || 0;
+    for (const c of closedForMint) {
+      const ms = Date.parse(c.calledAt) || 0;
+      if (ms > latestCallMs) {
+        latestCallMs = ms;
+        latestClosed = c;
+      }
+    }
+
+    const memClosed = this.lastClosedInfoByMint.get(tok.mint);
+    const closedAtMs =
+      memClosed && memClosed.closedAtMs >= latestCallMs ? memClosed.closedAtMs : latestCallMs;
+    const elapsedMs = Math.max(0, nowMs - closedAtMs);
+    const wasProfit =
+      latestClosed.outcomeStatus === 'tp_hit' ||
+      (latestClosed.outcomeStatus === 'manual_closed' && latestClosed.netPnlSol > 0);
+
+    if (wasProfit) {
+      return {
+        allowed: elapsedMs >= TP_REENTRY_COOLDOWN_MS,
+        earlyUnlocked: false,
+      };
+    }
+
+    if (elapsedMs >= SL_REENTRY_COOLDOWN_MS) {
+      return { allowed: true, earlyUnlocked: false };
+    }
+
+    // Smart Early Unlock after SL: >= 60m + positive momentum + fresh signal/surge + CAI score +6
+    if (elapsedMs >= EARLY_UNLOCK_MIN_MS) {
+      const highThreshold = Math.min(85, this.config.minScore + 6);
+      const momentumOk = (tok.priceChange5m ?? 0) > 0;
+      const hasFreshSignal =
+        tok.calls.some((c) => (Date.parse(c.calledAt) || 0) > closedAtMs) ||
+        (tok.priceChange5m ?? 0) >= 2;
+      if (evalScore >= highThreshold && momentumOk && hasFreshSignal) {
+        return { allowed: true, earlyUnlocked: true };
+      }
+    }
+
+    return { allowed: false, earlyUnlocked: false };
   }
 
   public retrain(
@@ -932,16 +1024,19 @@ export class CaiLearningEngine {
 
     if (rawPct >= this.takeProfitPct) {
       this.applyExactTpToCall(callEv);
+      this.recordCallClosed(callEv, nowMs);
       return { changed: true, closed: true };
     }
     if (rawPct <= -this.stopLossPct) {
       this.applyExactSlToCall(callEv);
+      this.recordCallClosed(callEv, nowMs);
       return { changed: true, closed: true };
     }
     const calledMs = Date.parse(callEv.calledAt) || nowMs;
     const ageHours = (nowMs - calledMs) / 3_600_000;
     if (ageHours >= this.maxHoldHours) {
       callEv.outcomeStatus = 'timeout';
+      this.recordCallClosed(callEv, nowMs);
       return { changed: true, closed: true };
     }
 
@@ -993,6 +1088,7 @@ export class CaiLearningEngine {
             } else {
               this.applyExactTpToCall(callEv);
             }
+            this.recordCallClosed(callEv, nowMs);
             this.lastCheckedMsByCallId.set(callEv.id, nowMs);
             handledByCandles = true;
             closedAny = true;
@@ -1000,6 +1096,7 @@ export class CaiLearningEngine {
             break;
           } else if (hitSl) {
             this.applyExactSlToCall(callEv);
+            this.recordCallClosed(callEv, nowMs);
             this.lastCheckedMsByCallId.set(callEv.id, nowMs);
             handledByCandles = true;
             closedAny = true;
@@ -1007,6 +1104,7 @@ export class CaiLearningEngine {
             break;
           } else if (hitTp) {
             this.applyExactTpToCall(callEv);
+            this.recordCallClosed(callEv, nowMs);
             this.lastCheckedMsByCallId.set(callEv.id, nowMs);
             handledByCandles = true;
             closedAny = true;
@@ -1022,6 +1120,7 @@ export class CaiLearningEngine {
             callEv.currentMc = Number((callEv.entryMc * (1 + closePct / 100)).toFixed(0));
             callEv.currentChangePct = closePct;
             callEv.netPnlSol = Number(((netPct / 100) * this.buyAmountSol).toFixed(4));
+            this.recordCallClosed(callEv, nowMs);
             this.lastCheckedMsByCallId.set(callEv.id, nowMs);
             handledByCandles = true;
             closedAny = true;
@@ -1092,13 +1191,12 @@ export class CaiLearningEngine {
         tok.priceUsd !== null &&
         tok.priceUsd > 0
       ) {
-        const recentSameMint = this.calls.find(
-          (c) =>
-            c.mint === tok.mint &&
-            (c.outcomeStatus === 'open' || nowMs - Date.parse(c.calledAt) < CALL_COOLDOWN_MS)
-        );
-        if (!recentSameMint) {
+        const reentry = this.checkCallReentry(tok, evalResult.score, nowMs);
+        if (reentry.allowed) {
           const initNetSol = Number(((-this.slippageFeePct / 100) * this.buyAmountSol).toFixed(4));
+          const reasons = reentry.earlyUnlocked
+            ? ['Phá băng sớm sau SL (hồi + điểm CAI cao)', ...evalResult.matchedReasons].slice(0, 10)
+            : evalResult.matchedReasons;
           const callEv: CaiCallEvent = {
             id: `cai-${tok.mint.slice(0, 6)}-${nowMs}`,
             mint: tok.mint,
@@ -1121,7 +1219,7 @@ export class CaiLearningEngine {
             gmgnBundlerRate: tok.gmgnBundlerRate ?? null,
             score: evalResult.score,
             winProbPct: evalResult.winProbPct,
-            matchedReasons: evalResult.matchedReasons,
+            matchedReasons: reasons,
             riskFlags: evalResult.riskFlags,
             currentPriceUsd: tok.priceUsd,
             currentMc: tok.liveMc ?? 0,
@@ -1262,6 +1360,7 @@ export class CaiLearningEngine {
     callEv.currentMc = exitMc;
     callEv.currentChangePct = roundedRawPct;
     callEv.netPnlSol = netSol;
+    this.recordCallClosed(callEv, Date.now());
     this.lastCheckedMsByCallId.delete(callEv.id);
     this.saveToDisk();
     return callEv;
@@ -1270,6 +1369,7 @@ export class CaiLearningEngine {
   public resetCalls(): CaiSnapshot {
     this.calls = [];
     this.lastCheckedMsByCallId.clear();
+    this.lastClosedInfoByMint.clear();
     this.saveToDisk();
     return this.getSnapshot();
   }
