@@ -51,6 +51,8 @@ import {
 import {
   formatAge,
   formatUsd,
+  getDebotAppUrl,
+  getDebotLinkProps,
   playAlertChime,
   triggerBrowserPush,
 } from './utils/format';
@@ -671,7 +673,7 @@ export default function App() {
       callerFollowers: 7886,
       interactions: 18,
       tweetUrl: 'https://x.com/Gutta_sol',
-      debotUrl: `https://app.debot.ai/token/solana/${tokens[0]?.mint || '5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump'}`,
+      debotUrl: `https://debot.ai/token/solana/${tokens[0]?.mint || '5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump'}`,
       dexUrl: `https://dexscreener.com/solana/${tokens[0]?.mint || '5rThazb6kbFztehvCtaminYPoVFf6eN9sQxHnZYwpump'}`,
       reason: 'Kiểm tra hệ thống thông báo đẩy real-time',
     };
@@ -1054,9 +1056,8 @@ export default function App() {
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs font-mono-tabular text-slate-300">
                 <a
-                  href={alert.debotUrl || `https://app.debot.ai/token/solana/${alert.mint}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  href={getDebotAppUrl(alert.mint)}
+                  {...getDebotLinkProps()}
                   className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-400 hover:text-emerald-300 underline decoration-dotted"
                   title="Mở CA trong app Debot.ai trên iPhone"
                 >
@@ -1073,9 +1074,8 @@ export default function App() {
               </p>
               <div className="mt-2.5 flex items-center gap-2.5 text-xs">
                 <a
-                  href={alert.debotUrl || `https://app.debot.ai/token/solana/${alert.mint}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  href={getDebotAppUrl(alert.mint)}
+                  {...getDebotLinkProps()}
                   className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-300 hover:bg-emerald-500/20 shadow-sm"
                   title="Mở trong app Debot.ai (iPhone)"
                 >

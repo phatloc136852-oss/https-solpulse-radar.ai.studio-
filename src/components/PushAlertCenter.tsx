@@ -1,7 +1,7 @@
 import { Bell, ExternalLink, Send, Volume2, VolumeX } from 'lucide-react';
 import { useState } from 'react';
 import type { PushAlertEvent } from '../shared/types';
-import { formatAge, formatTimeAgo, formatUsd } from '../utils/format';
+import { formatAge, formatTimeAgo, formatUsd, getDebotAppUrl, getDebotLinkProps } from '../utils/format';
 
 interface PushAlertCenterProps {
   alerts: PushAlertEvent[];
@@ -214,9 +214,8 @@ export function PushAlertCenter({
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono-tabular text-slate-300">
                     <a
-                      href={alert.debotUrl || `https://app.debot.ai/token/solana/${alert.mint}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      href={getDebotAppUrl(alert.mint)}
+                      {...getDebotLinkProps()}
                       className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-400 hover:text-emerald-300 underline decoration-dotted"
                       title="Mở CA trong app Debot.ai trên iPhone"
                     >
@@ -235,9 +234,8 @@ export function PushAlertCenter({
 
                 <div className="flex items-center gap-2 text-xs shrink-0">
                   <a
-                    href={alert.debotUrl || `https://app.debot.ai/token/solana/${alert.mint}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    href={getDebotAppUrl(alert.mint)}
+                    {...getDebotLinkProps()}
                     className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-300 hover:bg-emerald-500/20 shadow-sm"
                     title="Mở ngay trên app Debot.ai (iPhone)"
                   >

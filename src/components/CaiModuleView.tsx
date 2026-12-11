@@ -19,7 +19,7 @@ import type {
   ObserverAiAnalysis,
   PaperTradeStatus,
 } from '../shared/types';
-import { formatAge, formatPriceUsd, formatTimeAgo, formatUsd } from '../utils/format';
+import { formatAge, formatPriceUsd, formatTimeAgo, formatUsd, getDebotAppUrl, getDebotLinkProps } from '../utils/format';
 
 interface CaiModuleViewProps {
   snapshot: CaiSnapshot;
@@ -432,9 +432,8 @@ export function CaiModuleView({
 
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono-tabular text-slate-400">
                           <a
-                            href={c.debotUrl || `https://app.debot.ai/token/solana/${c.mint}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            href={getDebotAppUrl(c.mint)}
+                            {...getDebotLinkProps()}
                             onClick={(e) => e.stopPropagation()}
                             className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-400 hover:text-emerald-300 underline decoration-dotted"
                             title="Mở CA trong app Debot.ai trên iPhone"
@@ -467,9 +466,8 @@ export function CaiModuleView({
 
                       <div className="flex items-center gap-1.5 text-xs">
                         <a
-                          href={c.debotUrl || `https://app.debot.ai/token/solana/${c.mint}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                          href={getDebotAppUrl(c.mint)}
+                          {...getDebotLinkProps()}
                           className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-300 hover:bg-emerald-500/20 shadow-sm"
                           title="Mở token trong app Debot.ai (iPhone)"
                         >
@@ -577,9 +575,8 @@ export function CaiModuleView({
                             ${cand.symbol}
                           </button>
                           <a
-                            href={`https://app.debot.ai/token/solana/${cand.mint}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            href={getDebotAppUrl(cand.mint)}
+                            {...getDebotLinkProps()}
                             onClick={(e) => e.stopPropagation()}
                             className="inline-flex items-center gap-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/20"
                             title="Mở trong app Debot.ai trên iPhone"
@@ -590,9 +587,8 @@ export function CaiModuleView({
                         </div>
                         <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-400">
                           <a
-                            href={`https://app.debot.ai/token/solana/${cand.mint}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            href={getDebotAppUrl(cand.mint)}
+                            {...getDebotLinkProps()}
                             onClick={(e) => e.stopPropagation()}
                             className="font-mono text-slate-400 hover:text-emerald-300 underline decoration-dotted"
                             title="Mở CA trong app Debot.ai"

@@ -62,10 +62,10 @@ export function parseXCallMarkdown(markdown: string): ParsedCallLog {
       if (sub.startsWith('- **[') || sub.startsWith('## ')) break;
       const xMatch = sub.match(/bài X:\s*(https:\/\/x\.com\/[^\s]+)/i);
       if (xMatch) tweetUrl = xMatch[1].trim();
-      const debotMatch = sub.match(/token Debot:\s*(https:\/\/app\.debot\.ai\/token\/solana\/([A-Za-z0-9]+))/i);
+      const debotMatch = sub.match(/token Debot:\s*(https:\/\/(?:app\.)?debot\.ai\/token\/solana\/([A-Za-z0-9]+))/i);
       if (debotMatch) {
-        debotUrl = debotMatch[1].trim();
         mint = debotMatch[2].trim();
+        debotUrl = `https://debot.ai/token/solana/${mint}`;
       }
     }
 
@@ -134,7 +134,7 @@ export function parseXCallMarkdown(markdown: string): ParsedCallLog {
         name: symbol,
         imageUrl: null,
         dexUrl: `https://dexscreener.com/solana/${mint}`,
-        debotUrl: debotUrl || `https://app.debot.ai/token/solana/${mint}`,
+        debotUrl: debotUrl || `https://debot.ai/token/solana/${mint}`,
         dexId: null,
         priceUsd: null,
         priceChange5m: null,

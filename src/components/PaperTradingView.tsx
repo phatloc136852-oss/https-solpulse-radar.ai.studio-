@@ -16,7 +16,7 @@ import type {
   PaperTradeSnapshot,
   PaperTradeStatus,
 } from '../shared/types';
-import { formatAge, formatPriceUsd, formatTimeAgo, formatUsd, shortenMint } from '../utils/format';
+import { formatAge, formatPriceUsd, formatTimeAgo, formatUsd, getDebotAppUrl, getDebotLinkProps, shortenMint } from '../utils/format';
 
 interface PaperTradingViewProps {
   snapshot: PaperTradeSnapshot;
@@ -615,9 +615,8 @@ export function PaperTradingView({
                             </button>
                             <div className="mt-0.5 font-mono-tabular text-[11px] text-slate-500 flex items-center gap-1">
                               <a
-                                href={`https://app.debot.ai/token/solana/${pos.mint}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
+                                href={getDebotAppUrl(pos.mint)}
+                                {...getDebotLinkProps()}
                                 className="text-slate-400 hover:text-emerald-400 hover:underline inline-flex items-center gap-0.5"
                                 title="Mở CA trong app Debot.ai"
                               >
@@ -721,9 +720,8 @@ export function PaperTradingView({
                             </button>
                           )}
                           <a
-                            href={`https://app.debot.ai/token/solana/${pos.mint}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            href={getDebotAppUrl(pos.mint)}
+                            {...getDebotLinkProps()}
                             className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 transition-colors"
                             title="Mở CA trong app Debot.ai"
                           >

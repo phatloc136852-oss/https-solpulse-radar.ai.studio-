@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import type { FilterCriteria, KolProfile, MonitoredToken } from '../shared/types';
-import { formatAge, formatPriceUsd, formatTimeAgo, formatUsd } from '../utils/format';
+import { formatAge, formatPriceUsd, formatTimeAgo, formatUsd, getDebotAppUrl, getDebotLinkProps } from '../utils/format';
 
 interface TokenInspectorProps {
   token: MonitoredToken | null;
@@ -106,9 +106,8 @@ export function TokenInspector({
               </div>
               <div className="mt-0.5 flex items-center gap-2 text-xs font-mono-tabular text-slate-400">
                 <a
-                  href={token.debotUrl || `https://app.debot.ai/token/solana/${token.mint}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  href={getDebotAppUrl(token.mint)}
+                  {...getDebotLinkProps()}
                   className="truncate max-w-[260px] text-slate-300 hover:text-emerald-400 hover:underline transition-colors inline-flex items-center gap-1 font-medium"
                   title="Mở CA trong app Debot.ai"
                 >
@@ -142,9 +141,8 @@ export function TokenInspector({
           {/* Quick Action Links */}
           <div className="flex flex-wrap items-center gap-2.5">
             <a
-              href={token.debotUrl || `https://app.debot.ai/token/solana/${token.mint}`}
-              target="_blank"
-              rel="noopener noreferrer"
+              href={getDebotAppUrl(token.mint)}
+              {...getDebotLinkProps()}
               className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 transition-colors shadow-sm"
               title="Mở CA trong app Debot.ai trên iPhone"
             >

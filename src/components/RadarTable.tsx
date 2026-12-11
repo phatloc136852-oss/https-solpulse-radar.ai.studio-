@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { FilterCriteria, KolProfile, MonitoredToken, OverallStatus } from '../shared/types';
-import { formatAge, formatUsd, shortenMint } from '../utils/format';
+import { formatAge, formatUsd, getDebotAppUrl, getDebotLinkProps, shortenMint } from '../utils/format';
 
 interface RadarTableProps {
   tokens: MonitoredToken[];
@@ -359,9 +359,8 @@ export function RadarTable({
 
                             <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 font-mono-tabular">
                               <a
-                                href={token.debotUrl || `https://app.debot.ai/token/solana/${token.mint}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
+                                href={getDebotAppUrl(token.mint)}
+                                {...getDebotLinkProps()}
                                 onClick={(e) => e.stopPropagation()}
                                 className="text-slate-400 hover:text-emerald-400 hover:underline transition-colors inline-flex items-center gap-0.5 font-medium"
                                 title="Mở CA trong app Debot.ai"
@@ -565,9 +564,8 @@ export function RadarTable({
                           onClick={(e) => e.stopPropagation()}
                         >
                           <a
-                            href={token.debotUrl || `https://app.debot.ai/token/solana/${token.mint}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            href={getDebotAppUrl(token.mint)}
+                            {...getDebotLinkProps()}
                             className="inline-flex items-center gap-0.5 font-semibold text-emerald-400 hover:text-emerald-300 transition-colors"
                             title="Mở CA trong app Debot.ai"
                           >

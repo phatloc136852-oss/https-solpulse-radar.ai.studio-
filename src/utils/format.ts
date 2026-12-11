@@ -34,6 +34,29 @@ export function shortenMint(mint: string): string {
   return `${mint.slice(0, 4)}…${mint.slice(-4)}`;
 }
 
+export function getDebotAppUrl(mint: string): string {
+  return `https://debot.ai/token/solana/${mint}`;
+}
+
+export function getDebotLinkProps(): { target?: '_blank'; rel?: 'noopener noreferrer' } {
+  if (typeof window === 'undefined') {
+    return { target: '_blank', rel: 'noopener noreferrer' };
+  }
+  let inIframe = false;
+  try {
+    inIframe = window.self !== window.top;
+  } catch {
+    inIframe = true;
+  }
+  const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '');
+  // On mobile Safari/Chrome/PWA outside iframes, omitting target="_blank" allows
+  // iOS Universal Links (https://debot.ai/token/solana/...) to launch the installed DeBot app directly.
+  if (isMobile && !inIframe) {
+    return {};
+  }
+  return { target: '_blank', rel: 'noopener noreferrer' };
+}
+
 export function playAlertChime(): void {
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
