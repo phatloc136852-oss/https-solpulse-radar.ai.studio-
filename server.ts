@@ -17,6 +17,7 @@ import {
   fetchGmgnTokenInfoCached,
   getGmgnCachedSnapshot,
   hasGmgnApiKey,
+  isGmgnInCooldown,
 } from './server/gmgn.ts';
 import {
   hasXSearchKey,
@@ -30,6 +31,7 @@ import {
   runTelegramChannelSource,
   runXSearchApiSource,
   saveHunterSources,
+  type Gate5SniperTarget,
   type HuntedSignalCandidate,
 } from './server/hunter.ts';
 import {
@@ -625,7 +627,7 @@ async function runLiveScanCycle(): Promise<void> {
     }
 
     // 4. Hydrate live holder counts & X post engagement concurrently
-    let gmgnInfoLookupsLeft = hasGmgnApiKey() ? 2 : 0;
+    let gmgnInfoLookupsLeft = hasGmgnApiKey() && !isGmgnInCooldown() ? 1 : 0;
     const toHydrate = Array.from(hydrateSet.values());
     for (let i = 0; i < toHydrate.length; i += 5) {
       const slice = toHydrate.slice(i, i + 5);
@@ -636,7 +638,9 @@ async function runLiveScanCycle(): Promise<void> {
           if (cachedGmgn) {
             Object.assign(tok, applyGmgnSnapshotToToken(tok, cachedGmgn));
           } else if (
+            isPriority &&
             gmgnInfoLookupsLeft > 0 &&
+            !isGmgnInCooldown() &&
             (tok.holders === null || tok.gmgnSmartDegenCount == null)
           ) {
             gmgnInfoLookupsLeft -= 1;
@@ -1254,6 +1258,10 @@ async function startServer() {
       );
 
       if (!alreadyHasCall) {
+        if (cand.tweetId) {
+          const placeholderId = `profile-${cand.handle.toLowerCase()}`;
+          tok.calls = tok.calls.filter((c) => c.tweetId !== placeholderId);
+        }
         const hasMetrics = typeof cand.likes === 'number' || typeof cand.views === 'number';
         const likes = cand.likes ?? 0;
         const retweets = cand.retweets ?? 0;
@@ -1441,6 +1449,41 @@ async function startServer() {
       const allCandidates: HuntedSignalCandidate[] = [];
       const nowIso = new Date().toISOString();
 
+      const gate5SniperTargets: Gate5SniperTarget[] = Array.from(tokenStore.values())
+        .filter(
+          (t) =>
+            t.gates.mcPass === true &&
+            t.gates.agePass === true &&
+            t.gates.holdersPass === true &&
+            t.gates.nonBotPass === true &&
+            t.gates.engagementPass === null &&
+            !t.calls.some((c) => /^\d+$/.test(c.tweetId))
+        )
+        .sort((a, b) => {
+          const aScore =
+            (a.gmgnSmartDegenCount ?? 0) * 10 +
+            (a.gmgnRenownedCount ?? 0) * 15 +
+            a.uniqueCallerCount * 5;
+          const bScore =
+            (b.gmgnSmartDegenCount ?? 0) * 10 +
+            (b.gmgnRenownedCount ?? 0) * 15 +
+            b.uniqueCallerCount * 5;
+          if (bScore !== aScore) return bScore - aScore;
+          return (b.pairCreatedAt ?? 0) - (a.pairCreatedAt ?? 0);
+        })
+        .slice(0, 8)
+        .map((t) => ({
+          mint: t.mint,
+          symbol: t.symbol,
+          handles: Array.from(
+            new Set(
+              t.calls
+                .map((c) => c.handle)
+                .filter((h) => kolStore.get(h)?.verdict !== 'bot')
+            )
+          ),
+        }));
+
       await Promise.all(
         enabledSources.map(async (src) => {
           let result: {
@@ -1463,7 +1506,12 @@ async function startServer() {
           } else if (src.kind === 'telegram_channel') {
             result = await runTelegramChannelSource(src.id, src.target);
           } else if (src.kind === 'x_search_api') {
-            result = await runXSearchApiSource(src.id, src.target, forceXSearch);
+            result = await runXSearchApiSource(
+              src.id,
+              src.target,
+              forceXSearch,
+              gate5SniperTargets
+            );
           }
 
           if (!result.skipped) {

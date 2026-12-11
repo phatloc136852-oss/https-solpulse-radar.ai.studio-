@@ -14,11 +14,15 @@ try {
 
 const GMGN_HOST = 'https://openapi.gmgn.ai';
 const REQUEST_TIMEOUT_MS = 9000;
-const MIN_GAP_MS = 1350;
-const CACHE_TTL_MS = 5 * 60_000;
+const MIN_GAP_MS = 2200;
+const CACHE_TTL_MS = 8 * 60_000;
+const RANK_MIN_INTERVAL_MS = 2 * 60_000;
+const CALLOUT_MIN_INTERVAL_MS = 2 * 60_000;
 
 let cooldownUntilMs = 0;
 let lastRequestAtMs = 0;
+let lastRankFetchAtMs = 0;
+let lastCalloutFetchAtMs = 0;
 let queueTail: Promise<void> = Promise.resolve();
 let rankRotationCursor = 0;
 
@@ -76,6 +80,10 @@ function getGmgnKeyFromEnv(): string | undefined {
 
 export function hasGmgnApiKey(): boolean {
   return Boolean(getGmgnKeyFromEnv());
+}
+
+export function isGmgnInCooldown(): boolean {
+  return Date.now() < cooldownUntilMs;
 }
 
 export function getGmgnCachedSnapshot(mint: string): GmgnTokenSnapshot | null {
@@ -221,11 +229,13 @@ async function callGmgnOpenApi<T>(
 
         if (res.status === 429 || payload?.code === 429) {
           const resetHeader = res.headers.get('X-RateLimit-Reset');
+          const parsedHeaderSec = resetHeader ? Number.parseInt(resetHeader, 10) : NaN;
           const resetSec =
-            (typeof payload?.reset_at === 'number' ? payload.reset_at : null) ??
-            (resetHeader ? Number.parseInt(resetHeader, 10) : null) ??
-            Math.floor(Date.now() / 1000) + 15;
-          cooldownUntilMs = Math.max(cooldownUntilMs, (resetSec + 2) * 1000);
+            (typeof payload?.reset_at === 'number' && payload.reset_at > 0 ? payload.reset_at : null) ??
+            (Number.isFinite(parsedHeaderSec) && parsedHeaderSec > 0 ? parsedHeaderSec : null) ??
+            Math.floor(Date.now() / 1000) + 45;
+          const minBackoffMs = Date.now() + 30_000;
+          cooldownUntilMs = Math.max(cooldownUntilMs, minBackoffMs, (resetSec + 3) * 1000);
           const waitSec = Math.max(1, Math.ceil((cooldownUntilMs - Date.now()) / 1000));
           return {
             ok: false,
@@ -309,7 +319,17 @@ export async function fetchGmgnSolanaRank(criteria: FilterCriteria): Promise<{
   snapshots: GmgnTokenSnapshot[];
   error: string | null;
   needsKey?: boolean;
+  skipped?: boolean;
 }> {
+  const nowCheckMs = Date.now();
+  if (lastRankFetchAtMs > 0 && nowCheckMs - lastRankFetchAtMs < RANK_MIN_INTERVAL_MS) {
+    return { snapshots: [], error: null, skipped: true };
+  }
+  if (nowCheckMs < cooldownUntilMs) {
+    return { snapshots: [], error: null, skipped: true };
+  }
+  lastRankFetchAtMs = nowCheckMs;
+
   const modes: Array<{ interval: string; orderby: string }> = [
     { interval: '1h', orderby: 'renowned_count' },
     { interval: '5m', orderby: 'smart_degen_count' },
@@ -425,7 +445,17 @@ export async function fetchGmgnCalloutGlobal(): Promise<{
   entries: GmgnCalloutEntry[];
   error: string | null;
   needsKey?: boolean;
+  skipped?: boolean;
 }> {
+  const nowCheckMs = Date.now();
+  if (lastCalloutFetchAtMs > 0 && nowCheckMs - lastCalloutFetchAtMs < CALLOUT_MIN_INTERVAL_MS) {
+    return { entries: [], error: null, skipped: true };
+  }
+  if (nowCheckMs < cooldownUntilMs) {
+    return { entries: [], error: null, skipped: true };
+  }
+  lastCalloutFetchAtMs = nowCheckMs;
+
   const res = await callGmgnOpenApi<GmgnCalloutGlobalPayload>(
     'POST',
     '/v1/callout/global',

@@ -23,6 +23,7 @@ const APIFY_DAILY_TWEET_BUDGET = Math.max(
   Number(process.env.APIFY_DAILY_TWEET_BUDGET) || 950
 );
 const APIFY_MANUAL_GUARD_MS = 90_000;
+const APIFY_SNIPER_COOLDOWN_MS = 6 * 60 * 60_000;
 const APIFY_BUDGET_PATH = path.resolve(process.cwd(), '.data', 'apify_budget.json');
 
 interface ApifyBudgetState {
@@ -30,14 +31,33 @@ interface ApifyBudgetState {
   tweetsUsed: number;
   lastRunMs: number;
   queryCursor: number;
+  snipedMints: Record<string, number>;
+}
+
+export interface Gate5SniperTarget {
+  mint: string;
+  symbol: string;
+  handles: string[];
 }
 
 function getUtcDayKey(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function pruneSnipedMints(raw: Record<string, number> | undefined, nowMs: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [mint, ts] of Object.entries(raw)) {
+    if (typeof ts === 'number' && nowMs - ts < APIFY_SNIPER_COOLDOWN_MS) {
+      out[mint] = ts;
+    }
+  }
+  return out;
+}
+
 function loadApifyBudgetState(): ApifyBudgetState {
   const today = getUtcDayKey();
+  const nowMs = Date.now();
   try {
     if (fs.existsSync(APIFY_BUDGET_PATH)) {
       const parsed = JSON.parse(fs.readFileSync(APIFY_BUDGET_PATH, 'utf8')) as Partial<ApifyBudgetState>;
@@ -47,18 +67,20 @@ function loadApifyBudgetState(): ApifyBudgetState {
         tweetsUsed: sameDay && typeof parsed.tweetsUsed === 'number' ? parsed.tweetsUsed : 0,
         lastRunMs: typeof parsed.lastRunMs === 'number' ? parsed.lastRunMs : 0,
         queryCursor: typeof parsed.queryCursor === 'number' ? parsed.queryCursor : 0,
+        snipedMints: pruneSnipedMints(parsed.snipedMints, nowMs),
       };
     }
   } catch {
     // fallback below
   }
-  return { dayKey: today, tweetsUsed: 0, lastRunMs: 0, queryCursor: 0 };
+  return { dayKey: today, tweetsUsed: 0, lastRunMs: 0, queryCursor: 0, snipedMints: {} };
 }
 
 function saveApifyBudgetState(state: ApifyBudgetState): void {
   try {
     const dir = path.dirname(APIFY_BUDGET_PATH);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    state.snipedMints = pruneSnipedMints(state.snipedMints, Date.now());
     const tmp = `${APIFY_BUDGET_PATH}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
     fs.renameSync(tmp, APIFY_BUDGET_PATH);
@@ -376,8 +398,12 @@ export async function runGmgnRankHunterSource(
   candidates: HuntedSignalCandidate[];
   error: string | null;
   needsKey?: boolean;
+  skipped?: boolean;
 }> {
   const rankRes = await fetchGmgnSolanaRank(criteria);
+  if (rankRes.skipped) {
+    return { candidates: [], error: null, skipped: true };
+  }
   if (rankRes.needsKey || rankRes.error) {
     return { candidates: [], error: rankRes.error, needsKey: rankRes.needsKey };
   }
@@ -421,8 +447,12 @@ export async function runGmgnCalloutHunterSource(
   candidates: HuntedSignalCandidate[];
   error: string | null;
   needsKey?: boolean;
+  skipped?: boolean;
 }> {
   const calloutRes = await fetchGmgnCalloutGlobal();
+  if (calloutRes.skipped) {
+    return { candidates: [], error: null, skipped: true };
+  }
   if (calloutRes.needsKey || calloutRes.error) {
     return { candidates: [], error: calloutRes.error, needsKey: calloutRes.needsKey };
   }
@@ -962,7 +992,8 @@ function extractSolanaMintsFromText(text: string): string[] {
 export async function runXSearchApiSource(
   sourceId: string,
   query: string,
-  force = false
+  force = false,
+  sniperTargets: Gate5SniperTarget[] = []
 ): Promise<{
   candidates: HuntedSignalCandidate[];
   error: string | null;
@@ -993,6 +1024,7 @@ export async function runXSearchApiSource(
         tweetsUsed: 0,
         lastRunMs: apifyBudgetState.lastRunMs,
         queryCursor: apifyBudgetState.queryCursor,
+        snipedMints: pruneSnipedMints(apifyBudgetState.snipedMints, nowMs),
       };
       saveApifyBudgetState(apifyBudgetState);
     }
@@ -1022,23 +1054,51 @@ export async function runXSearchApiSource(
       .replace(/-is:retweet\b/gi, '-filter:retweets')
       .trim();
 
-    const rotatingQueries = [
-      '"dexscreener.com/solana" -filter:retweets',
-      '"pump.fun" solana -filter:retweets',
-      '"gmgn.ai/sol" OR "birdeye.so/token" OR ("pump" "solana" "CA:") -filter:retweets',
-    ];
-    if (
-      normalizedQuery &&
-      normalizedQuery !== '("pump" OR "dexscreener.com/solana")'
-    ) {
-      rotatingQueries.unshift(
-        normalizedQuery.includes('-filter:retweets')
-          ? normalizedQuery
-          : `${normalizedQuery} -filter:retweets`
-      );
+    const eligibleSniper = sniperTargets.filter(
+      (t) => nowMs - (apifyBudgetState.snipedMints[t.mint] || 0) >= APIFY_SNIPER_COOLDOWN_MS
+    );
+    const sniperBatch = eligibleSniper.slice(0, 3);
+    const useSniperMode =
+      sniperBatch.length > 0 &&
+      (apifyBudgetState.queryCursor % 2 === 0 || sniperBatch.length >= 2);
+
+    let chosenQuery = '';
+    if (useSniperMode) {
+      const sniperTerms: string[] = [];
+      for (const target of sniperBatch) {
+        apifyBudgetState.snipedMints[target.mint] = nowMs;
+        sniperTerms.push(target.mint);
+        const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
+        const primaryHandle = target.handles.find((h) => /^[A-Za-z0-9_]{1,30}$/.test(h));
+        if (primaryHandle && cleanSym.length >= 2) {
+          sniperTerms.push(`(from:${primaryHandle} (${cleanSym} OR solana OR pump))`);
+        }
+      }
+      const joined = sniperTerms.join(' OR ');
+      chosenQuery =
+        joined.length <= 420
+          ? `(${joined}) -filter:retweets`
+          : `(${sniperBatch.map((t) => t.mint).join(' OR ')}) -filter:retweets`;
+    } else {
+      const rotatingQueries = [
+        '"dexscreener.com/solana" -filter:retweets',
+        '"pump.fun" solana -filter:retweets',
+        '"gmgn.ai/sol" OR "birdeye.so/token" OR ("pump" "solana" "CA:") -filter:retweets',
+      ];
+      if (
+        normalizedQuery &&
+        normalizedQuery !== '("pump" OR "dexscreener.com/solana")'
+      ) {
+        rotatingQueries.unshift(
+          normalizedQuery.includes('-filter:retweets')
+            ? normalizedQuery
+            : `${normalizedQuery} -filter:retweets`
+        );
+      }
+      chosenQuery =
+        rotatingQueries[apifyBudgetState.queryCursor % rotatingQueries.length];
     }
-    const chosenQuery =
-      rotatingQueries[apifyBudgetState.queryCursor % rotatingQueries.length];
+
     apifyBudgetState.lastRunMs = nowMs;
     apifyBudgetState.queryCursor = (apifyBudgetState.queryCursor + 1) % 1000;
     saveApifyBudgetState(apifyBudgetState);
@@ -1127,8 +1187,30 @@ export async function runXSearchApiSource(
           .filter(Boolean)
           .join(' ');
 
-        const mints = extractSolanaMintsFromText(combinedText);
-        for (const mint of mints) {
+        const tweetCreatedMs =
+          tw.createdAt && Number.isFinite(Date.parse(tw.createdAt))
+            ? Date.parse(tw.createdAt)
+            : nowMs;
+        const isRecentTweet = nowMs - tweetCreatedMs <= 48 * 60 * 60_000;
+
+        const mintSet = new Set(extractSolanaMintsFromText(combinedText));
+        if (isRecentTweet && sniperBatch.length > 0) {
+          const lowerHandle = handle.toLowerCase();
+          for (const target of sniperBatch) {
+            const handleMatches = target.handles.some((h) => h.toLowerCase() === lowerHandle);
+            if (!handleMatches) continue;
+            const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '');
+            if (cleanSym.length >= 2) {
+              const escaped = cleanSym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              const symRegex = new RegExp(`(?:\\$|\\b)${escaped}\\b`, 'i');
+              if (symRegex.test(combinedText)) {
+                mintSet.add(target.mint);
+              }
+            }
+          }
+        }
+
+        for (const mint of mintSet) {
           const key = `${mint}:${handle.toLowerCase()}:${tweetId}`;
           if (seenKeys.has(key)) continue;
           seenKeys.add(key);
@@ -1138,10 +1220,7 @@ export async function runXSearchApiSource(
             handle,
             tweetId,
             tweetUrl: `https://x.com/${handle}/status/${tweetId}`,
-            calledAt:
-              tw.createdAt && Number.isFinite(Date.parse(tw.createdAt))
-                ? new Date(Date.parse(tw.createdAt)).toISOString()
-                : new Date().toISOString(),
+            calledAt: new Date(tweetCreatedMs).toISOString(),
             text,
             discoveredVia: 'x_search_api',
             sourceId,
