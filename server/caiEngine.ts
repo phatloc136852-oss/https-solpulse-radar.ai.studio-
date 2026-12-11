@@ -21,6 +21,7 @@ import {
   extractComboTags,
   type LearnedComboStat,
 } from './forensics.ts';
+import type { DexPair, GeckoOhlcvCandle } from './liveFetcher.ts';
 
 interface FeatureVector {
   mcBucket: string | null;
@@ -69,11 +70,11 @@ const RELIABILITY_K = 6;
 const TIME_DECAY_HALF_LIFE_DAYS = 14;
 const MIN_TIME_WEIGHT = 0.15;
 const NB_CORRELATION_DAMPING = 0.45;
-const SCORE_LOGIT_SCALE = 22;
+const SCORE_LOGIT_SCALE = 32;
+const MIN_TRAIN_TRADES = 3;
 const PRIOR_PSEUDO_COUNT = 6;
 const PRIOR_WIN_RATE = 0.35;
 const CALL_COOLDOWN_MS = 2 * 60 * 60_000;
-const POS_MATCH_WINDOW_MS = 20 * 60_000;
 
 interface PersistedCaiState {
   config: CaiConfig;
@@ -225,6 +226,10 @@ export class CaiLearningEngine {
   private weightedTotalSl = 0;
   private stopLossPct = 10;
   private takeProfitPct = 20;
+  private slippageFeePct = 0;
+  private buyAmountSol = 1;
+  private maxHoldHours = 24;
+  private lastCheckedMsByCallId = new Map<string, number>();
   private dimensionStats = new Map<string, Map<string, BucketStats>>();
   private callerStats = new Map<string, BucketStats>();
   private comboStats = new Map<string, LearnedComboStat>();
@@ -260,9 +265,19 @@ export class CaiLearningEngine {
         this.config = this.sanitizeConfig(parsed.config, this.config);
       }
       if (Array.isArray(parsed.calls)) {
-        this.calls = parsed.calls.filter(
-          (c): c is CaiCallEvent => Boolean(c && typeof c.id === 'string' && typeof c.mint === 'string')
-        );
+        this.calls = parsed.calls
+          .filter(
+            (c): c is CaiCallEvent => Boolean(c && typeof c.id === 'string' && typeof c.mint === 'string')
+          )
+          .map((c) => ({
+            ...c,
+            debotUrl: `https://debot.ai/token/solana/${c.mint}`,
+          }));
+        for (const c of this.calls) {
+          if (c.outcomeStatus === 'open') {
+            this.lastCheckedMsByCallId.set(c.id, Date.parse(c.calledAt) || Date.now());
+          }
+        }
       }
     } catch {
       // Ignore corrupt file and start clean
@@ -321,14 +336,54 @@ export class CaiLearningEngine {
     return this.getSnapshot();
   }
 
+  public syncTradeParams(params: {
+    stopLossPct?: number;
+    takeProfitPct?: number;
+    slippageFeePct?: number;
+    buyAmountSol?: number;
+    maxHoldHours?: number;
+  }): void {
+    if (typeof params.stopLossPct === 'number' && Number.isFinite(params.stopLossPct) && params.stopLossPct > 0) {
+      this.stopLossPct = params.stopLossPct;
+    }
+    if (typeof params.takeProfitPct === 'number' && Number.isFinite(params.takeProfitPct) && params.takeProfitPct > 0) {
+      this.takeProfitPct = params.takeProfitPct;
+    }
+    if (typeof params.slippageFeePct === 'number' && Number.isFinite(params.slippageFeePct) && params.slippageFeePct >= 0) {
+      this.slippageFeePct = params.slippageFeePct;
+    }
+    if (typeof params.buyAmountSol === 'number' && Number.isFinite(params.buyAmountSol) && params.buyAmountSol > 0) {
+      this.buyAmountSol = params.buyAmountSol;
+    }
+    if (typeof params.maxHoldHours === 'number' && Number.isFinite(params.maxHoldHours) && params.maxHoldHours > 0) {
+      this.maxHoldHours = params.maxHoldHours;
+    }
+  }
+
+  public getOpenMints(): string[] {
+    const mints = new Set<string>();
+    for (const c of this.calls) {
+      if (c.outcomeStatus === 'open') mints.add(c.mint);
+    }
+    return Array.from(mints);
+  }
+
   public retrain(
     positions: PaperTradePosition[],
     stopLossPct = 10,
-    takeProfitPct = 20
+    takeProfitPct = 20,
+    slippageFeePct = this.slippageFeePct,
+    buyAmountSol = this.buyAmountSol,
+    maxHoldHours = this.maxHoldHours
   ): CaiSnapshot {
     const nowMs = Date.now();
-    this.stopLossPct = Number.isFinite(stopLossPct) && stopLossPct > 0 ? stopLossPct : 10;
-    this.takeProfitPct = Number.isFinite(takeProfitPct) && takeProfitPct > 0 ? takeProfitPct : 20;
+    this.syncTradeParams({
+      stopLossPct,
+      takeProfitPct,
+      slippageFeePct,
+      buyAmountSol,
+      maxHoldHours,
+    });
 
     const decided = positions.filter((p) => p.status === 'tp_hit' || p.status === 'sl_hit');
     const tpTotal = decided.filter((p) => p.status === 'tp_hit').length;
@@ -526,7 +581,7 @@ export class CaiLearningEngine {
     fv: FeatureVector,
     leaveOut?: { isWin: boolean; timeWeight: number }
   ): CaiEvaluation {
-    if (this.trainedTradesCount < 5) {
+    if (this.trainedTradesCount < MIN_TRAIN_TRADES) {
       return {
         score: 50,
         winProbPct: Math.round(this.baselineWinRate * 100),
@@ -728,7 +783,7 @@ export class CaiLearningEngine {
     const verdict: CaiEvaluation['verdict'] =
       score >= this.config.minScore
         ? 'cai_call'
-        : score >= Math.max(42, this.config.minScore - 8)
+        : score >= Math.max(35, this.config.minScore - 8)
           ? 'watchlist'
           : 'skip';
 
@@ -761,7 +816,8 @@ export class CaiLearningEngine {
     let grossProfit = 0;
     let grossLoss = 0;
 
-    if (this.trainedTradesCount >= 5) {
+    const modelReady = this.trainedTradesCount >= MIN_TRAIN_TRADES;
+    if (modelReady) {
       for (const pos of decided) {
         const fv = extractFeatureVector({
           mc: pos.entryMc,
@@ -807,7 +863,7 @@ export class CaiLearningEngine {
           : grossProfit > 0
             ? 99.9
             : null,
-      avoidedSlCount: Math.max(0, baselineSl - caiSl),
+      avoidedSlCount: modelReady ? Math.max(0, baselineSl - caiSl) : 0,
     };
   }
 
@@ -826,9 +882,171 @@ export class CaiLearningEngine {
     return this.evaluateVector(fv);
   }
 
+  private applyExactTpToCall(callEv: CaiCallEvent): void {
+    const tpPct = this.takeProfitPct;
+    const netPct = Number((tpPct - this.slippageFeePct).toFixed(2));
+    const netSol = Number(((netPct / 100) * this.buyAmountSol).toFixed(4));
+    callEv.outcomeStatus = 'tp_hit';
+    callEv.currentPriceUsd = Number((callEv.entryPriceUsd * (1 + tpPct / 100)).toFixed(10));
+    callEv.currentMc = Number((callEv.entryMc * (1 + tpPct / 100)).toFixed(0));
+    callEv.currentChangePct = Number(tpPct.toFixed(2));
+    callEv.netPnlSol = netSol;
+  }
+
+  private applyExactSlToCall(callEv: CaiCallEvent): void {
+    const slPct = this.stopLossPct;
+    const netPct = Number((-slPct - this.slippageFeePct).toFixed(2));
+    const netSol = Number(((netPct / 100) * this.buyAmountSol).toFixed(4));
+    callEv.outcomeStatus = 'sl_hit';
+    callEv.currentPriceUsd = Number((callEv.entryPriceUsd * (1 - slPct / 100)).toFixed(10));
+    callEv.currentMc = Number((callEv.entryMc * (1 - slPct / 100)).toFixed(0));
+    callEv.currentChangePct = Number((-slPct).toFixed(2));
+    callEv.netPnlSol = netSol;
+  }
+
+  private evaluateOpenCallSpot(
+    callEv: CaiCallEvent,
+    livePrice: number,
+    liveMc: number,
+    nowMs: number
+  ): { changed: boolean; closed: boolean } {
+    if (callEv.outcomeStatus !== 'open' || !(callEv.entryPriceUsd > 0) || !(livePrice > 0)) {
+      return { changed: false, closed: false };
+    }
+    const rawPct = ((livePrice - callEv.entryPriceUsd) / callEv.entryPriceUsd) * 100;
+    const roundedRawPct = Number(rawPct.toFixed(2));
+    const netPct = Number((rawPct - this.slippageFeePct).toFixed(2));
+    const netSol = Number(((netPct / 100) * this.buyAmountSol).toFixed(4));
+
+    const prevPrice = callEv.currentPriceUsd;
+    const prevPct = callEv.currentChangePct;
+    const prevSol = callEv.netPnlSol;
+
+    callEv.currentPriceUsd = livePrice;
+    if (Number.isFinite(liveMc) && liveMc > 0) {
+      callEv.currentMc = liveMc;
+    }
+    callEv.currentChangePct = roundedRawPct;
+    callEv.netPnlSol = netSol;
+    this.lastCheckedMsByCallId.set(callEv.id, nowMs);
+
+    if (rawPct >= this.takeProfitPct) {
+      this.applyExactTpToCall(callEv);
+      return { changed: true, closed: true };
+    }
+    if (rawPct <= -this.stopLossPct) {
+      this.applyExactSlToCall(callEv);
+      return { changed: true, closed: true };
+    }
+    const calledMs = Date.parse(callEv.calledAt) || nowMs;
+    const ageHours = (nowMs - calledMs) / 3_600_000;
+    if (ageHours >= this.maxHoldHours) {
+      callEv.outcomeStatus = 'timeout';
+      return { changed: true, closed: true };
+    }
+
+    const changed =
+      Math.abs(prevPrice - livePrice) > 1e-12 ||
+      prevPct !== roundedRawPct ||
+      Math.abs(prevSol - netSol) > 0.0005;
+    return { changed, closed: false };
+  }
+
+  public async updateOpenCallsWithBackfill(
+    dexPairs: Map<string, DexPair>,
+    fetchCandles: (pairAddress: string, aggregateMinutes: 1 | 5) => Promise<GeckoOhlcvCandle[]>
+  ): Promise<{ updated: boolean; closedAny: boolean }> {
+    let updated = false;
+    let closedAny = false;
+    const nowMs = Date.now();
+    const GAP_THRESHOLD_MS = 120_000;
+
+    for (const callEv of this.calls) {
+      if (callEv.outcomeStatus !== 'open') continue;
+      const pair = dexPairs.get(callEv.mint);
+      const parsedPrice = pair?.priceUsd ? Number.parseFloat(pair.priceUsd) : Number.NaN;
+      const livePrice =
+        Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice : callEv.currentPriceUsd;
+      const liveMc = pair?.marketCap ?? pair?.fdv ?? callEv.currentMc;
+
+      const calledMs = Date.parse(callEv.calledAt) || nowMs;
+      const lastCheckedMs = this.lastCheckedMsByCallId.get(callEv.id) ?? calledMs;
+      const gapMs = Math.max(0, nowMs - lastCheckedMs);
+
+      let handledByCandles = false;
+      if (gapMs > GAP_THRESHOLD_MS && pair?.pairAddress && callEv.entryPriceUsd > 0) {
+        const aggregateMinutes: 1 | 5 = gapMs > 15 * 3_600_000 ? 5 : 1;
+        const candles = await fetchCandles(pair.pairAddress, aggregateMinutes);
+        const startScanMs = Math.max(calledMs, lastCheckedMs) - aggregateMinutes * 60_000;
+        const maxHoldDeadlineMs = calledMs + this.maxHoldHours * 3_600_000;
+        const tpPrice = callEv.entryPriceUsd * (1 + this.takeProfitPct / 100);
+        const slPrice = callEv.entryPriceUsd * (1 - this.stopLossPct / 100);
+
+        for (const c of candles) {
+          if (c.tsMs < startScanMs) continue;
+          const hitTp = c.high >= tpPrice;
+          const hitSl = c.low <= slPrice;
+
+          if (hitTp && hitSl) {
+            if (c.open <= callEv.entryPriceUsd || c.close < c.open) {
+              this.applyExactSlToCall(callEv);
+            } else {
+              this.applyExactTpToCall(callEv);
+            }
+            this.lastCheckedMsByCallId.set(callEv.id, nowMs);
+            handledByCandles = true;
+            closedAny = true;
+            updated = true;
+            break;
+          } else if (hitSl) {
+            this.applyExactSlToCall(callEv);
+            this.lastCheckedMsByCallId.set(callEv.id, nowMs);
+            handledByCandles = true;
+            closedAny = true;
+            updated = true;
+            break;
+          } else if (hitTp) {
+            this.applyExactTpToCall(callEv);
+            this.lastCheckedMsByCallId.set(callEv.id, nowMs);
+            handledByCandles = true;
+            closedAny = true;
+            updated = true;
+            break;
+          } else if (c.tsMs >= maxHoldDeadlineMs) {
+            const closePct = Number(
+              (((c.close - callEv.entryPriceUsd) / callEv.entryPriceUsd) * 100).toFixed(2)
+            );
+            const netPct = Number((closePct - this.slippageFeePct).toFixed(2));
+            callEv.outcomeStatus = 'timeout';
+            callEv.currentPriceUsd = c.close;
+            callEv.currentMc = Number((callEv.entryMc * (1 + closePct / 100)).toFixed(0));
+            callEv.currentChangePct = closePct;
+            callEv.netPnlSol = Number(((netPct / 100) * this.buyAmountSol).toFixed(4));
+            this.lastCheckedMsByCallId.set(callEv.id, nowMs);
+            handledByCandles = true;
+            closedAny = true;
+            updated = true;
+            break;
+          }
+        }
+      }
+
+      if (handledByCandles) continue;
+
+      const res = this.evaluateOpenCallSpot(callEv, livePrice, liveMc, nowMs);
+      if (res.changed) updated = true;
+      if (res.closed) closedAny = true;
+    }
+
+    if (updated) {
+      this.saveToDisk();
+    }
+    return { updated, closedAny };
+  }
+
   public syncLiveTokensAndPositions(
     tokens: Iterable<MonitoredToken>,
-    positions: PaperTradePosition[]
+    _positions: PaperTradePosition[]
   ): { newlyCalled: CaiCallEvent[]; updated: boolean } {
     const allTokenByMint = new Map<string, MonitoredToken>();
     const matchedTokens: MonitoredToken[] = [];
@@ -847,13 +1065,14 @@ export class CaiLearningEngine {
     for (const tok of matchedTokens) {
       const evalResult = this.evaluateToken(tok);
       const bestCall = tok.calls.find((c) => c.handle === tok.bestCaller) || tok.calls[0];
+      const debotUrl = `https://debot.ai/token/solana/${tok.mint}`;
       const candidate: CaiLiveCandidate = {
         mint: tok.mint,
         symbol: tok.symbol,
         name: tok.name,
         imageUrl: tok.imageUrl,
         dexUrl: tok.dexUrl,
-        debotUrl: tok.debotUrl,
+        debotUrl,
         tweetUrl: bestCall?.tweetUrl || '',
         caller: tok.bestCaller || 'unknown',
         liveMc: tok.liveMc,
@@ -868,7 +1087,7 @@ export class CaiLearningEngine {
 
       if (
         this.config.enabled &&
-        this.trainedTradesCount >= 5 &&
+        this.trainedTradesCount >= MIN_TRAIN_TRADES &&
         evalResult.score >= this.config.minScore &&
         tok.priceUsd !== null &&
         tok.priceUsd > 0
@@ -879,6 +1098,7 @@ export class CaiLearningEngine {
             (c.outcomeStatus === 'open' || nowMs - Date.parse(c.calledAt) < CALL_COOLDOWN_MS)
         );
         if (!recentSameMint) {
+          const initNetSol = Number(((-this.slippageFeePct / 100) * this.buyAmountSol).toFixed(4));
           const callEv: CaiCallEvent = {
             id: `cai-${tok.mint.slice(0, 6)}-${nowMs}`,
             mint: tok.mint,
@@ -886,7 +1106,7 @@ export class CaiLearningEngine {
             name: tok.name,
             imageUrl: tok.imageUrl,
             dexUrl: tok.dexUrl,
-            debotUrl: tok.debotUrl,
+            debotUrl,
             tweetUrl: bestCall?.tweetUrl || '',
             caller: tok.bestCaller || 'unknown',
             interactions: bestCall?.totalInteractions ?? 0,
@@ -907,10 +1127,11 @@ export class CaiLearningEngine {
             currentMc: tok.liveMc ?? 0,
             currentChangePct: 0,
             outcomeStatus: 'open',
-            netPnlSol: 0,
+            netPnlSol: initNetSol,
           };
           this.calls.unshift(callEv);
           if (this.calls.length > 300) this.calls.length = 300;
+          this.lastCheckedMsByCallId.set(callEv.id, nowMs);
           newlyCalled.push(callEv);
           changed = true;
         }
@@ -920,54 +1141,18 @@ export class CaiLearningEngine {
     candidates.sort((a, b) => b.evaluation.score - a.evaluation.score);
     this.liveCandidates = candidates;
 
-    const posByMint = new Map<string, PaperTradePosition[]>();
-    for (const p of positions) {
-      const arr = posByMint.get(p.mint) ?? [];
-      arr.push(p);
-      posByMint.set(p.mint, arr);
-    }
-
+    // Independent live spot tracking + auto TP/SL/Timeout for open CAI calls
     for (const c of this.calls) {
-      const calledMs = Date.parse(c.calledAt) || 0;
-      const candidatesPos = posByMint.get(c.mint);
-      let relatedPos: PaperTradePosition | undefined;
-      if (candidatesPos && candidatesPos.length > 0) {
-        let bestDiff = Infinity;
-        for (const p of candidatesPos) {
-          const openedMs = Date.parse(p.openedAt) || 0;
-          const diff = Math.abs(openedMs - calledMs);
-          if (diff <= POS_MATCH_WINDOW_MS && diff < bestDiff) {
-            bestDiff = diff;
-            relatedPos = p;
-          }
-        }
-      }
-
-      if (relatedPos) {
-        if (
-          c.outcomeStatus !== relatedPos.status ||
-          Math.abs(c.netPnlSol - relatedPos.netPnlSol) > 0.001 ||
-          c.currentChangePct !== relatedPos.currentChangePct
-        ) {
-          c.outcomeStatus = relatedPos.status;
-          c.netPnlSol = relatedPos.netPnlSol;
-          c.currentPriceUsd = relatedPos.currentPriceUsd;
-          c.currentMc = relatedPos.currentMc;
-          c.currentChangePct = relatedPos.currentChangePct;
-          changed = true;
-        }
-      } else {
-        // Lookup in all monitored tokens (not just matchedTokens) to prevent survivorship freeze
-        const liveTok = allTokenByMint.get(c.mint);
-        if (liveTok && liveTok.priceUsd && liveTok.priceUsd > 0 && c.entryPriceUsd > 0 && c.outcomeStatus === 'open') {
-          const pct = Number((((liveTok.priceUsd - c.entryPriceUsd) / c.entryPriceUsd) * 100).toFixed(2));
-          if (pct !== c.currentChangePct) {
-            c.currentPriceUsd = liveTok.priceUsd;
-            c.currentMc = liveTok.liveMc ?? c.currentMc;
-            c.currentChangePct = pct;
-            changed = true;
-          }
-        }
+      if (c.outcomeStatus !== 'open') continue;
+      const liveTok = allTokenByMint.get(c.mint);
+      if (liveTok && liveTok.priceUsd && liveTok.priceUsd > 0 && c.entryPriceUsd > 0) {
+        const res = this.evaluateOpenCallSpot(
+          c,
+          liveTok.priceUsd,
+          liveTok.liveMc ?? c.currentMc,
+          nowMs
+        );
+        if (res.changed) changed = true;
       }
     }
 
@@ -989,27 +1174,31 @@ export class CaiLearningEngine {
 
     const byId = new Map<string, CaiCallEvent>();
     for (const c of this.calls) {
-      byId.set(c.id, c);
+      byId.set(c.id, { ...c, debotUrl: `https://debot.ai/token/solana/${c.mint}` });
     }
 
     for (const cc of cloudCalls) {
       if (!cc || typeof cc.id !== 'string' || typeof cc.mint !== 'string' || !(cc.entryPriceUsd > 0)) {
         continue;
       }
+      const normalizedCc: CaiCallEvent = {
+        ...cc,
+        debotUrl: `https://debot.ai/token/solana/${cc.mint}`,
+      };
       const existing = byId.get(cc.id);
       if (!existing) {
-        byId.set(cc.id, cc);
+        byId.set(cc.id, normalizedCc);
       } else {
-        const ccClosed = cc.outcomeStatus !== 'open';
+        const ccClosed = normalizedCc.outcomeStatus !== 'open';
         const exClosed = existing.outcomeStatus !== 'open';
         if (ccClosed && !exClosed) {
-          byId.set(cc.id, cc);
+          byId.set(cc.id, normalizedCc);
         } else if (!ccClosed && exClosed) {
           byId.set(cc.id, existing);
         } else {
-          const ccTime = Date.parse(cc.calledAt) || 0;
+          const ccTime = Date.parse(normalizedCc.calledAt) || 0;
           const exTime = Date.parse(existing.calledAt) || 0;
-          byId.set(cc.id, exTime >= ccTime ? existing : cc);
+          byId.set(cc.id, exTime >= ccTime ? existing : normalizedCc);
         }
       }
     }
@@ -1024,6 +1213,9 @@ export class CaiLearningEngine {
       if (c.outcomeStatus === 'open') {
         if (seenOpenMints.has(c.mint)) continue;
         seenOpenMints.add(c.mint);
+        if (!this.lastCheckedMsByCallId.has(c.id)) {
+          this.lastCheckedMsByCallId.set(c.id, Date.parse(c.calledAt) || Date.now());
+        }
       }
       deduped.push(c);
     }
@@ -1034,8 +1226,50 @@ export class CaiLearningEngine {
     return this.getSnapshot();
   }
 
+  public manualCloseCall(
+    id: string,
+    liveQuote?: { priceUsd?: number | null; marketCap?: number | null } | null
+  ): CaiCallEvent | null {
+    const callEv = this.calls.find((c) => c.id === id);
+    if (!callEv || callEv.outcomeStatus !== 'open') return null;
+
+    const exitPrice =
+      typeof liveQuote?.priceUsd === 'number' &&
+      Number.isFinite(liveQuote.priceUsd) &&
+      liveQuote.priceUsd > 0
+        ? liveQuote.priceUsd
+        : callEv.currentPriceUsd;
+
+    const rawPct =
+      callEv.entryPriceUsd > 0 && exitPrice > 0
+        ? ((exitPrice - callEv.entryPriceUsd) / callEv.entryPriceUsd) * 100
+        : callEv.currentChangePct;
+    const roundedRawPct = Number(rawPct.toFixed(2));
+    const netPct = Number((rawPct - this.slippageFeePct).toFixed(2));
+    const netSol = Number(((netPct / 100) * this.buyAmountSol).toFixed(4));
+
+    const exitMc =
+      typeof liveQuote?.marketCap === 'number' &&
+      Number.isFinite(liveQuote.marketCap) &&
+      liveQuote.marketCap > 0
+        ? liveQuote.marketCap
+        : callEv.entryMc > 0
+          ? Number((callEv.entryMc * (1 + roundedRawPct / 100)).toFixed(0))
+          : callEv.currentMc;
+
+    callEv.outcomeStatus = 'manual_closed';
+    callEv.currentPriceUsd = Number(exitPrice.toFixed(10));
+    callEv.currentMc = exitMc;
+    callEv.currentChangePct = roundedRawPct;
+    callEv.netPnlSol = netSol;
+    this.lastCheckedMsByCallId.delete(callEv.id);
+    this.saveToDisk();
+    return callEv;
+  }
+
   public resetCalls(): CaiSnapshot {
     this.calls = [];
+    this.lastCheckedMsByCallId.clear();
     this.saveToDisk();
     return this.getSnapshot();
   }

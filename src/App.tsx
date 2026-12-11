@@ -859,15 +859,49 @@ export default function App() {
     }
   };
 
-  const handleUpdateCaiConfig = async (patch: Partial<CaiConfig>) => {
-    const res = await fetch('/api/cai/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
-    });
-    if (res.ok) {
+  const handleUpdateCaiConfig = async (
+    patch: Partial<CaiConfig>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetch('/api/cai/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        return {
+          ok: false,
+          error: text ? `Máy chủ trả lỗi (${res.status}).` : `Không lưu được cấu hình (${res.status}).`,
+        };
+      }
       const data = (await res.json()) as { cai?: CaiSnapshot };
       if (data.cai) setCaiSnapshot(data.cai);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Lỗi kết nối tới máy chủ.' };
+    }
+  };
+
+  const handleCloseCaiCall = async (
+    id: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetch(`/api/cai/calls/${encodeURIComponent(id)}/close`, {
+        method: 'POST',
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        return {
+          ok: false,
+          error: data?.error || `Không đóng được lệnh (${res.status}).`,
+        };
+      }
+      const data = (await res.json()) as { cai?: CaiSnapshot };
+      if (data.cai) setCaiSnapshot(data.cai);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Lỗi kết nối tới máy chủ.' };
     }
   };
 
@@ -967,6 +1001,7 @@ export default function App() {
             snapshot={caiSnapshot}
             onRetrain={handleRetrainCai}
             onUpdateConfig={handleUpdateCaiConfig}
+            onCloseCall={handleCloseCaiCall}
             onResetCalls={handleResetCaiCalls}
             onSelectToken={(mint) => setSelectedMint(mint)}
           />

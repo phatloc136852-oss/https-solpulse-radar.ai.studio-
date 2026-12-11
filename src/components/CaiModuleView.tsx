@@ -12,7 +12,7 @@ import {
   Sparkles,
   TrendingUp,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CaiConfig,
   CaiSnapshot,
@@ -24,7 +24,8 @@ import { formatAge, formatPriceUsd, formatTimeAgo, formatUsd, getDebotAppUrl, ge
 interface CaiModuleViewProps {
   snapshot: CaiSnapshot;
   onRetrain: () => Promise<void>;
-  onUpdateConfig: (patch: Partial<CaiConfig>) => Promise<void>;
+  onUpdateConfig: (patch: Partial<CaiConfig>) => Promise<{ ok: boolean; error?: string } | void>;
+  onCloseCall: (id: string) => Promise<{ ok: boolean; error?: string } | void>;
   onResetCalls: () => Promise<void>;
   onSelectToken: (mint: string) => void;
 }
@@ -75,14 +76,19 @@ export function CaiModuleView({
   snapshot,
   onRetrain,
   onUpdateConfig,
+  onCloseCall,
   onResetCalls,
   onSelectToken,
 }: CaiModuleViewProps) {
   const { config, backtest, learnedPatterns, calls, liveCandidates, forensics } = snapshot;
 
   const [minScoreInput, setMinScoreInput] = useState(config.minScore);
+  const lastServerMinScoreRef = useRef(config.minScore);
   const [retraining, setRetraining] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [configFeedback, setConfigFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [closingCallId, setClosingCallId] = useState<string | null>(null);
+  const [closeCallError, setCloseCallError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
   const [question, setQuestion] = useState('');
@@ -90,8 +96,17 @@ export function CaiModuleView({
   const [aiAnalysis, setAiAnalysis] = useState<ObserverAiAnalysis | null>(null);
 
   useEffect(() => {
-    setMinScoreInput(config.minScore);
+    if (config.minScore !== lastServerMinScoreRef.current) {
+      lastServerMinScoreRef.current = config.minScore;
+      setMinScoreInput(config.minScore);
+    }
   }, [config.minScore]);
+
+  useEffect(() => {
+    if (!configFeedback) return;
+    const t = window.setTimeout(() => setConfigFeedback(null), 3500);
+    return () => window.clearTimeout(t);
+  }, [configFeedback]);
 
   const winDrivers = useMemo(
     () => learnedPatterns.filter((p) => p.kind === 'win_driver'),
@@ -103,20 +118,44 @@ export function CaiModuleView({
   );
 
   const caiLiveStats = useMemo(() => {
-    const closed = calls.filter((c) => c.outcomeStatus === 'tp_hit' || c.outcomeStatus === 'sl_hit');
-    const tp = closed.filter((c) => c.outcomeStatus === 'tp_hit').length;
-    const sl = closed.filter((c) => c.outcomeStatus === 'sl_hit').length;
-    const open = calls.filter((c) => c.outcomeStatus === 'open').length;
-    const pnl = calls.reduce((acc, c) => acc + c.netPnlSol, 0);
+    const decided = calls.filter((c) => c.outcomeStatus === 'tp_hit' || c.outcomeStatus === 'sl_hit');
+    const tp = decided.filter((c) => c.outcomeStatus === 'tp_hit').length;
+    const sl = decided.filter((c) => c.outcomeStatus === 'sl_hit').length;
+    const timeouts = calls.filter((c) => c.outcomeStatus === 'timeout').length;
+    const manualClosed = calls.filter((c) => c.outcomeStatus === 'manual_closed').length;
+    const openCalls = calls.filter((c) => c.outcomeStatus === 'open');
+    const closedCalls = calls.filter((c) => c.outcomeStatus !== 'open');
+    const realizedPnlSol = closedCalls.reduce((acc, c) => acc + c.netPnlSol, 0);
+    const floatingPnlSol = openCalls.reduce((acc, c) => acc + c.netPnlSol, 0);
+    const totalPnlSol = realizedPnlSol + floatingPnlSol;
     return {
       total: calls.length,
-      open,
+      open: openCalls.length,
       tp,
       sl,
-      winRate: closed.length > 0 ? Math.round((tp / closed.length) * 100) : null,
-      pnlSol: Number(pnl.toFixed(3)),
+      timeouts,
+      manualClosed,
+      winRate: decided.length > 0 ? Math.round((tp / decided.length) * 100) : null,
+      realizedPnlSol: Number(realizedPnlSol.toFixed(3)),
+      floatingPnlSol: Number(floatingPnlSol.toFixed(3)),
+      pnlSol: Number(totalPnlSol.toFixed(3)),
     };
   }, [calls]);
+
+  const handleCloseCallClick = async (id: string) => {
+    setClosingCallId(id);
+    setCloseCallError(null);
+    try {
+      const result = await onCloseCall(id);
+      if (result && !result.ok) {
+        setCloseCallError(result.error || 'Không đóng được lệnh CAI.');
+      }
+    } catch {
+      setCloseCallError('Lỗi kết nối khi đóng lệnh CAI.');
+    } finally {
+      setClosingCallId(null);
+    }
+  };
 
   const handleRetrainClick = async () => {
     setRetraining(true);
@@ -127,10 +166,29 @@ export function CaiModuleView({
     }
   };
 
-  const handleApplyScore = async (nextScore: number) => {
+  const clampScore = (val: number) => Math.max(40, Math.min(85, Math.round(val)));
+
+  const handleApplyScore = async (rawScore: number) => {
+    const nextScore = clampScore(rawScore);
+    setMinScoreInput(nextScore);
     setSavingConfig(true);
+    setConfigFeedback(null);
     try {
-      await onUpdateConfig({ minScore: nextScore });
+      const result = await onUpdateConfig({ minScore: nextScore });
+      if (result && !result.ok) {
+        setConfigFeedback({
+          kind: 'err',
+          text: result.error || 'Không lưu được ngưỡng gọi kèo.',
+        });
+      } else {
+        lastServerMinScoreRef.current = nextScore;
+        setConfigFeedback({
+          kind: 'ok',
+          text: `Đã lưu ngưỡng ${nextScore} điểm`,
+        });
+      }
+    } catch {
+      setConfigFeedback({ kind: 'err', text: 'Lỗi kết nối khi lưu ngưỡng.' });
     } finally {
       setSavingConfig(false);
     }
@@ -229,8 +287,14 @@ export function CaiModuleView({
             </span>
           </div>
           <div className="mt-1 text-xs text-slate-400">
-            Đã né được <span className="font-mono-tabular text-emerald-300">{backtest.avoidedSlCount}</span>{' '}
-            lệnh cắt lỗ
+            {snapshot.trainedTradesCount < 3 ? (
+              <span>Cần tối thiểu 3 lệnh TP/SL để kích hoạt mô phỏng lọc</span>
+            ) : (
+              <>
+                Đã né được <span className="font-mono-tabular text-emerald-300">{backtest.avoidedSlCount}</span>{' '}
+                lệnh cắt lỗ
+              </>
+            )}
           </div>
         </div>
 
@@ -272,7 +336,14 @@ export function CaiModuleView({
         </div>
 
         <div className="rounded-lg border border-sky-500/30 bg-[#111723] p-4">
-          <div className="text-xs font-medium text-sky-300">Gọi thực chiến (Live)</div>
+          <div className="flex items-center justify-between gap-2 text-xs font-medium text-sky-300">
+            <span>Gọi thực chiến (Live)</span>
+            {caiLiveStats.winRate !== null && (
+              <span className="font-mono-tabular text-[11px] text-emerald-300">
+                WR {caiLiveStats.winRate}%
+              </span>
+            )}
+          </div>
           <div
             className={`mt-1.5 font-mono-tabular text-xl font-bold ${
               caiLiveStats.pnlSol > 0
@@ -284,8 +355,13 @@ export function CaiModuleView({
           >
             {formatSolSigned(caiLiveStats.pnlSol)}
           </div>
-          <div className="mt-1 text-xs font-mono-tabular text-slate-400">
-            {caiLiveStats.total} kèo ({caiLiveStats.tp} TP / {caiLiveStats.sl} SL · {caiLiveStats.open} mở)
+          <div className="mt-1 text-[11px] font-mono-tabular text-slate-400">
+            {caiLiveStats.total} kèo: {caiLiveStats.tp} TP / {caiLiveStats.sl} SL
+            {caiLiveStats.manualClosed > 0 ? ` · ${caiLiveStats.manualClosed} đóng tay` : ''}
+            {caiLiveStats.timeouts > 0 ? ` · ${caiLiveStats.timeouts} hết giờ` : ''} · {caiLiveStats.open} mở
+          </div>
+          <div className="mt-0.5 text-[11px] font-mono-tabular text-slate-500">
+            Đã chốt {formatSolSigned(caiLiveStats.realizedPnlSol)} · Đang chạy {formatSolSigned(caiLiveStats.floatingPnlSol)}
           </div>
         </div>
       </div>
@@ -297,25 +373,52 @@ export function CaiModuleView({
             <SlidersHorizontal className="h-4 w-4 text-emerald-400 shrink-0" />
             <div>
               <div className="text-xs font-semibold text-slate-100">
-                Ngưỡng gọi kèo CAI: <span className="font-mono-tabular text-emerald-400">{minScoreInput} / 100 điểm</span>
+                Ngưỡng gọi kèo CAI:{' '}
+                <span className="font-mono-tabular text-emerald-400">{minScoreInput} / 100 điểm</span>
+                {minScoreInput !== config.minScore && (
+                  <span className="ml-2 text-[11px] font-normal text-amber-300">
+                    (Đang chạy: {config.minScore} — bấm Áp dụng để lưu)
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-slate-400">
-                Điểm càng cao thì lọc càng gắt (ít kèo hơn nhưng né được nhiều bẫy SL hơn). Chỉnh mức 50–56 để cân bằng số lượng kèo và Win-Rate.
+                Phạm vi 40–85 điểm. Điểm càng cao lọc càng gắt; chỉnh 46–56 để cân bằng số kèo và Win-Rate.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <input
-              type="range"
-              min={42}
-              max={70}
-              step={1}
-              value={minScoreInput}
-              onChange={(e) => setMinScoreInput(Number(e.target.value))}
-              className="w-44 accent-emerald-500"
-              aria-label="Ngưỡng điểm CAI"
-            />
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setMinScoreInput((v) => clampScore(v - 1))}
+                disabled={savingConfig || minScoreInput <= 40}
+                aria-label="Giảm ngưỡng điểm CAI"
+                className="h-7 w-7 rounded border border-white/15 bg-[#0B0F17] text-xs font-bold text-slate-200 hover:bg-white/10 disabled:opacity-40"
+              >
+                -
+              </button>
+              <input
+                type="range"
+                min={40}
+                max={85}
+                step={1}
+                value={minScoreInput}
+                onChange={(e) => setMinScoreInput(clampScore(Number(e.target.value)))}
+                className="w-40 sm:w-44 accent-emerald-500 cursor-pointer"
+                aria-label="Ngưỡng điểm CAI"
+              />
+              <button
+                type="button"
+                onClick={() => setMinScoreInput((v) => clampScore(v + 1))}
+                disabled={savingConfig || minScoreInput >= 85}
+                aria-label="Tăng ngưỡng điểm CAI"
+                className="h-7 w-7 rounded border border-white/15 bg-[#0B0F17] text-xs font-bold text-slate-200 hover:bg-white/10 disabled:opacity-40"
+              >
+                +
+              </button>
+            </div>
+
             <button
               type="button"
               disabled={savingConfig || minScoreInput === config.minScore}
@@ -336,6 +439,15 @@ export function CaiModuleView({
             </label>
           </div>
         </div>
+        {configFeedback && (
+          <div
+            className={`mt-2 text-xs ${
+              configFeedback.kind === 'ok' ? 'text-emerald-400' : 'text-rose-400'
+            }`}
+          >
+            {configFeedback.text}
+          </div>
+        )}
       </section>
 
       {/* CAI Calls Feed */}
@@ -383,6 +495,12 @@ export function CaiModuleView({
               ))}
           </div>
         </div>
+
+        {closeCallError && (
+          <div className="mb-3 rounded-lg border border-rose-500/30 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
+            {closeCallError}
+          </div>
+        )}
 
         {calls.length === 0 ? (
           <div className="rounded-lg border border-white/10 bg-[#0B0F17]/60 px-4 py-8 text-center text-xs text-slate-400 leading-relaxed">
@@ -464,7 +582,17 @@ export function CaiModuleView({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        {c.outcomeStatus === 'open' && (
+                          <button
+                            type="button"
+                            disabled={closingCallId === c.id}
+                            onClick={() => void handleCloseCallClick(c.id)}
+                            className="rounded border border-white/15 bg-[#111723] px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-rose-400/50 hover:text-rose-300 disabled:opacity-50 transition-colors"
+                          >
+                            {closingCallId === c.id ? 'Đang đóng...' : 'Đóng lệnh'}
+                          </button>
+                        )}
                         <a
                           href={getDebotAppUrl(c.mint)}
                           {...getDebotLinkProps()}

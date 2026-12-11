@@ -83,7 +83,14 @@ const paperTrader = new PaperTradingEngine(PAPER_TRADES_PATH);
 const caiEngine = new CaiLearningEngine(CAI_STATE_PATH);
 {
   const pSnap = paperTrader.getSnapshot();
-  caiEngine.retrain(pSnap.positions, pSnap.config.stopLossPct, pSnap.config.takeProfitPct);
+  caiEngine.retrain(
+    pSnap.positions,
+    pSnap.config.stopLossPct,
+    pSnap.config.takeProfitPct,
+    pSnap.config.slippageFeePct,
+    pSnap.config.buyAmountSol,
+    pSnap.config.maxHoldHours
+  );
 }
 const rollingIndex = new RollingCAIndex({
   windowMinutes: 90,
@@ -480,30 +487,52 @@ function reevaluateAllAndCheckAlerts(): void {
 
 async function runPaperPollCycle(): Promise<void> {
   if (isPaperPolling) return;
-  const openMints = paperTrader.getOpenMints();
-  if (openMints.length === 0) return;
+  const paperOpenMints = paperTrader.getOpenMints();
+  const caiOpenMints = caiEngine.getOpenMints();
+  const combinedMints = Array.from(new Set([...paperOpenMints, ...caiOpenMints]));
+  if (combinedMints.length === 0) return;
 
   isPaperPolling = true;
   try {
     const prevClosed = paperTrader.getSnapshot().stats.closedTrades;
-    const dexPairs = await fetchDexScreenerBatch(openMints);
-    if (
-      dexPairs.size > 0 &&
-      (await paperTrader.updateOpenPositionsWithBackfill(dexPairs, (pairAddr, agg) =>
-        fetchPoolOhlcvCandles(pairAddr, agg, 1000)
-      ))
-    ) {
-      const nextSnap = paperTrader.getSnapshot();
-      broadcast({ type: 'paper:updated', payload: nextSnap });
-      const closedIncreased = nextSnap.stats.closedTrades > prevClosed;
-      if (closedIncreased && caiEngine.getConfig().autoRetrainOnClose) {
-        caiEngine.retrain(
-          nextSnap.positions,
-          nextSnap.config.stopLossPct,
-          nextSnap.config.takeProfitPct
+    const dexPairs = await fetchDexScreenerBatch(combinedMints);
+    let paperUpdated = false;
+    let closedIncreased = false;
+
+    if (dexPairs.size > 0) {
+      if (paperOpenMints.length > 0) {
+        paperUpdated = await paperTrader.updateOpenPositionsWithBackfill(
+          dexPairs,
+          (pairAddr, agg) => fetchPoolOhlcvCandles(pairAddr, agg, 1000)
         );
       }
-      syncCaiAndBroadcast(closedIncreased);
+
+      const caiPollRes =
+        caiOpenMints.length > 0
+          ? await caiEngine.updateOpenCallsWithBackfill(dexPairs, (pairAddr, agg) =>
+              fetchPoolOhlcvCandles(pairAddr, agg, 1000)
+            )
+          : { updated: false, closedAny: false };
+
+      if (paperUpdated) {
+        const nextSnap = paperTrader.getSnapshot();
+        broadcast({ type: 'paper:updated', payload: nextSnap });
+        closedIncreased = nextSnap.stats.closedTrades > prevClosed;
+        if (closedIncreased && caiEngine.getConfig().autoRetrainOnClose) {
+          caiEngine.retrain(
+            nextSnap.positions,
+            nextSnap.config.stopLossPct,
+            nextSnap.config.takeProfitPct,
+            nextSnap.config.slippageFeePct,
+            nextSnap.config.buyAmountSol,
+            nextSnap.config.maxHoldHours
+          );
+        }
+      }
+
+      if (paperUpdated || caiPollRes.updated || caiPollRes.closedAny || closedIncreased) {
+        syncCaiAndBroadcast(true);
+      }
     }
   } finally {
     isPaperPolling = false;
@@ -839,7 +868,7 @@ async function startServer() {
       name: mintRaw.slice(0, 8),
       imageUrl: null,
       dexUrl: `https://dexscreener.com/solana/${mintRaw}`,
-      debotUrl: `https://app.debot.ai/token/solana/${mintRaw}`,
+      debotUrl: `https://debot.ai/token/solana/${mintRaw}`,
       dexId: null,
       priceUsd: null,
       priceChange5m: null,
@@ -1047,7 +1076,7 @@ async function startServer() {
           name: pair.baseToken?.name || item.mint.slice(0, 8),
           imageUrl: pair.info?.imageUrl || null,
           dexUrl: pair.url || `https://dexscreener.com/solana/${item.mint}`,
-          debotUrl: `https://app.debot.ai/token/solana/${item.mint}`,
+          debotUrl: `https://debot.ai/token/solana/${item.mint}`,
           dexId: pair.dexId || null,
           priceUsd: null,
           priceChange5m: null,
@@ -1153,7 +1182,7 @@ async function startServer() {
           name: pair.baseToken?.name || cand.mint.slice(0, 8),
           imageUrl: pair.info?.imageUrl || null,
           dexUrl: pair.url || `https://dexscreener.com/solana/${cand.mint}`,
-          debotUrl: `https://app.debot.ai/token/solana/${cand.mint}`,
+          debotUrl: `https://debot.ai/token/solana/${cand.mint}`,
           dexId: pair.dexId || null,
           priceUsd: null,
           priceChange5m: null,
@@ -1824,6 +1853,15 @@ async function startServer() {
     paperTrader.reconcileActiveSignals(tokenStore.values(), alertsHistory);
     const snapshot = paperTrader.getSnapshot();
     broadcast({ type: 'paper:updated', payload: snapshot });
+    caiEngine.retrain(
+      snapshot.positions,
+      snapshot.config.stopLossPct,
+      snapshot.config.takeProfitPct,
+      snapshot.config.slippageFeePct,
+      snapshot.config.buyAmountSol,
+      snapshot.config.maxHoldHours
+    );
+    syncCaiAndBroadcast(true);
     res.json({ ok: true, paperTrading: snapshot });
   });
 
@@ -1845,7 +1883,10 @@ async function startServer() {
     caiEngine.retrain(
       snapshot.positions,
       snapshot.config.stopLossPct,
-      snapshot.config.takeProfitPct
+      snapshot.config.takeProfitPct,
+      snapshot.config.slippageFeePct,
+      snapshot.config.buyAmountSol,
+      snapshot.config.maxHoldHours
     );
     syncCaiAndBroadcast(true);
     res.json({ ok: true, paperTrading: snapshot });
@@ -1887,7 +1928,10 @@ async function startServer() {
     caiEngine.retrain(
       snapshot.positions,
       snapshot.config.stopLossPct,
-      snapshot.config.takeProfitPct
+      snapshot.config.takeProfitPct,
+      snapshot.config.slippageFeePct,
+      snapshot.config.buyAmountSol,
+      snapshot.config.maxHoldHours
     );
     syncCaiAndBroadcast(true);
     res.json({ ok: true, paperTrading: snapshot });
@@ -1901,7 +1945,14 @@ async function startServer() {
 
   app.post('/api/cai/retrain', (_req, res) => {
     const pSnap = paperTrader.getSnapshot();
-    caiEngine.retrain(pSnap.positions, pSnap.config.stopLossPct, pSnap.config.takeProfitPct);
+    caiEngine.retrain(
+      pSnap.positions,
+      pSnap.config.stopLossPct,
+      pSnap.config.takeProfitPct,
+      pSnap.config.slippageFeePct,
+      pSnap.config.buyAmountSol,
+      pSnap.config.maxHoldHours
+    );
     syncCaiAndBroadcast(true);
     res.json({ ok: true, cai: caiEngine.getSnapshot() });
   });
@@ -1914,8 +1965,15 @@ async function startServer() {
       autoRetrainOnClose:
         typeof body?.autoRetrainOnClose === 'boolean' ? body.autoRetrainOnClose : undefined,
     };
-    const positions = paperTrader.getSnapshot().positions;
-    caiEngine.updateConfig(patch, positions);
+    const pSnap = paperTrader.getSnapshot();
+    caiEngine.syncTradeParams({
+      stopLossPct: pSnap.config.stopLossPct,
+      takeProfitPct: pSnap.config.takeProfitPct,
+      slippageFeePct: pSnap.config.slippageFeePct,
+      buyAmountSol: pSnap.config.buyAmountSol,
+      maxHoldHours: pSnap.config.maxHoldHours,
+    });
+    caiEngine.updateConfig(patch, pSnap.positions);
     syncCaiAndBroadcast(true);
     res.json({ ok: true, cai: caiEngine.getSnapshot() });
   });
@@ -1930,10 +1988,70 @@ async function startServer() {
       ? (body.calls as import('./src/shared/types.ts').CaiCallEvent[])
       : [];
 
-    const positions = paperTrader.getSnapshot().positions;
-    caiEngine.mergeFromCloud(cloudConfig, cloudCalls, positions);
+    const pSnap = paperTrader.getSnapshot();
+    caiEngine.syncTradeParams({
+      stopLossPct: pSnap.config.stopLossPct,
+      takeProfitPct: pSnap.config.takeProfitPct,
+      slippageFeePct: pSnap.config.slippageFeePct,
+      buyAmountSol: pSnap.config.buyAmountSol,
+      maxHoldHours: pSnap.config.maxHoldHours,
+    });
+    caiEngine.mergeFromCloud(cloudConfig, cloudCalls, pSnap.positions);
     syncCaiAndBroadcast(true);
     res.json({ ok: true, cai: caiEngine.getSnapshot() });
+  });
+
+  app.post('/api/cai/calls/:id/close', async (req, res) => {
+    const id = req.params.id;
+    if (!id || id.length > 128) {
+      res.status(400).json({ error: 'ID kèo CAI không hợp lệ.' });
+      return;
+    }
+
+    const existing = caiEngine.getSnapshot().calls.find((c) => c.id === id);
+    if (!existing || existing.outcomeStatus !== 'open') {
+      res.status(404).json({ error: 'Không tìm thấy kèo CAI đang mở.' });
+      return;
+    }
+
+    const pSnap = paperTrader.getSnapshot();
+    caiEngine.syncTradeParams({
+      stopLossPct: pSnap.config.stopLossPct,
+      takeProfitPct: pSnap.config.takeProfitPct,
+      slippageFeePct: pSnap.config.slippageFeePct,
+      buyAmountSol: pSnap.config.buyAmountSol,
+      maxHoldHours: pSnap.config.maxHoldHours,
+    });
+
+    let liveQuote: { priceUsd?: number | null; marketCap?: number | null } | null = null;
+    try {
+      const pairs = await fetchDexScreenerBatch([existing.mint]);
+      const pair = pairs.get(existing.mint);
+      const parsedPrice = pair?.priceUsd ? Number.parseFloat(pair.priceUsd) : Number.NaN;
+      if (Number.isFinite(parsedPrice) && parsedPrice > 0) {
+        liveQuote = {
+          priceUsd: parsedPrice,
+          marketCap: pair?.marketCap ?? pair?.fdv ?? null,
+        };
+      }
+    } catch {
+      // Fall back to tokenStore or cached currentPriceUsd
+    }
+    if (!liveQuote) {
+      const tok = tokenStore.get(existing.mint);
+      if (tok && tok.priceUsd && tok.priceUsd > 0) {
+        liveQuote = { priceUsd: tok.priceUsd, marketCap: tok.liveMc ?? null };
+      }
+    }
+
+    const closed = caiEngine.manualCloseCall(id, liveQuote);
+    if (!closed) {
+      res.status(404).json({ error: 'Không tìm thấy kèo CAI đang mở.' });
+      return;
+    }
+
+    syncCaiAndBroadcast(true);
+    res.json({ ok: true, call: closed, cai: caiEngine.getSnapshot() });
   });
 
   app.post('/api/cai/reset', (_req, res) => {
@@ -1961,7 +2079,14 @@ async function startServer() {
     const question =
       typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 500) : '';
     const pSnap = paperTrader.getSnapshot();
-    caiEngine.retrain(pSnap.positions, pSnap.config.stopLossPct, pSnap.config.takeProfitPct);
+    caiEngine.retrain(
+      pSnap.positions,
+      pSnap.config.stopLossPct,
+      pSnap.config.takeProfitPct,
+      pSnap.config.slippageFeePct,
+      pSnap.config.buyAmountSol,
+      pSnap.config.maxHoldHours
+    );
     syncCaiAndBroadcast(false);
     const caiSnap = caiEngine.getSnapshot();
     const obsReport = buildObserverReport(getObserverInput());
