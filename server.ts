@@ -244,7 +244,7 @@ function buildSnapshot(): RadarSnapshot {
     tokens: getSortedTokens(),
     kols: getSortedKols(),
     clusters: getClusters(),
-    alerts: alertsHistory.slice(0, 50),
+    alerts: alertsHistory.slice(0, 100),
     hunterSources,
     paperTrading: paperTrader.getSnapshot(),
     cai: caiEngine.getSnapshot(),
