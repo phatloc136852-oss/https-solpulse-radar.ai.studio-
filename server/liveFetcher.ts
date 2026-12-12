@@ -1,4 +1,5 @@
 import type { KolProfile, MonitoredToken, XCallPost } from '../src/shared/types.ts';
+import { fetchProfileWithMonid, hasMonidApiKey } from './monid.ts';
 
 const REQUEST_TIMEOUT_MS = 7000;
 
@@ -217,6 +218,27 @@ export async function fetchFxTwitterProfile(
     `https://api.fxtwitter.com/${encodeURIComponent(handle)}`
   );
   if (!data?.user) {
+    if (hasMonidApiKey()) {
+      try {
+        const monidUser = await fetchProfileWithMonid(handle);
+        if (monidUser) {
+          return {
+            ...base,
+            name: monidUser.name || base.name,
+            avatarUrl: monidUser.avatarUrl || base.avatarUrl,
+            followers: typeof monidUser.followers === 'number' ? monidUser.followers : base.followers,
+            following: typeof monidUser.following === 'number' ? monidUser.following : base.following,
+            tweetsCount: typeof monidUser.tweetsCount === 'number' ? monidUser.tweetsCount : base.tweetsCount,
+            joinedAt: monidUser.joinedAt || base.joinedAt,
+            verified: Boolean(monidUser.verified),
+            description: monidUser.description || base.description,
+            lastCheckedAt: new Date().toISOString(),
+          };
+        }
+      } catch {
+        // Fallback to base
+      }
+    }
     return {
       ...base,
       lastCheckedAt: new Date().toISOString(),

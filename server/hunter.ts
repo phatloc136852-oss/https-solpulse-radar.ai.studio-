@@ -7,6 +7,7 @@ import {
   hasGmgnApiKey,
 } from './gmgn.ts';
 import { fetchDexScreenerBatch } from './liveFetcher.ts';
+import { hasMonidApiKey, searchXWithMonid } from './monid.ts';
 
 const REQUEST_TIMEOUT_MS = 8000;
 const APIFY_TIMEOUT_MS = 45000;
@@ -93,7 +94,8 @@ let apifyBudgetState: ApifyBudgetState = loadApifyBudgetState();
 
 export function hasXSearchKey(): boolean {
   return Boolean(
-    process.env.APIFY_API_TOKEN?.trim() ||
+    hasMonidApiKey() ||
+      process.env.APIFY_API_TOKEN?.trim() ||
       process.env.TWITTERAPI_IO_KEY?.trim() ||
       process.env.X_BEARER_TOKEN?.trim()
   );
@@ -214,7 +216,7 @@ export function getDefaultHunterSources(): KolHunterSource[] {
     {
       id: 'builtin-x-search-api',
       kind: 'x_search_api',
-      label: 'X Search API (Apify / X Scraper)',
+      label: 'X Search API (Monid Free X / Apify)',
       target: '("pump" OR "dexscreener.com/solana")',
       builtIn: true,
       enabled: hasXKey,
@@ -222,7 +224,7 @@ export function getDefaultHunterSources(): KolHunterSource[] {
       lastRunAt: null,
       lastError: hasXKey
         ? null
-        : 'Chưa cấu hình APIFY_API_TOKEN, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trên server',
+        : 'Chưa cấu hình MONID_API_KEY hoặc APIFY_API_TOKEN trong .env trên server',
       discoveredKolsCount: 0,
       discoveredCasCount: 0,
     },
@@ -1000,20 +1002,70 @@ export async function runXSearchApiSource(
   needsKey?: boolean;
   skipped?: boolean;
 }> {
+  const hasMonid = hasMonidApiKey();
   const apifyToken = process.env.APIFY_API_TOKEN?.trim();
   const twitterIoKey = process.env.TWITTERAPI_IO_KEY?.trim();
   const xBearer = process.env.X_BEARER_TOKEN?.trim();
 
-  if (!apifyToken && !twitterIoKey && !xBearer) {
+  if (!hasMonid && !apifyToken && !twitterIoKey && !xBearer) {
     return {
       candidates: [],
       needsKey: true,
-      error: 'Chưa cấu hình APIFY_API_TOKEN, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trên server',
+      error: 'Chưa cấu hình MONID_API_KEY hoặc APIFY_API_TOKEN trên server',
     };
   }
 
   const candidates: HuntedSignalCandidate[] = [];
   const seenKeys = new Set<string>();
+
+  if (hasMonid) {
+    try {
+      const monidQueries = [
+        query || '("pump" OR "dexscreener.com/solana")',
+        ...sniperTargets.slice(0, 3).map((t) => `${t.mint}`),
+      ];
+
+      for (const q of monidQueries) {
+        const tweets = await searchXWithMonid(q, 15);
+        for (const tw of tweets) {
+          const text = tw.text || '';
+          const mints = extractSolanaMintsFromText(text);
+          const handle = (tw.author?.username || '').replace(/^@/, '').trim();
+          if (!handle || RESERVED_X_HANDLES.has(handle.toLowerCase())) continue;
+
+          for (const mint of mints) {
+            const key = `${mint}:${handle}:${tw.id || ''}`;
+            if (seenKeys.has(key)) continue;
+            seenKeys.add(key);
+
+            candidates.push({
+              mint,
+              handle,
+              tweetId: tw.id || null,
+              tweetUrl: tw.url || (tw.id ? `https://x.com/${handle}/status/${tw.id}` : null),
+              calledAt: tw.createdAt || new Date().toISOString(),
+              text: text.slice(0, 420),
+              discoveredVia: 'x_search_api',
+              sourceId,
+              likes: tw.likes ?? 0,
+              retweets: tw.retweets ?? 0,
+              replies: tw.replies ?? 0,
+              views: tw.views ?? null,
+              authorFollowers: tw.author?.followers ?? null,
+              authorFollowing: tw.author?.following ?? null,
+              authorName: tw.author?.name ?? null,
+              authorAvatar: tw.author?.avatarUrl ?? null,
+              authorVerified: tw.author?.verified ?? false,
+              authorBio: tw.author?.description ?? null,
+              authorJoined: tw.author?.joined ?? null,
+            });
+          }
+        }
+      }
+    } catch {
+      // Non-fatal, fallback to other providers
+    }
+  }
 
   if (apifyToken) {
     const nowMs = Date.now();

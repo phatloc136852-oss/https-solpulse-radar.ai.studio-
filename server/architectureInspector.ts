@@ -257,7 +257,8 @@ export function buildSystemArchitectureSnapshot(
   const gmgnApiKeyConfigured = hasGmgnApiKey();
   const geminiApiKeyConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
   const xSearchApiConfigured = Boolean(
-    process.env.APIFY_API_TOKEN?.trim() ||
+    process.env.MONID_API_KEY?.trim() ||
+      process.env.APIFY_API_TOKEN?.trim() ||
       process.env.TWITTERAPI_IO_KEY?.trim() ||
       process.env.X_BEARER_TOKEN?.trim()
   );
