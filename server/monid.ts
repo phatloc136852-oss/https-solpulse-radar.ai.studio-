@@ -436,15 +436,31 @@ export async function fetchRepliesWithMonid(
   }));
 }
 
+const tinyfishCache = new Map<string, { results: TinyFishSearchResult[]; cachedAtMs: number }>();
+const TINYFISH_CACHE_TTL_MS = 6 * 60_000; // 6 minutes cache
+let lastTinyFishSearchAtMs = 0;
+export const TINYFISH_MIN_INTERVAL_MS = 180_000; // 3 minutes interval (~20 calls/hr max, only 4% of 500/hr quota)
+
 /**
  * TinyFish Free Web & News Search via Monid: 500 requests/hour limit, completely free.
- * Great for discovering trending Solana tokens, news mentions, and blog calls across the web.
+ * Throttled to ~20 requests/hour with 6-minute cache to guarantee quota is never exhausted.
  */
 export async function searchWebWithTinyFish(
   query: string,
   recencyMinutes = 720
 ): Promise<TinyFishSearchResult[]> {
   if (!hasMonidApiKey() || Date.now() < tinyfishCooldownUntilMs) return [];
+
+  const cached = tinyfishCache.get(query);
+  if (cached && Date.now() - cached.cachedAtMs < TINYFISH_CACHE_TTL_MS) {
+    return cached.results;
+  }
+
+  if (Date.now() - lastTinyFishSearchAtMs < TINYFISH_MIN_INTERVAL_MS) {
+    return cached?.results ?? [];
+  }
+
+  lastTinyFishSearchAtMs = Date.now();
 
   interface TinyFishSearchOutput {
     query?: string;
@@ -465,15 +481,18 @@ export async function searchWebWithTinyFish(
     },
   });
 
-  if (!output || !Array.isArray(output.results)) return [];
+  if (!output || !Array.isArray(output.results)) return cached?.results ?? [];
 
-  return output.results.map((r) => ({
+  const results: TinyFishSearchResult[] = output.results.map((r) => ({
     title: r.title || '',
     url: r.url || '',
     snippet: r.snippet || '',
     siteName: r.site_name,
     date: r.date,
   }));
+
+  tinyfishCache.set(query, { results, cachedAtMs: Date.now() });
+  return results;
 }
 
 /**
