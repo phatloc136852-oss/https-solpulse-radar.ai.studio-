@@ -1,5 +1,10 @@
 import type { KolProfile, MonitoredToken, XCallPost } from '../src/shared/types.ts';
-import { fetchProfileWithMonid, hasMonidApiKey } from './monid.ts';
+import {
+  fetchProfileWithMonid,
+  fetchWebPageWithTinyFish,
+  hasAnyTinyFishCapability,
+  hasMonidApiKey,
+} from './monid.ts';
 
 const REQUEST_TIMEOUT_MS = 7000;
 
@@ -53,6 +58,7 @@ export interface DexPair {
   pairCreatedAt?: number;
   info?: {
     imageUrl?: string;
+    websites?: Array<{ label?: string; url?: string }>;
     socials?: Array<{ type?: string; url?: string }>;
   };
 }
@@ -89,6 +95,7 @@ export function applyDexPairToToken(token: MonitoredToken, pair: DexPair | undef
   const created = pair.pairCreatedAt ?? null;
   const liveAgeMinutes = created !== null ? Math.max(0, (Date.now() - created) / 60_000) : token.liveAgeMinutes;
   const priceUsd = pair.priceUsd ? Number.parseFloat(pair.priceUsd) : token.priceUsd;
+  const websiteUrl = pair.info?.websites?.[0]?.url || token.websiteUrl || null;
 
   return {
     ...token,
@@ -108,8 +115,46 @@ export function applyDexPairToToken(token: MonitoredToken, pair: DexPair | undef
     liveLp: lp !== null && Number.isFinite(lp) ? lp : token.liveLp,
     pairCreatedAt: created ?? token.pairCreatedAt,
     liveAgeMinutes,
+    websiteUrl,
+    websiteLore: token.websiteLore ?? null,
     lastUpdatedAt: new Date().toISOString(),
   };
+}
+
+const websiteLoreCache = new Map<string, { lore: string; cachedAtMs: number }>();
+
+/**
+ * Uses TinyFetch (direct TinyFish or Monid fallback) to extract clean Markdown lore from the token's official site.
+ */
+export async function fetchTokenWebsiteLore(
+  mint: string,
+  websiteUrl: string
+): Promise<string | null> {
+  if (!websiteUrl || !websiteUrl.startsWith('http') || !hasAnyTinyFishCapability()) return null;
+
+  const cached = websiteLoreCache.get(mint);
+  if (cached && Date.now() - cached.cachedAtMs < 60 * 60_000) {
+    return cached.lore;
+  }
+
+  try {
+    const pages = await fetchWebPageWithTinyFish([websiteUrl]);
+    if (!pages || pages.length === 0 || !pages[0].markdown) return null;
+
+    const clean = pages[0].markdown
+      .replace(/[#*`_\[\]()]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 360);
+
+    if (clean.length > 20) {
+      websiteLoreCache.set(mint, { lore: clean, cachedAtMs: Date.now() });
+      return clean;
+    }
+  } catch {
+    // Non-fatal lore fetch
+  }
+  return null;
 }
 
 interface RugCheckReport {

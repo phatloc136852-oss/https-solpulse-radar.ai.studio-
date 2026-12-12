@@ -172,6 +172,8 @@ export interface MonitoredToken {
   logMc: number | null;
   logLp: number | null;
   logAgeMinutes: number | null;
+  websiteUrl?: string | null;
+  websiteLore?: string | null;
   calls: XCallPost[];
   bestCaller: string;
   totalCallCount: number;

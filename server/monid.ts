@@ -1,14 +1,15 @@
 import type { FxAuthorData } from './liveFetcher.ts';
 
 const MONID_API_BASE = 'https://api.monid.ai';
+const TINYFISH_DIRECT_API_BASE = 'https://agent.tinyfish.ai/v1';
 const TIMEOUT_MS = 35_000;
-export const MONID_SEARCH_MIN_INTERVAL_MS = 90_000; // 90 seconds between background searches (~40/hr max, below 50/hr limit)
+export const MONID_SEARCH_MIN_INTERVAL_MS = 90_000; // 90 seconds between background X searches (~40/hr max)
 const PROFILE_CACHE_TTL_MS = 60 * 60_000; // 1 hour profile cache
 const SEARCH_CACHE_TTL_MS = 4 * 60_000; // 4 minutes search cache
 
 // Monid rate limit tracking per provider
-let sftCooldownUntilMs = Date.now() + 360_000; // SFT (Simple Free Tools) 50/hr & 200/day limit
-let tinyfishCooldownUntilMs = 0; // TinyFish 500/hr limit (independent of SFT)
+let sftCooldownUntilMs = Date.now() + 360_000; // SFT 50/hr & 200/day limit
+let tinyfishCooldownUntilMs = 0; // TinyFish 500/hr limit
 let lastMonidSearchAtMs = 0;
 
 interface ProfileCacheItem {
@@ -29,6 +30,18 @@ export function hasMonidApiKey(): boolean {
 
 export function getMonidApiKey(): string {
   return process.env.MONID_API_KEY?.trim() || '';
+}
+
+export function hasTinyFishDirectKey(): boolean {
+  return Boolean(process.env.TINYFISH_API_KEY?.trim());
+}
+
+export function getTinyFishDirectKey(): string {
+  return process.env.TINYFISH_API_KEY?.trim() || '';
+}
+
+export function hasAnyTinyFishCapability(): boolean {
+  return hasTinyFishDirectKey() || hasMonidApiKey();
 }
 
 export function isMonidInCooldown(): boolean {
@@ -132,7 +145,6 @@ interface MonidRunResponse<T = unknown> {
 
 /**
  * Call Monid unified broker: POST https://api.monid.ai/v1/run
- * Supports body, queryParams, and pathParams.
  */
 async function callMonidRun<T>(
   provider: string,
@@ -146,7 +158,6 @@ async function callMonidRun<T>(
   const key = getMonidApiKey();
   if (!key) return null;
 
-  // Provider-level cooldown check
   if (provider === 'sft' && Date.now() < sftCooldownUntilMs) {
     return null;
   }
@@ -436,22 +447,31 @@ export async function fetchRepliesWithMonid(
   }));
 }
 
+// ==========================================
+// TinyFish Dual-Key Engine (Direct + Monid)
+// ==========================================
+
 const tinyfishCache = new Map<string, { results: TinyFishSearchResult[]; cachedAtMs: number }>();
 const TINYFISH_CACHE_TTL_MS = 6 * 60_000; // 6 minutes cache
 let lastTinyFishSearchAtMs = 0;
-export const TINYFISH_MIN_INTERVAL_MS = 180_000; // 3 minutes interval (~20 calls/hr max, only 4% of 500/hr quota)
+export const TINYFISH_MIN_INTERVAL_MS = 180_000; // 3 minutes interval (~20 calls/hr max)
 
 /**
- * TinyFish Free Web & News Search via Monid: 500 requests/hour limit, completely free.
+ * TinyFish Web Search with Dual-Key resolution:
+ * 1. Checks TINYFISH_API_KEY (direct agent.tinyfish.ai API)
+ * 2. Falls back automatically to MONID_API_KEY (api.monid.ai provider: tinyfish)
  * Throttled to ~20 requests/hour with 6-minute cache to guarantee quota is never exhausted.
  */
 export async function searchWebWithTinyFish(
   query: string,
   recencyMinutes = 720
 ): Promise<TinyFishSearchResult[]> {
-  if (!hasMonidApiKey() || Date.now() < tinyfishCooldownUntilMs) return [];
+  if (!hasAnyTinyFishCapability() || Date.now() < tinyfishCooldownUntilMs) return [];
 
-  const cached = tinyfishCache.get(query);
+  const cleanQuery = query.trim();
+  if (!cleanQuery) return [];
+
+  const cached = tinyfishCache.get(cleanQuery);
   if (cached && Date.now() - cached.cachedAtMs < TINYFISH_CACHE_TTL_MS) {
     return cached.results;
   }
@@ -462,6 +482,49 @@ export async function searchWebWithTinyFish(
 
   lastTinyFishSearchAtMs = Date.now();
 
+  // Route 1: Direct TinyFish if TINYFISH_API_KEY is configured
+  const directKey = getTinyFishDirectKey();
+  if (directKey) {
+    try {
+      const searchUrl = `${TINYFISH_DIRECT_API_BASE}/search?query=${encodeURIComponent(cleanQuery)}&recency_minutes=${recencyMinutes}&domain_type=web`;
+      const directRes = await fetch(searchUrl, {
+        method: 'GET',
+        headers: {
+          'X-API-Key': directKey,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(12000),
+      });
+
+      if (directRes.ok) {
+        const json = (await directRes.json()) as {
+          results?: Array<{
+            title?: string;
+            url?: string;
+            snippet?: string;
+            site_name?: string;
+            date?: string;
+          }>;
+        };
+
+        if (Array.isArray(json.results)) {
+          const results: TinyFishSearchResult[] = json.results.map((r) => ({
+            title: r.title || '',
+            url: r.url || '',
+            snippet: r.snippet || '',
+            siteName: r.site_name,
+            date: r.date,
+          }));
+          tinyfishCache.set(cleanQuery, { results, cachedAtMs: Date.now() });
+          return results;
+        }
+      }
+    } catch {
+      // Fallback to Monid below
+    }
+  }
+
+  // Route 2: Monid broker fallback using MONID_API_KEY
   interface TinyFishSearchOutput {
     query?: string;
     results?: Array<{
@@ -475,7 +538,7 @@ export async function searchWebWithTinyFish(
 
   const output = await callMonidRun<TinyFishSearchOutput>('tinyfish', '/free/search', {
     queryParams: {
-      query,
+      query: cleanQuery,
       recency_minutes: recencyMinutes,
       domain_type: 'web',
     },
@@ -491,19 +554,67 @@ export async function searchWebWithTinyFish(
     date: r.date,
   }));
 
-  tinyfishCache.set(query, { results, cachedAtMs: Date.now() });
+  tinyfishCache.set(cleanQuery, { results, cachedAtMs: Date.now() });
   return results;
 }
 
 /**
- * TinyFish Free Web Fetcher via Monid: 1,000 URLs/day limit, completely free.
+ * TinyFish Web Fetcher with Dual-Key resolution:
+ * 1. Checks TINYFISH_API_KEY (direct agent.tinyfish.ai API)
+ * 2. Falls back automatically to MONID_API_KEY (api.monid.ai provider: tinyfish)
  * Renders pages in a real browser and extracts clean Markdown for token lore/whitepapers.
  */
 export async function fetchWebPageWithTinyFish(
   urls: string[]
 ): Promise<Array<{ url: string; markdown: string; title?: string }>> {
-  if (!hasMonidApiKey() || Date.now() < tinyfishCooldownUntilMs || urls.length === 0) return [];
+  if (!hasAnyTinyFishCapability() || Date.now() < tinyfishCooldownUntilMs || urls.length === 0) {
+    return [];
+  }
 
+  const validUrls = urls.filter((u) => typeof u === 'string' && u.startsWith('http')).slice(0, 5);
+  if (validUrls.length === 0) return [];
+
+  // Route 1: Direct TinyFish if TINYFISH_API_KEY is configured
+  const directKey = getTinyFishDirectKey();
+  if (directKey) {
+    try {
+      const directRes = await fetch(`${TINYFISH_DIRECT_API_BASE}/fetch`, {
+        method: 'POST',
+        headers: {
+          'X-API-Key': directKey,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          urls: validUrls,
+          format: 'markdown',
+        }),
+        signal: AbortSignal.timeout(20000),
+      });
+
+      if (directRes.ok) {
+        const json = (await directRes.json()) as {
+          results?: Array<{
+            url?: string;
+            text?: string;
+            title?: string;
+          }>;
+        };
+
+        if (Array.isArray(json.results)) {
+          return json.results.map((r) => ({
+            url: r.url || '',
+            markdown: r.text || '',
+            title: r.title,
+          }));
+        }
+      }
+    } catch {
+      // Fallback to Monid below
+    }
+  }
+
+  // Route 2: Monid broker fallback using MONID_API_KEY
   interface TinyFishFetchOutput {
     results?: Array<{
       url?: string;
@@ -515,7 +626,7 @@ export async function fetchWebPageWithTinyFish(
 
   const output = await callMonidRun<TinyFishFetchOutput>('tinyfish', '/free/fetch', {
     body: {
-      urls: urls.slice(0, 5),
+      urls: validUrls,
       format: 'markdown',
     },
   });
