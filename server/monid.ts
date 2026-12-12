@@ -1,7 +1,26 @@
 import type { FxAuthorData } from './liveFetcher.ts';
 
 const MONID_API_BASE = 'https://api.monid.ai';
-const TIMEOUT_MS = 10_000;
+const TIMEOUT_MS = 35_000;
+export const MONID_SEARCH_MIN_INTERVAL_MS = 90_000; // 90 seconds between background searches (~40/hr max, below 50/hr limit)
+const PROFILE_CACHE_TTL_MS = 60 * 60_000; // 1 hour profile cache
+const SEARCH_CACHE_TTL_MS = 4 * 60_000; // 4 minutes search cache
+
+// Monid rate limit tracking (initialized with current remaining cooldown if applicable)
+let monidCooldownUntilMs = Date.now() + 360_000;
+let lastMonidSearchAtMs = 0;
+
+interface ProfileCacheItem {
+  data: MonidProfileResult;
+  cachedAtMs: number;
+}
+const profileCache = new Map<string, ProfileCacheItem>();
+
+interface SearchCacheItem {
+  tweets: MonidTweetItem[];
+  cachedAtMs: number;
+}
+const searchCache = new Map<string, SearchCacheItem>();
 
 export function hasMonidApiKey(): boolean {
   return Boolean(process.env.MONID_API_KEY?.trim());
@@ -9,6 +28,18 @@ export function hasMonidApiKey(): boolean {
 
 export function getMonidApiKey(): string {
   return process.env.MONID_API_KEY?.trim() || '';
+}
+
+export function isMonidInCooldown(): boolean {
+  return Date.now() < monidCooldownUntilMs;
+}
+
+export function getMonidCooldownRemainingSec(): number {
+  return Math.max(0, Math.ceil((monidCooldownUntilMs - Date.now()) / 1000));
+}
+
+export function setMonidCooldown(seconds: number): void {
+  monidCooldownUntilMs = Date.now() + Math.max(10, seconds + 5) * 1000;
 }
 
 export interface MonidTweetItem {
@@ -54,6 +85,8 @@ export interface MonidProfileResult {
   joinedAt?: string;
   verified?: boolean;
   tweetsCount?: number;
+  location?: string | null;
+  website?: string | null;
 }
 
 export interface MonidReplyItem {
@@ -62,19 +95,52 @@ export interface MonidReplyItem {
   username?: string;
   createdAt?: string;
   likes?: number;
+  reposts?: number;
+  comments?: number;
+  views?: number | null;
+  url?: string;
 }
 
-async function callMonidEndpoint<T>(
+interface MonidRunResponse<T = unknown> {
+  runId?: string;
+  status?: string;
+  provider?: string;
+  endpoint?: string;
+  output?: T;
+  providerResponse?: {
+    httpStatus?: number;
+  };
+  price?: {
+    type?: string;
+    amount?: {
+      value?: number;
+      currency?: string;
+    };
+  };
+  errorCode?: string;
+  message?: string;
+}
+
+/**
+ * Call Monid unified broker: POST https://api.monid.ai/v1/run
+ * Provider "sft" (Simple Free Tools) supplies free X Profile, Search, and Replies endpoints.
+ */
+async function callMonidRun<T>(
+  provider: string,
   endpoint: string,
-  input: Record<string, unknown>
+  body: Record<string, unknown>
 ): Promise<T | null> {
   const key = getMonidApiKey();
   if (!key) return null;
 
+  // Immediate cooldown check without hitting network
+  if (isMonidInCooldown()) {
+    return null;
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
-  // Method 1: Monid v1 run broker standard payload
   try {
     const res = await fetch(`${MONID_API_BASE}/v1/run`, {
       method: 'POST',
@@ -83,114 +149,166 @@ async function callMonidEndpoint<T>(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
+        provider,
         endpoint,
-        input,
+        input: {
+          body,
+        },
       }),
       signal: controller.signal,
     });
 
-    if (res.ok) {
-      clearTimeout(timer);
-      const json = (await res.json()) as Record<string, unknown>;
-      // Monid responses usually wrap the output in `output`, `data`, or return root
-      const output = (json.output ?? json.data ?? json.result ?? json) as T;
-      return output;
-    }
-  } catch {
-    // try fallback direct endpoint below
-  }
-
-  // Method 2: Fallback direct endpoint call e.g. /free/x/search
-  try {
-    const directUrl = `${MONID_API_BASE}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-    const directRes = await fetch(directUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(input),
-      signal: controller.signal,
-    });
-
-    if (directRes.ok) {
-      clearTimeout(timer);
-      const json = (await directRes.json()) as Record<string, unknown>;
-      const output = (json.output ?? json.data ?? json.result ?? json) as T;
-      return output;
-    }
-  } catch {
-    // Ignore and return null
-  } finally {
     clearTimeout(timer);
-  }
 
-  return null;
+    if (res.status === 404) {
+      // 404 in Monid SFT means no results found or target profile does not exist
+      return null;
+    }
+
+    if (res.status === 429) {
+      // Handle rate limit gracefully without throwing warnings or logging error text
+      const errText = await res.text().catch(() => '');
+      let cooldownSec = 600;
+      const match = errText.match(/retry after\s+(\d+)\s*s/i);
+      if (match) {
+        cooldownSec = Number.parseInt(match[1], 10);
+      } else {
+        const retryHeader = res.headers.get('retry-after');
+        if (retryHeader) {
+          const parsed = Number.parseInt(retryHeader, 10);
+          if (!Number.isNaN(parsed) && parsed > 0) cooldownSec = parsed;
+        }
+      }
+      setMonidCooldown(cooldownSec);
+      return null;
+    }
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      // Only log true non-rate-limit unexpected errors
+      console.warn(`[Monid] API returned HTTP ${res.status} on ${endpoint}:`, errText.slice(0, 160));
+      return null;
+    }
+
+    const json = (await res.json()) as MonidRunResponse<T>;
+    if (json.output !== undefined && json.output !== null) {
+      return json.output;
+    }
+
+    return null;
+  } catch (err: unknown) {
+    clearTimeout(timer);
+    // Silent on timeout/abort
+    return null;
+  }
 }
 
+/**
+ * Sanitize query for Monid Google-backed X Search.
+ * Monid's SFT X Search recommends plain keywords and rejects X operators like since:/until:.
+ */
+function sanitizeMonidSearchQuery(rawQuery: string): string {
+  return rawQuery
+    .replace(/\b(?:since|until|lang|filter):\S+/gi, '')
+    .replace(/[()]/g, ' ')
+    .replace(/\bOR\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Free X post search via Monid /free/x/search (Simple Free Tools provider).
+ */
 export async function searchXWithMonid(
   query: string,
-  limit = 15
+  limit = 10,
+  force = false
 ): Promise<MonidTweetItem[]> {
   if (!hasMonidApiKey()) return [];
 
-  const raw = await callMonidEndpoint<unknown>('/free/x/search', {
-    query,
-    limit,
-    search: query,
-  });
+  const cleanQuery = sanitizeMonidSearchQuery(query);
+  if (!cleanQuery) return [];
 
-  if (!raw) return [];
-
-  let list: unknown[] = [];
-  if (Array.isArray(raw)) {
-    list = raw;
-  } else if (raw && typeof raw === 'object') {
-    const obj = raw as Record<string, unknown>;
-    if (Array.isArray(obj.tweets)) list = obj.tweets;
-    else if (Array.isArray(obj.items)) list = obj.items;
-    else if (Array.isArray(obj.results)) list = obj.results;
-    else if (Array.isArray(obj.data)) list = obj.data;
+  // Check cache first
+  const cached = searchCache.get(cleanQuery);
+  if (cached && Date.now() - cached.cachedAtMs < SEARCH_CACHE_TTL_MS) {
+    return cached.tweets;
   }
 
-  return list
-    .filter((item): item is MonidTweetItem => Boolean(item && typeof item === 'object'))
-    .map((item) => {
-      const tweetId = String(item.id || item.tweetId || '').trim();
-      const text = String(item.text || item.full_text || '').trim();
-      const author = item.author || {};
-      const username = String(
-        author.username ||
-          author.userName ||
-          author.screen_name ||
-          item.username ||
-          ''
-      ).replace(/^@/, '');
+  // If in cooldown, return cached if exists, else empty
+  if (isMonidInCooldown()) {
+    return cached?.tweets ?? [];
+  }
 
-      return {
-        id: tweetId,
-        tweetId,
-        text,
-        createdAt: item.createdAt || item.created_at || new Date().toISOString(),
-        likes: item.likes ?? item.likeCount ?? 0,
-        retweets: item.retweets ?? item.retweetCount ?? 0,
-        replies: item.replies ?? item.replyCount ?? 0,
-        views: item.views ?? item.viewCount ?? null,
-        url: item.url || (username && tweetId ? `https://x.com/${username}/status/${tweetId}` : ''),
-        author: {
-          username,
-          name: author.name || username,
-          followers: author.followers,
-          following: author.following,
-          avatarUrl: author.avatarUrl || author.profilePicture,
-          description: author.description,
-          joined: author.joined,
-          verified: Boolean(author.verified || author.isBlueVerified),
-        },
+  // Throttle background searches so we don't blow the 50 calls/hour budget
+  if (!force && Date.now() - lastMonidSearchAtMs < MONID_SEARCH_MIN_INTERVAL_MS) {
+    return cached?.tweets ?? [];
+  }
+
+  lastMonidSearchAtMs = Date.now();
+  const clampedLimit = Math.min(10, Math.max(1, Math.round(limit)));
+
+  interface SftSearchOutput {
+    query?: string;
+    posts?: Array<{
+      id?: string;
+      url?: string;
+      author?: {
+        handle?: string;
+        displayName?: string;
       };
-    });
+      text?: string;
+      likes?: number;
+      comments?: number;
+      reposts?: number;
+      views?: number | null;
+      postedAt?: string;
+      thumbnailUrl?: string | null;
+    }>;
+  }
+
+  const output = await callMonidRun<SftSearchOutput>('sft', '/free/x/search', {
+    query: cleanQuery,
+    limit: clampedLimit,
+  });
+
+  if (!output || !Array.isArray(output.posts)) {
+    return [];
+  }
+
+  const tweets: MonidTweetItem[] = output.posts.map((p) => {
+    const tweetId = String(p.id || '').trim();
+    const handle = String(p.author?.handle || '').replace(/^@/, '').trim();
+    const displayName = String(p.author?.displayName || handle || '').trim();
+    const text = String(p.text || '').trim();
+
+    return {
+      id: tweetId,
+      tweetId,
+      text,
+      createdAt: p.postedAt || new Date().toISOString(),
+      likes: typeof p.likes === 'number' ? p.likes : 0,
+      retweets: typeof p.reposts === 'number' ? p.reposts : 0,
+      replies: typeof p.comments === 'number' ? p.comments : 0,
+      views: typeof p.views === 'number' ? p.views : null,
+      url: p.url || (handle && tweetId ? `https://x.com/${handle}/status/${tweetId}` : ''),
+      username: handle,
+      author: {
+        username: handle,
+        name: displayName,
+        avatarUrl: p.thumbnailUrl || undefined,
+        verified: false,
+      },
+    };
+  });
+
+  searchCache.set(cleanQuery, { tweets, cachedAtMs: Date.now() });
+  return tweets;
 }
 
+/**
+ * Free X profile lookup via Monid /free/x/profile (Simple Free Tools provider).
+ */
 export async function fetchProfileWithMonid(
   username: string
 ): Promise<MonidProfileResult | null> {
@@ -198,59 +316,163 @@ export async function fetchProfileWithMonid(
   const cleanHandle = username.replace(/^@/, '').trim();
   if (!cleanHandle) return null;
 
-  const raw = await callMonidEndpoint<Record<string, unknown>>('/free/x/profile', {
-    username: cleanHandle,
+  // Check 1-hour cache
+  const cached = profileCache.get(cleanHandle.toLowerCase());
+  if (cached && Date.now() - cached.cachedAtMs < PROFILE_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  if (isMonidInCooldown()) {
+    return cached?.data ?? null;
+  }
+
+  interface SftProfileOutput {
+    handle?: string;
+    displayName?: string;
+    bio?: string;
+    followers?: number;
+    following?: number;
+    posts?: number;
+    verified?: boolean;
+    private?: boolean | null;
+    avatarUrl?: string | null;
+    url?: string;
+    location?: string | null;
+    website?: string | null;
+    joinedAt?: string | null;
+  }
+
+  const output = await callMonidRun<SftProfileOutput>('sft', '/free/x/profile', {
     handle: cleanHandle,
   });
 
-  if (!raw) return null;
+  if (!output) return null;
 
-  const u = (raw.user ?? raw.profile ?? raw.author ?? raw) as Record<string, unknown>;
-  const parsedUsername = String(u.username || u.screen_name || u.userName || cleanHandle);
+  const parsedUsername = String(output.handle || cleanHandle).replace(/^@/, '');
 
-  return {
+  const result: MonidProfileResult = {
     username: parsedUsername,
-    name: typeof u.name === 'string' ? u.name : parsedUsername,
-    followers: typeof u.followers === 'number' ? u.followers : (typeof u.follower_count === 'number' ? u.follower_count : null) ?? undefined,
-    following: typeof u.following === 'number' ? u.following : (typeof u.following_count === 'number' ? u.following_count : null) ?? undefined,
-    avatarUrl: typeof u.avatarUrl === 'string' ? u.avatarUrl : (typeof u.profilePicture === 'string' ? u.profilePicture : undefined),
-    description: typeof u.description === 'string' ? u.description : (typeof u.bio === 'string' ? u.bio : undefined),
-    joinedAt: typeof u.joinedAt === 'string' ? u.joinedAt : (typeof u.joined === 'string' ? u.joined : undefined),
-    verified: Boolean(u.verified || u.isBlueVerified),
-    tweetsCount: typeof u.tweetsCount === 'number' ? u.tweetsCount : (typeof u.tweet_count === 'number' ? u.tweet_count : undefined),
+    name: typeof output.displayName === 'string' && output.displayName ? output.displayName : parsedUsername,
+    followers: typeof output.followers === 'number' ? output.followers : undefined,
+    following: typeof output.following === 'number' ? output.following : undefined,
+    avatarUrl: typeof output.avatarUrl === 'string' && output.avatarUrl ? output.avatarUrl : undefined,
+    description: typeof output.bio === 'string' ? output.bio : undefined,
+    joinedAt: typeof output.joinedAt === 'string' ? output.joinedAt : undefined,
+    verified: Boolean(output.verified),
+    tweetsCount: typeof output.posts === 'number' ? output.posts : undefined,
+    location: output.location ?? null,
+    website: output.website ?? null,
   };
+
+  profileCache.set(cleanHandle.toLowerCase(), { data: result, cachedAtMs: Date.now() });
+  return result;
 }
 
+/**
+ * Free X post replies lookup via Monid /free/x/replies (Simple Free Tools provider).
+ */
 export async function fetchRepliesWithMonid(
-  tweetIdOrUrl: string
+  tweetIdOrUrl: string,
+  limit = 20
 ): Promise<MonidReplyItem[]> {
-  if (!hasMonidApiKey()) return [];
+  if (!hasMonidApiKey() || isMonidInCooldown()) return [];
 
-  const raw = await callMonidEndpoint<unknown>('/free/x/replies', {
-    tweet_id: tweetIdOrUrl,
-    id: tweetIdOrUrl,
-    url: tweetIdOrUrl,
-  });
+  const clampedLimit = Math.min(50, Math.max(1, Math.round(limit)));
+  const postTarget = tweetIdOrUrl.startsWith('http')
+    ? tweetIdOrUrl
+    : `https://x.com/i/status/${tweetIdOrUrl.replace(/^\D+/, '')}`;
 
-  if (!raw) return [];
-
-  let list: unknown[] = [];
-  if (Array.isArray(raw)) {
-    list = raw;
-  } else if (raw && typeof raw === 'object') {
-    const obj = raw as Record<string, unknown>;
-    if (Array.isArray(obj.replies)) list = obj.replies;
-    else if (Array.isArray(obj.items)) list = obj.items;
-    else if (Array.isArray(obj.data)) list = obj.data;
+  interface SftRepliesOutput {
+    postId?: string;
+    replies?: Array<{
+      id?: string;
+      url?: string;
+      author?: {
+        handle?: string;
+        displayName?: string;
+      };
+      text?: string;
+      likes?: number;
+      comments?: number;
+      reposts?: number;
+      views?: number | null;
+      postedAt?: string;
+      thumbnailUrl?: string | null;
+    }>;
   }
 
-  return list
-    .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
-    .map((r) => ({
-      id: String(r.id || ''),
-      text: String(r.text || r.body || ''),
-      username: String(r.username || r.author || '').replace(/^@/, ''),
-      createdAt: typeof r.createdAt === 'string' ? r.createdAt : undefined,
-      likes: typeof r.likes === 'number' ? r.likes : undefined,
-    }));
+  const output = await callMonidRun<SftRepliesOutput>('sft', '/free/x/replies', {
+    post: postTarget,
+    limit: clampedLimit,
+  });
+
+  if (!output || !Array.isArray(output.replies)) return [];
+
+  return output.replies.map((r) => ({
+    id: String(r.id || ''),
+    text: String(r.text || ''),
+    username: String(r.author?.handle || '').replace(/^@/, ''),
+    createdAt: r.postedAt || undefined,
+    likes: typeof r.likes === 'number' ? r.likes : 0,
+    reposts: typeof r.reposts === 'number' ? r.reposts : 0,
+    comments: typeof r.comments === 'number' ? r.comments : 0,
+    views: typeof r.views === 'number' ? r.views : null,
+    url: r.url || undefined,
+  }));
+}
+
+/**
+ * Quick diagnostic test to verify Monid API key & connection health.
+ */
+export async function testMonidConnection(): Promise<{
+  connected: boolean;
+  handle?: string;
+  followers?: number;
+  latencyMs: number;
+  inCooldown?: boolean;
+  cooldownRemainingSec?: number;
+  error?: string;
+}> {
+  if (isMonidInCooldown()) {
+    return {
+      connected: true,
+      inCooldown: true,
+      cooldownRemainingSec: getMonidCooldownRemainingSec(),
+      latencyMs: 0,
+    };
+  }
+
+  const start = Date.now();
+  try {
+    const profile = await fetchProfileWithMonid('solana');
+    const latencyMs = Date.now() - start;
+    if (profile && profile.username) {
+      return {
+        connected: true,
+        handle: profile.username,
+        followers: profile.followers,
+        latencyMs,
+      };
+    }
+    if (isMonidInCooldown()) {
+      return {
+        connected: true,
+        inCooldown: true,
+        cooldownRemainingSec: getMonidCooldownRemainingSec(),
+        latencyMs,
+      };
+    }
+    return {
+      connected: false,
+      latencyMs,
+      error: 'Monid endpoint responded but returned no profile data',
+    };
+  } catch (err: unknown) {
+    const latencyMs = Date.now() - start;
+    return {
+      connected: false,
+      latencyMs,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }

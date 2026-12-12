@@ -7,7 +7,14 @@ import {
   hasGmgnApiKey,
 } from './gmgn.ts';
 import { fetchDexScreenerBatch } from './liveFetcher.ts';
-import { hasMonidApiKey, searchXWithMonid } from './monid.ts';
+import {
+  getMonidCooldownRemainingSec,
+  hasMonidApiKey,
+  isMonidInCooldown,
+  searchXWithMonid,
+} from './monid.ts';
+
+let monidQueryCursor = 0;
 
 const REQUEST_TIMEOUT_MS = 8000;
 const APIFY_TIMEOUT_MS = 45000;
@@ -244,7 +251,7 @@ export function loadHunterSources(persistPath: string): KolHunterSource[] {
     const gmgnMissingMsg =
       'Chưa có GMGN_API_KEY trong file .env (thư mục gốc) hoặc biến môi trường server';
     const xMissingMsg =
-      'Chưa cấu hình APIFY_API_TOKEN, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trên server';
+      'Chưa cấu hình MONID_API_KEY, APIFY_API_TOKEN hoặc TWITTERAPI_IO_KEY trên server';
 
     const byId = new Map<string, KolHunterSource>();
     for (const d of defaults) byId.set(d.id, d);
@@ -274,7 +281,7 @@ export function loadHunterSources(persistPath: string): KolHunterSource[] {
           hasXKey && (item.status === 'needs_key' ? true : item.enabled);
         byId.set(item.id, {
           ...item,
-          label: 'X Search API (Apify / X Scraper)',
+          label: 'X Search API (Monid Free X / Apify)',
           enabled: shouldAutoEnable,
           status: hasXKey ? (shouldAutoEnable ? 'active' : 'idle') : 'needs_key',
           lastError: hasXKey
@@ -1019,14 +1026,26 @@ export async function runXSearchApiSource(
   const seenKeys = new Set<string>();
 
   if (hasMonid) {
-    try {
-      const monidQueries = [
-        query || '("pump" OR "dexscreener.com/solana")',
-        ...sniperTargets.slice(0, 3).map((t) => `${t.mint}`),
-      ];
+    if (isMonidInCooldown()) {
+      if (!apifyToken && !twitterIoKey && !xBearer) {
+        return { candidates: [], error: null, skipped: true };
+      }
+    } else {
+      try {
+        const cleanPrimaryQuery = query
+          ? query.replace(/[()"]/g, ' ').replace(/\bOR\b/gi, ' ').trim()
+          : 'solana memecoin pump';
 
-      for (const q of monidQueries) {
-        const tweets = await searchXWithMonid(q, 15);
+        const monidQueries = [
+          cleanPrimaryQuery || 'solana memecoin pump',
+          ...sniperTargets.slice(0, 2).map((t) => `${t.mint}`),
+        ];
+
+        // Round-robin ONE query per cycle to respect Monid Free Tier 50/hour budget
+        const targetQuery = monidQueries[monidQueryCursor % monidQueries.length];
+        monidQueryCursor = (monidQueryCursor + 1) % monidQueries.length;
+
+        const tweets = await searchXWithMonid(targetQuery, 10, force);
         for (const tw of tweets) {
           const text = tw.text || '';
           const mints = extractSolanaMintsFromText(text);
@@ -1061,9 +1080,9 @@ export async function runXSearchApiSource(
             });
           }
         }
+      } catch {
+        // Non-fatal, fallback to other providers
       }
-    } catch {
-      // Non-fatal, fallback to other providers
     }
   }
 
