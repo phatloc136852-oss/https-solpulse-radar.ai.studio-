@@ -6,8 +6,9 @@ export const MONID_SEARCH_MIN_INTERVAL_MS = 90_000; // 90 seconds between backgr
 const PROFILE_CACHE_TTL_MS = 60 * 60_000; // 1 hour profile cache
 const SEARCH_CACHE_TTL_MS = 4 * 60_000; // 4 minutes search cache
 
-// Monid rate limit tracking (initialized with current remaining cooldown if applicable)
-let monidCooldownUntilMs = Date.now() + 360_000;
+// Monid rate limit tracking per provider
+let sftCooldownUntilMs = Date.now() + 360_000; // SFT (Simple Free Tools) 50/hr & 200/day limit
+let tinyfishCooldownUntilMs = 0; // TinyFish 500/hr limit (independent of SFT)
 let lastMonidSearchAtMs = 0;
 
 interface ProfileCacheItem {
@@ -31,15 +32,15 @@ export function getMonidApiKey(): string {
 }
 
 export function isMonidInCooldown(): boolean {
-  return Date.now() < monidCooldownUntilMs;
+  return Date.now() < sftCooldownUntilMs;
 }
 
 export function getMonidCooldownRemainingSec(): number {
-  return Math.max(0, Math.ceil((monidCooldownUntilMs - Date.now()) / 1000));
+  return Math.max(0, Math.ceil((sftCooldownUntilMs - Date.now()) / 1000));
 }
 
 export function setMonidCooldown(seconds: number): void {
-  monidCooldownUntilMs = Date.now() + Math.max(10, seconds + 5) * 1000;
+  sftCooldownUntilMs = Date.now() + Math.max(10, seconds + 5) * 1000;
 }
 
 export interface MonidTweetItem {
@@ -101,6 +102,14 @@ export interface MonidReplyItem {
   url?: string;
 }
 
+export interface TinyFishSearchResult {
+  title: string;
+  url: string;
+  snippet: string;
+  siteName?: string;
+  date?: string;
+}
+
 interface MonidRunResponse<T = unknown> {
   runId?: string;
   status?: string;
@@ -123,18 +132,25 @@ interface MonidRunResponse<T = unknown> {
 
 /**
  * Call Monid unified broker: POST https://api.monid.ai/v1/run
- * Provider "sft" (Simple Free Tools) supplies free X Profile, Search, and Replies endpoints.
+ * Supports body, queryParams, and pathParams.
  */
 async function callMonidRun<T>(
   provider: string,
   endpoint: string,
-  body: Record<string, unknown>
+  inputPayload: {
+    body?: Record<string, unknown>;
+    queryParams?: Record<string, unknown>;
+    pathParams?: Record<string, unknown>;
+  }
 ): Promise<T | null> {
   const key = getMonidApiKey();
   if (!key) return null;
 
-  // Immediate cooldown check without hitting network
-  if (isMonidInCooldown()) {
+  // Provider-level cooldown check
+  if (provider === 'sft' && Date.now() < sftCooldownUntilMs) {
+    return null;
+  }
+  if (provider === 'tinyfish' && Date.now() < tinyfishCooldownUntilMs) {
     return null;
   }
 
@@ -151,9 +167,7 @@ async function callMonidRun<T>(
       body: JSON.stringify({
         provider,
         endpoint,
-        input: {
-          body,
-        },
+        input: inputPayload,
       }),
       signal: controller.signal,
     });
@@ -161,12 +175,10 @@ async function callMonidRun<T>(
     clearTimeout(timer);
 
     if (res.status === 404) {
-      // 404 in Monid SFT means no results found or target profile does not exist
       return null;
     }
 
     if (res.status === 429) {
-      // Handle rate limit gracefully without throwing warnings or logging error text
       const errText = await res.text().catch(() => '');
       let cooldownSec = 600;
       const match = errText.match(/retry after\s+(\d+)\s*s/i);
@@ -179,13 +191,16 @@ async function callMonidRun<T>(
           if (!Number.isNaN(parsed) && parsed > 0) cooldownSec = parsed;
         }
       }
-      setMonidCooldown(cooldownSec);
+      if (provider === 'sft') {
+        setMonidCooldown(cooldownSec);
+      } else if (provider === 'tinyfish') {
+        tinyfishCooldownUntilMs = Date.now() + Math.max(10, cooldownSec + 5) * 1000;
+      }
       return null;
     }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      // Only log true non-rate-limit unexpected errors
       console.warn(`[Monid] API returned HTTP ${res.status} on ${endpoint}:`, errText.slice(0, 160));
       return null;
     }
@@ -196,16 +211,14 @@ async function callMonidRun<T>(
     }
 
     return null;
-  } catch (err: unknown) {
+  } catch {
     clearTimeout(timer);
-    // Silent on timeout/abort
     return null;
   }
 }
 
 /**
  * Sanitize query for Monid Google-backed X Search.
- * Monid's SFT X Search recommends plain keywords and rejects X operators like since:/until:.
  */
 function sanitizeMonidSearchQuery(rawQuery: string): string {
   return rawQuery
@@ -229,18 +242,15 @@ export async function searchXWithMonid(
   const cleanQuery = sanitizeMonidSearchQuery(query);
   if (!cleanQuery) return [];
 
-  // Check cache first
   const cached = searchCache.get(cleanQuery);
   if (cached && Date.now() - cached.cachedAtMs < SEARCH_CACHE_TTL_MS) {
     return cached.tweets;
   }
 
-  // If in cooldown, return cached if exists, else empty
   if (isMonidInCooldown()) {
     return cached?.tweets ?? [];
   }
 
-  // Throttle background searches so we don't blow the 50 calls/hour budget
   if (!force && Date.now() - lastMonidSearchAtMs < MONID_SEARCH_MIN_INTERVAL_MS) {
     return cached?.tweets ?? [];
   }
@@ -268,8 +278,10 @@ export async function searchXWithMonid(
   }
 
   const output = await callMonidRun<SftSearchOutput>('sft', '/free/x/search', {
-    query: cleanQuery,
-    limit: clampedLimit,
+    body: {
+      query: cleanQuery,
+      limit: clampedLimit,
+    },
   });
 
   if (!output || !Array.isArray(output.posts)) {
@@ -316,7 +328,6 @@ export async function fetchProfileWithMonid(
   const cleanHandle = username.replace(/^@/, '').trim();
   if (!cleanHandle) return null;
 
-  // Check 1-hour cache
   const cached = profileCache.get(cleanHandle.toLowerCase());
   if (cached && Date.now() - cached.cachedAtMs < PROFILE_CACHE_TTL_MS) {
     return cached.data;
@@ -343,7 +354,9 @@ export async function fetchProfileWithMonid(
   }
 
   const output = await callMonidRun<SftProfileOutput>('sft', '/free/x/profile', {
-    handle: cleanHandle,
+    body: {
+      handle: cleanHandle,
+    },
   });
 
   if (!output) return null;
@@ -402,8 +415,10 @@ export async function fetchRepliesWithMonid(
   }
 
   const output = await callMonidRun<SftRepliesOutput>('sft', '/free/x/replies', {
-    post: postTarget,
-    limit: clampedLimit,
+    body: {
+      post: postTarget,
+      limit: clampedLimit,
+    },
   });
 
   if (!output || !Array.isArray(output.replies)) return [];
@@ -418,6 +433,80 @@ export async function fetchRepliesWithMonid(
     comments: typeof r.comments === 'number' ? r.comments : 0,
     views: typeof r.views === 'number' ? r.views : null,
     url: r.url || undefined,
+  }));
+}
+
+/**
+ * TinyFish Free Web & News Search via Monid: 500 requests/hour limit, completely free.
+ * Great for discovering trending Solana tokens, news mentions, and blog calls across the web.
+ */
+export async function searchWebWithTinyFish(
+  query: string,
+  recencyMinutes = 720
+): Promise<TinyFishSearchResult[]> {
+  if (!hasMonidApiKey() || Date.now() < tinyfishCooldownUntilMs) return [];
+
+  interface TinyFishSearchOutput {
+    query?: string;
+    results?: Array<{
+      title?: string;
+      url?: string;
+      snippet?: string;
+      site_name?: string;
+      date?: string;
+    }>;
+  }
+
+  const output = await callMonidRun<TinyFishSearchOutput>('tinyfish', '/free/search', {
+    queryParams: {
+      query,
+      recency_minutes: recencyMinutes,
+      domain_type: 'web',
+    },
+  });
+
+  if (!output || !Array.isArray(output.results)) return [];
+
+  return output.results.map((r) => ({
+    title: r.title || '',
+    url: r.url || '',
+    snippet: r.snippet || '',
+    siteName: r.site_name,
+    date: r.date,
+  }));
+}
+
+/**
+ * TinyFish Free Web Fetcher via Monid: 1,000 URLs/day limit, completely free.
+ * Renders pages in a real browser and extracts clean Markdown for token lore/whitepapers.
+ */
+export async function fetchWebPageWithTinyFish(
+  urls: string[]
+): Promise<Array<{ url: string; markdown: string; title?: string }>> {
+  if (!hasMonidApiKey() || Date.now() < tinyfishCooldownUntilMs || urls.length === 0) return [];
+
+  interface TinyFishFetchOutput {
+    results?: Array<{
+      url?: string;
+      text?: string;
+      title?: string;
+      status?: number;
+    }>;
+  }
+
+  const output = await callMonidRun<TinyFishFetchOutput>('tinyfish', '/free/fetch', {
+    body: {
+      urls: urls.slice(0, 5),
+      format: 'markdown',
+    },
+  });
+
+  if (!output || !Array.isArray(output.results)) return [];
+
+  return output.results.map((r) => ({
+    url: r.url || '',
+    markdown: r.text || '',
+    title: r.title,
   }));
 }
 

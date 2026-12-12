@@ -11,6 +11,7 @@ import {
   getMonidCooldownRemainingSec,
   hasMonidApiKey,
   isMonidInCooldown,
+  searchWebWithTinyFish,
   searchXWithMonid,
 } from './monid.ts';
 
@@ -235,6 +236,21 @@ export function getDefaultHunterSources(): KolHunterSource[] {
       discoveredKolsCount: 0,
       discoveredCasCount: 0,
     },
+    {
+      id: 'builtin-tinyfish-web',
+      kind: 'dex_keyword_search',
+      label: 'TinyFish Web & News Sweep (Monid Free 500/h)',
+      target: 'solana memecoin pump.fun dexscreener',
+      builtIn: true,
+      enabled: hasMonidApiKey(),
+      status: hasMonidApiKey() ? 'active' : 'needs_key',
+      lastRunAt: null,
+      lastError: hasMonidApiKey()
+        ? null
+        : 'Chưa cấu hình MONID_API_KEY trong .env trên server',
+      discoveredKolsCount: 0,
+      discoveredCasCount: 0,
+    },
   ];
 }
 
@@ -289,6 +305,21 @@ export function loadHunterSources(persistPath: string): KolHunterSource[] {
               ? null
               : item.lastError
             : xMissingMsg,
+        });
+      } else if (item.id === 'builtin-tinyfish-web') {
+        const hasMonid = hasMonidApiKey();
+        const shouldAutoEnable =
+          hasMonid && (item.status === 'needs_key' ? true : item.enabled);
+        byId.set(item.id, {
+          ...item,
+          label: 'TinyFish Web & News Sweep (Monid Free 500/h)',
+          enabled: shouldAutoEnable,
+          status: hasMonid ? (shouldAutoEnable ? 'active' : 'idle') : 'needs_key',
+          lastError: hasMonid
+            ? item.status === 'needs_key'
+              ? null
+              : item.lastError
+            : 'Chưa cấu hình MONID_API_KEY trong .env trên server',
         });
       } else {
         byId.set(item.id, item);
@@ -736,6 +767,84 @@ export async function runDexKeywordSource(
   }
 
   return { candidates: candidates.slice(0, 60), error: null };
+}
+
+export async function runTinyFishWebSource(
+  sourceId: string,
+  targetKeywords: string
+): Promise<{ candidates: HuntedSignalCandidate[]; error: string | null }> {
+  if (!hasMonidApiKey()) {
+    return { candidates: [], error: 'Chưa cấu hình MONID_API_KEY trên server' };
+  }
+
+  const query = targetKeywords || 'solana memecoin pump.fun dexscreener';
+  const hits = await searchWebWithTinyFish(query, 720);
+  if (!hits || hits.length === 0) {
+    return { candidates: [], error: null };
+  }
+
+  const mintSet = new Set<string>();
+  for (const h of hits) {
+    const text = `${h.title} ${h.snippet} ${h.url}`;
+    const found = extractSolanaMintsFromText(text);
+    for (const m of found) mintSet.add(m);
+  }
+
+  const mints = Array.from(mintSet).slice(0, 20);
+  if (mints.length === 0) {
+    return { candidates: [], error: null };
+  }
+
+  const dexMap = await fetchDexScreenerBatch(mints);
+  const candidates: HuntedSignalCandidate[] = [];
+  const seenKeys = new Set<string>();
+  const nowIso = new Date().toISOString();
+
+  for (const [mint, pair] of dexMap.entries()) {
+    const socials = pair.info?.socials ?? [];
+    let foundSocial = false;
+    for (const s of socials) {
+      if (!s.url) continue;
+      const parsedX = extractXHandleOrStatus(s.url);
+      if (!parsedX) continue;
+      const key = `${mint}:${parsedX.handle.toLowerCase()}:${parsedX.tweetId ?? 'profile'}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
+      candidates.push({
+        mint,
+        symbolHint: pair.baseToken?.symbol,
+        handle: parsedX.handle,
+        tweetId: parsedX.tweetId,
+        tweetUrl: parsedX.tweetUrl ?? `https://x.com/${parsedX.handle}`,
+        calledAt: nowIso,
+        text: pair.baseToken?.name ? `Token: ${pair.baseToken.name}` : null,
+        discoveredVia: 'dex_x_feed',
+        sourceId,
+      });
+      foundSocial = true;
+    }
+
+    if (!foundSocial) {
+      const key = `${mint}:tinyfish_web`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        candidates.push({
+          mint,
+          symbolHint: pair.baseToken?.symbol,
+          handle: 'TinyFishWeb',
+          tweetId: null,
+          tweetUrl: pair.url || `https://dexscreener.com/solana/${mint}`,
+          calledAt: nowIso,
+          text: `Phát hiện trên Web/Tin tức: ${pair.baseToken?.name || ''} ($${pair.baseToken?.symbol || ''})`,
+          discoveredVia: 'dex_x_feed',
+          sourceId,
+        });
+      }
+    }
+  }
+
+  return { candidates, error: null };
 }
 
 function decodeBasicEntities(input: string): string {

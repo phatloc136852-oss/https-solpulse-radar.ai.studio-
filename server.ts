@@ -29,6 +29,7 @@ import {
   runGmgnCalloutHunterSource,
   runGmgnRankHunterSource,
   runTelegramChannelSource,
+  runTinyFishWebSource,
   runXSearchApiSource,
   saveHunterSources,
   type Gate5SniperTarget,
@@ -1592,7 +1593,11 @@ async function startServer() {
           } else if (src.kind === 'gecko_solana_feed') {
             result = await runGeckoSolanaFeedSource(src.id);
           } else if (src.kind === 'dex_keyword_search') {
-            result = await runDexKeywordSource(src.id, src.target);
+            if (src.id === 'builtin-tinyfish-web') {
+              result = await runTinyFishWebSource(src.id, src.target);
+            } else {
+              result = await runDexKeywordSource(src.id, src.target);
+            }
           } else if (src.kind === 'telegram_channel') {
             result = await runTelegramChannelSource(src.id, src.target);
           } else if (src.kind === 'x_search_api') {
