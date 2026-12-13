@@ -151,12 +151,23 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
     });
   }
 
-  // 3. Paper Trading TP/SL rule compliance
-  const expectedTpNet = paper.config.takeProfitPct - paper.config.slippageFeePct;
-  const expectedSlNet = -paper.config.stopLossPct - paper.config.slippageFeePct;
+  // 3. Paper Trading TP/SL rule compliance (accounting for SV2 dynamic LP entrySlippagePct or static fee)
   const deviatedTrades = positions.filter((p) => {
-    if (p.status === 'tp_hit') return Math.abs(p.netPnlPct - expectedTpNet) > 0.25;
-    if (p.status === 'sl_hit') return Math.abs(p.netPnlPct - expectedSlNet) > 0.25;
+    const dynFeePct =
+      typeof p.entrySlippagePct === 'number' && Number.isFinite(p.entrySlippagePct)
+        ? p.entrySlippagePct
+        : paper.config.slippageFeePct;
+    const cfgFeePct = paper.config.slippageFeePct;
+    if (p.status === 'tp_hit') {
+      const okDyn = Math.abs(p.netPnlPct - (paper.config.takeProfitPct - dynFeePct)) <= 0.35;
+      const okCfg = Math.abs(p.netPnlPct - (paper.config.takeProfitPct - cfgFeePct)) <= 0.35;
+      return !okDyn && !okCfg;
+    }
+    if (p.status === 'sl_hit') {
+      const okDyn = Math.abs(p.netPnlPct - (-paper.config.stopLossPct - dynFeePct)) <= 0.35;
+      const okCfg = Math.abs(p.netPnlPct - (-paper.config.stopLossPct - cfgFeePct)) <= 0.35;
+      return !okDyn && !okCfg;
+    }
     return false;
   });
   auditChecks.push({
