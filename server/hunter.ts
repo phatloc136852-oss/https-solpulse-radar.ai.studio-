@@ -1041,6 +1041,94 @@ interface ApifyTweetItem {
   message?: string;
 }
 
+const tcoExpandCache = new Map<string, string>();
+const dexSlugMintCache = new Map<string, string | null>();
+const TCO_EXPAND_TIMEOUT_MS = 2800;
+
+async function expandTcoUrl(shortUrl: string): Promise<string> {
+  const cached = tcoExpandCache.get(shortUrl);
+  if (cached) return cached;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TCO_EXPAND_TIMEOUT_MS);
+  try {
+    const res = await fetch(shortUrl, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'SolPulseRadar/1.0',
+      },
+    });
+    const loc = res.headers.get('location');
+    if (loc && /^https?:\/\//i.test(loc)) {
+      if (tcoExpandCache.size >= 500) {
+        const firstKey = tcoExpandCache.keys().next().value;
+        if (firstKey) tcoExpandCache.delete(firstKey);
+      }
+      tcoExpandCache.set(shortUrl, loc);
+      return loc;
+    }
+  } catch {
+    // Non-fatal timeout/network error
+  } finally {
+    clearTimeout(timer);
+  }
+  return shortUrl;
+}
+
+async function resolveDexSlugToMint(slug: string): Promise<string | null> {
+  const key = slug.toLowerCase();
+  if (dexSlugMintCache.has(key)) {
+    return dexSlugMintCache.get(key) ?? null;
+  }
+
+  let resolvedMint: string | null = null;
+  try {
+    const pairRes = await fetchWithTimeout(
+      `https://api.dexscreener.com/latest/dex/pairs/solana/${encodeURIComponent(slug)}`,
+      { headers: { Accept: 'application/json' } },
+      4500
+    );
+    if (pairRes && pairRes.ok) {
+      const json = (await pairRes.json()) as {
+        pair?: { chainId?: string; baseToken?: { address?: string } };
+        pairs?: Array<{ chainId?: string; baseToken?: { address?: string } }>;
+      };
+      const p = json.pair || json.pairs?.[0];
+      if (p?.chainId === 'solana' && p.baseToken?.address && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(p.baseToken.address)) {
+        resolvedMint = p.baseToken.address;
+      }
+    }
+
+    if (!resolvedMint) {
+      const searchRes = await fetchWithTimeout(
+        `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(slug)}`,
+        { headers: { Accept: 'application/json' } },
+        4500
+      );
+      if (searchRes && searchRes.ok) {
+        const json = (await searchRes.json()) as {
+          pairs?: Array<{ chainId?: string; baseToken?: { address?: string } }>;
+        };
+        const solPair = json.pairs?.find((p) => p.chainId === 'solana' && p.baseToken?.address);
+        if (solPair?.baseToken?.address && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(solPair.baseToken.address)) {
+          resolvedMint = solPair.baseToken.address;
+        }
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  if (dexSlugMintCache.size >= 500) {
+    const firstKey = dexSlugMintCache.keys().next().value;
+    if (firstKey) dexSlugMintCache.delete(firstKey);
+  }
+  dexSlugMintCache.set(key, resolvedMint);
+  return resolvedMint;
+}
+
 function extractSolanaMintsFromText(text: string): string[] {
   const found = new Set<string>();
   const urlPatterns = [
@@ -1059,6 +1147,63 @@ function extractSolanaMintsFromText(text: string): string[] {
     }
   }
   return Array.from(found);
+}
+
+async function extractSolanaMintsWithLinkResolution(texts: string[]): Promise<string[]> {
+  const combinedInitial = texts.filter(Boolean).join(' ');
+  const tcoLinks = Array.from(
+    new Set(combinedInitial.match(/https?:\/\/t\.co\/[A-Za-z0-9]+/gi) ?? [])
+  ).slice(0, 8);
+
+  const expandedUrls =
+    tcoLinks.length > 0 ? await Promise.all(tcoLinks.map((u) => expandTcoUrl(u))) : [];
+
+  const fullCombined = [combinedInitial, ...expandedUrls].join(' ');
+  const found = new Set<string>(extractSolanaMintsFromText(fullCombined));
+
+  // Catch lowercase DexScreener pair/token slugs produced by t.co URL normalization
+  const dexSlugs = new Set<string>();
+  const slugRe = /dexscreener\.com\/solana\/([a-z0-9]{32,44})/gi;
+  let sm: RegExpExecArray | null;
+  while ((sm = slugRe.exec(fullCombined)) !== null) {
+    if (sm[1]) dexSlugs.add(sm[1]);
+  }
+
+  for (const slug of Array.from(dexSlugs).slice(0, 4)) {
+    const isAllLowerOrHasInvalidBase58 = slug === slug.toLowerCase() || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(slug);
+    if (isAllLowerOrHasInvalidBase58) {
+      const mint = await resolveDexSlugToMint(slug);
+      if (mint) found.add(mint);
+    }
+  }
+
+  return Array.from(found);
+}
+
+function buildMonidSearchQueries(rawQuery: string, sniperTargets: Gate5SniperTarget[]): string[] {
+  const defaultRotating = [
+    'dexscreener.com/solana',
+    'pump.fun/coin',
+    'gmgn.ai/sol',
+    'pump.fun solana',
+  ];
+
+  const trimmed = rawQuery.trim();
+  const isDefaultCombined =
+    !trimmed || trimmed === '("pump" OR "dexscreener.com/solana")';
+
+  const customTerms: string[] = [];
+  if (!isDefaultCombined) {
+    const parts = trimmed
+      .split(/\s+OR\s+/i)
+      .map((p) => p.replace(/[()"]/g, ' ').replace(/\b(?:since|until|lang|filter):\S+/gi, '').replace(/\s+/g, ' ').trim())
+      .filter((p) => p.length >= 2);
+    customTerms.push(...parts);
+  }
+
+  const baseQueries = customTerms.length > 0 ? customTerms : defaultRotating;
+  const sniperQueries = sniperTargets.slice(0, 2).map((t) => `${t.mint}`);
+  return Array.from(new Set([...baseQueries, ...sniperQueries]));
 }
 
 export async function runXSearchApiSource(
@@ -1095,25 +1240,28 @@ export async function runXSearchApiSource(
       }
     } else {
       try {
-        const cleanPrimaryQuery = query
-          ? query.replace(/[()"]/g, ' ').replace(/\bOR\b/gi, ' ').trim()
-          : 'solana memecoin pump';
+        const monidQueries = buildMonidSearchQueries(query, sniperTargets);
 
-        const monidQueries = [
-          cleanPrimaryQuery || 'solana memecoin pump',
-          ...sniperTargets.slice(0, 2).map((t) => `${t.mint}`),
-        ];
-
-        // Round-robin ONE query per cycle to respect Monid Free Tier 50/hour budget
+        // Round-robin ONE focused query per cycle to respect Monid Free Tier 50/hour budget
         const targetQuery = monidQueries[monidQueryCursor % monidQueries.length];
         monidQueryCursor = (monidQueryCursor + 1) % monidQueries.length;
 
         const tweets = await searchXWithMonid(targetQuery, 10, force);
-        for (const tw of tweets) {
+        const resolvedTweets = await Promise.all(
+          tweets.map(async (tw) => {
+            const text = tw.text || '';
+            const handle = (tw.author?.username || '').replace(/^@/, '').trim();
+            if (!handle || RESERVED_X_HANDLES.has(handle.toLowerCase())) {
+              return { tw, handle: '', mints: [] as string[] };
+            }
+            const mints = await extractSolanaMintsWithLinkResolution([text, tw.url || '']);
+            return { tw, handle, mints };
+          })
+        );
+
+        for (const { tw, handle, mints } of resolvedTweets) {
+          if (!handle || mints.length === 0) continue;
           const text = tw.text || '';
-          const mints = extractSolanaMintsFromText(text);
-          const handle = (tw.author?.username || '').replace(/^@/, '').trim();
-          if (!handle || RESERVED_X_HANDLES.has(handle.toLowerCase())) continue;
 
           for (const mint of mints) {
             const key = `${mint}:${handle}:${tw.id || ''}`;
@@ -1145,6 +1293,12 @@ export async function runXSearchApiSource(
         }
       } catch {
         // Non-fatal, fallback to other providers
+      }
+      if (candidates.length > 0 || (!apifyToken && !twitterIoKey && !xBearer)) {
+        if (candidates.length === 0 && isMonidInCooldown()) {
+          return { candidates: [], error: null, skipped: true };
+        }
+        return { candidates, error: null };
       }
     }
   }
@@ -1468,50 +1622,52 @@ export async function runXSearchApiSource(
   }
 
   // Official X API v2 Recent Search
-  const url = `https://api.x.com/2/tweets/search/recent?query=${encodeURIComponent(`${query} -is:retweet`)}&max_results=25&tweet.fields=created_at,public_metrics,author_id&expansions=author_id&user.fields=username,name,profile_image_url,public_metrics,verified,description,created_at`;
-  const res = await fetchWithTimeout(url, {
-    headers: {
-      Authorization: `Bearer ${xBearer}`,
-      Accept: 'application/json',
-    },
-  });
-  if (!res || !res.ok) {
-    return { candidates: [], error: `X Search API v2 trả về mã ${res?.status ?? 'timeout'}.` };
-  }
+  if (xBearer) {
+    const url = `https://api.x.com/2/tweets/search/recent?query=${encodeURIComponent(`${query} -is:retweet`)}&max_results=25&tweet.fields=created_at,public_metrics,author_id&expansions=author_id&user.fields=username,name,profile_image_url,public_metrics,verified,description,created_at`;
+    const res = await fetchWithTimeout(url, {
+      headers: {
+        Authorization: `Bearer ${xBearer}`,
+        Accept: 'application/json',
+      },
+    });
+    if (!res || !res.ok) {
+      return { candidates: [], error: `X Search API v2 trả về mã ${res?.status ?? 'timeout'}.` };
+    }
 
-  const data = (await res.json()) as XApiV2Response;
-  const userMap = new Map((data.includes?.users ?? []).map((u) => [u.id, u]));
+    const data = (await res.json()) as XApiV2Response;
+    const userMap = new Map((data.includes?.users ?? []).map((u) => [u.id, u]));
 
-  for (const tw of data.data ?? []) {
-    const user = userMap.get(tw.author_id);
-    if (!user?.username) continue;
-    const mints = extractSolanaMintsFromText(tw.text);
-    for (const mint of mints) {
-      const key = `${mint}:${user.username.toLowerCase()}:${tw.id}`;
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
+    for (const tw of data.data ?? []) {
+      const user = userMap.get(tw.author_id);
+      if (!user?.username) continue;
+      const mints = extractSolanaMintsFromText(tw.text);
+      for (const mint of mints) {
+        const key = `${mint}:${user.username.toLowerCase()}:${tw.id}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
 
-      candidates.push({
-        mint,
-        handle: user.username,
-        tweetId: tw.id,
-        tweetUrl: `https://x.com/${user.username}/status/${tw.id}`,
-        calledAt: tw.created_at || new Date().toISOString(),
-        text: tw.text,
-        discoveredVia: 'x_search_api',
-        sourceId,
-        likes: tw.public_metrics?.like_count ?? 0,
-        retweets: tw.public_metrics?.retweet_count ?? 0,
-        replies: tw.public_metrics?.reply_count ?? 0,
-        views: tw.public_metrics?.impression_count ?? 0,
-        authorFollowers: user.public_metrics?.followers_count ?? null,
-        authorFollowing: user.public_metrics?.following_count ?? null,
-        authorName: user.name ?? null,
-        authorAvatar: user.profile_image_url ?? null,
-        authorVerified: Boolean(user.verified),
-        authorBio: user.description ?? null,
-        authorJoined: user.created_at ?? null,
-      });
+        candidates.push({
+          mint,
+          handle: user.username,
+          tweetId: tw.id,
+          tweetUrl: `https://x.com/${user.username}/status/${tw.id}`,
+          calledAt: tw.created_at || new Date().toISOString(),
+          text: tw.text,
+          discoveredVia: 'x_search_api',
+          sourceId,
+          likes: tw.public_metrics?.like_count ?? 0,
+          retweets: tw.public_metrics?.retweet_count ?? 0,
+          replies: tw.public_metrics?.reply_count ?? 0,
+          views: tw.public_metrics?.impression_count ?? 0,
+          authorFollowers: user.public_metrics?.followers_count ?? null,
+          authorFollowing: user.public_metrics?.following_count ?? null,
+          authorName: user.name ?? null,
+          authorAvatar: user.profile_image_url ?? null,
+          authorVerified: Boolean(user.verified),
+          authorBio: user.description ?? null,
+          authorJoined: user.created_at ?? null,
+        });
+      }
     }
   }
 

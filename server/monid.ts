@@ -8,7 +8,7 @@ const PROFILE_CACHE_TTL_MS = 60 * 60_000; // 1 hour profile cache
 const SEARCH_CACHE_TTL_MS = 4 * 60_000; // 4 minutes search cache
 
 // Monid rate limit tracking per provider
-let sftCooldownUntilMs = Date.now() + 360_000; // SFT 50/hr & 200/day limit
+let sftCooldownUntilMs = 0; // Set dynamically on HTTP 429 (SFT 50/hr & 200/day limit)
 let tinyfishCooldownUntilMs = 0; // TinyFish 500/hr limit
 let lastMonidSearchAtMs = 0;
 
