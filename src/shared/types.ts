@@ -230,7 +230,7 @@ export const DEFAULT_PAPER_TRADE_CONFIG: PaperTradeConfig = {
   buyAmountSol: 1,
   takeProfitPct: 20,
   stopLossPct: 10,
-  slippageFeePct: 0,
+  slippageFeePct: 2,
   triggerMode: 'five_gates',
   maxHoldHours: 24,
 };

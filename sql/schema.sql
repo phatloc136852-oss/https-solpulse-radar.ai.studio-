@@ -269,7 +269,7 @@ values
     'Sandbox User Config',
     'sandbox',
     1,
-    '{"enabled":true,"buyAmountSol":1,"takeProfitPct":20,"stopLossPct":10,"slippageFeePct":0,"triggerMode":"five_gates","maxHoldHours":24}'::jsonb,
+    '{"enabled":true,"buyAmountSol":1,"takeProfitPct":20,"stopLossPct":10,"slippageFeePct":2,"triggerMode":"five_gates","maxHoldHours":24}'::jsonb,
     true
   )
 on conflict (name, version) do nothing;

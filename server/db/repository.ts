@@ -704,6 +704,75 @@ export async function deletePaperTradesByKind(kind: 'standard' | 'sandbox'): Pro
   }
 }
 
+export async function hasRecentPaperTradeInDb(
+  mint: string,
+  strategyKind: 'standard' | 'sandbox',
+  withinMinutes = 60
+): Promise<boolean> {
+  const sb = isDbReady();
+  if (!sb) return false;
+  try {
+    const slSinceIso = new Date(Date.now() - 6 * 3_600_000).toISOString();
+    const { data } = await sb
+      .from('paper_trades')
+      .select('id, status, entry_at, exit_at')
+      .eq('mint', mint)
+      .eq('strategy_kind', strategyKind)
+      .gte('entry_at', slSinceIso)
+      .limit(10);
+
+    if (!data || data.length === 0) return false;
+    const nowMs = Date.now();
+    const recentThresholdMs = withinMinutes * 60_000;
+    return data.some((row) => {
+      if (row.status === 'open') return true;
+      const entryMs = Date.parse(String(row.entry_at || '')) || 0;
+      if (nowMs - entryMs < recentThresholdMs) return true;
+      if (row.status === 'sl_hit') {
+        const closedMs = Date.parse(String(row.exit_at || row.entry_at || '')) || 0;
+        if (nowMs - closedMs < 6 * 3_600_000) return true;
+      }
+      return false;
+    });
+  } catch {
+    return false;
+  }
+}
+
+export async function dedupeDeployOverlapTradesInDb(): Promise<number> {
+  const sb = isDbReady();
+  if (!sb) return 0;
+  try {
+    const { data } = await sb
+      .from('paper_trades')
+      .select('id, mint, strategy_kind, entry_at, status')
+      .order('entry_at', { ascending: true })
+      .limit(500);
+
+    if (!data || data.length < 2) return 0;
+    const seenByKey = new Map<string, number>();
+    const duplicateIds: string[] = [];
+
+    for (const row of data) {
+      const key = `${row.strategy_kind}:${row.mint}`;
+      const entryMs = Date.parse(String(row.entry_at || '')) || 0;
+      const prevMs = seenByKey.get(key);
+      if (prevMs !== undefined && Math.abs(entryMs - prevMs) <= 5 * 60_000) {
+        duplicateIds.push(String(row.id));
+      } else {
+        seenByKey.set(key, entryMs);
+      }
+    }
+
+    if (duplicateIds.length > 0) {
+      await sb.from('paper_trades').delete().in('id', duplicateIds);
+    }
+    return duplicateIds.length;
+  } catch {
+    return 0;
+  }
+}
+
 export async function recordCaiDecision(entry: CaiDecisionAuditEntry): Promise<void> {
   memDecisions.unshift(entry);
   if (memDecisions.length > 50) memDecisions.length = 50;
@@ -823,6 +892,7 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
   if (!sb) return null;
 
   await ensureDefaultSeeds();
+  await dedupeDeployOverlapTradesInDb();
 
   const [
     criteriaRes,

@@ -511,6 +511,9 @@ async function bootHydrateState(): Promise<void> {
   }
 
   retrainCaiFromStandardBenchmark({ bumpVersion: false, skipAutoCalibrate: true });
+  if (sbStatus.schemaReady) {
+    persistCaiSnapshot();
+  }
 }
 
 async function startServer() {

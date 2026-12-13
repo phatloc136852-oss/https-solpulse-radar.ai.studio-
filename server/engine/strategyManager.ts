@@ -11,6 +11,7 @@ import {
   bumpSandboxStrategyVersion,
   deletePaperTradesByKind,
   getActiveStrategyRecord,
+  hasRecentPaperTradeInDb,
   upsertPaperTradeToDb,
 } from '../db/repository.ts';
 import type { DexPair, GeckoOhlcvCandle } from '../liveFetcher.ts';
@@ -26,6 +27,7 @@ export class DualStrategyManager {
   private standardVersion = 1;
   private sandboxVersion = 1;
   private lastCheckpointWriteMs = new Map<string, number>();
+  private inFlightDbGuards = new Set<string>();
 
   constructor(dataDir: string) {
     this.standardTrader = new PaperTradingEngine(
@@ -73,6 +75,35 @@ export class DualStrategyManager {
         this.sandboxVersion = sbx.version;
       }
     }
+
+    // Sync legacy v1 0%-slippage Sandbox seed to 2% so Standard & Sandbox benchmark stay apples-to-apples
+    if (this.sandboxVersion <= 1 && this.sandboxTrader.getConfig().slippageFeePct === 0) {
+      await this.updateSandboxConfig({ slippageFeePct: 2 });
+    }
+  }
+
+  private async persistOpenedPositionGuarded(
+    pos: PaperTradePosition,
+    strategyId: string | null,
+    kind: 'standard' | 'sandbox',
+    forceOpen = false
+  ): Promise<void> {
+    const lockKey = `${kind}:${pos.mint}`;
+    if (this.inFlightDbGuards.has(lockKey)) return;
+    this.inFlightDbGuards.add(lockKey);
+    try {
+      if (!forceOpen) {
+        const alreadyInDb = await hasRecentPaperTradeInDb(pos.mint, kind, 45);
+        if (alreadyInDb) {
+          const trader = kind === 'standard' ? this.standardTrader : this.sandboxTrader;
+          trader.removePositionById(pos.id);
+          return;
+        }
+      }
+      await upsertPaperTradeToDb(pos, strategyId, kind);
+    } finally {
+      this.inFlightDbGuards.delete(lockKey);
+    }
   }
 
   public getOpenMints(): string[] {
@@ -91,10 +122,10 @@ export class DualStrategyManager {
     const sandboxPos = this.sandboxTrader.onAlertTriggered(alert, token, forceOpen, caiCtx);
 
     if (standardPos) {
-      void upsertPaperTradeToDb(standardPos, this.standardStrategyId, 'standard');
+      void this.persistOpenedPositionGuarded(standardPos, this.standardStrategyId, 'standard', forceOpen);
     }
     if (sandboxPos) {
-      void upsertPaperTradeToDb(sandboxPos, this.sandboxStrategyId, 'sandbox');
+      void this.persistOpenedPositionGuarded(sandboxPos, this.sandboxStrategyId, 'sandbox', forceOpen);
     }
     return { sandboxPos, standardPos };
   }
@@ -111,14 +142,14 @@ export class DualStrategyManager {
     if (standardOpened > 0) {
       for (const p of this.standardTrader.getPositions().slice(0, standardOpened + 2)) {
         if (p.status === 'open') {
-          void upsertPaperTradeToDb(p, this.standardStrategyId, 'standard');
+          void this.persistOpenedPositionGuarded(p, this.standardStrategyId, 'standard', false);
         }
       }
     }
     if (sandboxOpened > 0) {
       for (const p of this.sandboxTrader.getPositions().slice(0, sandboxOpened + 2)) {
         if (p.status === 'open') {
-          void upsertPaperTradeToDb(p, this.sandboxStrategyId, 'sandbox');
+          void this.persistOpenedPositionGuarded(p, this.sandboxStrategyId, 'sandbox', false);
         }
       }
     }
@@ -136,14 +167,14 @@ export class DualStrategyManager {
     if (standardOpened > 0) {
       for (const p of this.standardTrader.getPositions().slice(0, standardOpened + 2)) {
         if (p.status === 'open') {
-          void upsertPaperTradeToDb(p, this.standardStrategyId, 'standard');
+          void this.persistOpenedPositionGuarded(p, this.standardStrategyId, 'standard', true);
         }
       }
     }
     if (sandboxOpened > 0) {
       for (const p of this.sandboxTrader.getPositions().slice(0, sandboxOpened + 2)) {
         if (p.status === 'open') {
-          void upsertPaperTradeToDb(p, this.sandboxStrategyId, 'sandbox');
+          void this.persistOpenedPositionGuarded(p, this.sandboxStrategyId, 'sandbox', true);
         }
       }
     }

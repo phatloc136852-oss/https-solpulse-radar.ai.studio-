@@ -88,6 +88,7 @@ const CAI_SELF_FEEDBACK_WEIGHT = 0.65;
 const NB_CORRELATION_DAMPING = 0.45;
 const SCORE_LOGIT_SCALE = 32;
 const MIN_TRAIN_TRADES = 3;
+const MIN_SHADOW_WARMUP_TRADES = 20;
 const PRIOR_PSEUDO_COUNT = 6;
 const PRIOR_WIN_RATE = 0.35;
 const TP_REENTRY_COOLDOWN_MS = 60 * 60_000;
@@ -802,6 +803,29 @@ export class CaiLearningEngine {
     const tpTotal = decided.filter((p) => p.status === 'tp_hit').length;
     const slTotal = decided.length - tpTotal;
 
+    // Scrub stale pre-reset calls older than the earliest active paper_trade by >5m
+    if (positions.length > 0 && this.calls.length > 0) {
+      let earliestPaperMs = Infinity;
+      for (const p of positions) {
+        const ms = Date.parse(p.openedAt);
+        if (Number.isFinite(ms) && ms > 0 && ms < earliestPaperMs) {
+          earliestPaperMs = ms;
+        }
+      }
+      if (Number.isFinite(earliestPaperMs)) {
+        const cutoffStaleMs = earliestPaperMs - 5 * 60_000;
+        const activeMints = new Set(positions.map((p) => p.mint));
+        const filteredCalls = this.calls.filter((c) => {
+          const callMs = Date.parse(c.calledAt) || 0;
+          if (callMs >= cutoffStaleMs) return true;
+          return activeMints.has(c.mint) && c.outcomeStatus === 'open';
+        });
+        if (filteredCalls.length !== this.calls.length) {
+          this.calls = filteredCalls;
+        }
+      }
+    }
+
     // On first initialization of persistent memory with an existing legacy sample, mark cutoff now
     // so legacy trades automatically fade down (0.35x) without wiping historical knowledge.
     if (!this.hasPersistedMemory && decided.length >= 20) {
@@ -821,6 +845,9 @@ export class CaiLearningEngine {
     }
     this.memory.trainedAt = nowIso;
     this.memory.lastBreakEvenWinPct = Math.round(this.getBreakEvenWinProb() * 100);
+    if (decided.length < MIN_SHADOW_WARMUP_TRADES && this.config.autoCalibrateOnRetrain !== false) {
+      this.config.minScore = Math.min(this.config.minScore, 50);
+    }
 
     const nextDimStats = new Map<string, Map<string, BucketStats>>();
     const nextCallerStats = new Map<string, BucketStats>();
@@ -918,8 +945,8 @@ export class CaiLearningEngine {
       }
     }
 
-    // Closed-loop self-feedback from CAI's own settled live calls (this.calls)
-    for (const c of this.calls) {
+    // Closed-loop self-feedback from CAI's own settled live calls (only after warm-up >= 20 trades)
+    for (const c of decided.length >= MIN_SHADOW_WARMUP_TRADES ? this.calls : []) {
       if (c.outcomeStatus !== 'tp_hit' && c.outcomeStatus !== 'sl_hit') continue;
       const callMs = Date.parse(c.calledAt) || nowMs;
       const legacyCallFactor = callMs < cutoffMs ? 0.5 : 1.0;
@@ -1150,8 +1177,10 @@ export class CaiLearningEngine {
       { bumpVersion: false }
     );
 
-    // Blend Gemini's recommendedMinScore cautiously if auto-calibrate is enabled and within LOO safe band
+    // Blend Gemini's recommendedMinScore cautiously only after warm-up (>=20 settled trades)
+    const settledCount = positions.filter((p) => p.status === 'tp_hit' || p.status === 'sl_hit').length;
     if (
+      settledCount >= MIN_SHADOW_WARMUP_TRADES &&
       this.config.autoCalibrateOnRetrain !== false &&
       typeof patch.recommendedMinScore === 'number' &&
       Number.isFinite(patch.recommendedMinScore)
@@ -1372,8 +1401,13 @@ export class CaiLearningEngine {
     const winProbPct = Math.round(estWinProb * 100);
 
     const breakEvenProb = this.getBreakEvenWinProb();
+    const isWarmup = this.memory.trainedTradesCount < MIN_SHADOW_WARMUP_TRADES;
     const bePenalty =
-      estWinProb < breakEvenProb ? Math.min(8, Math.round((breakEvenProb - estWinProb) * 28)) : 0;
+      estWinProb < breakEvenProb
+        ? isWarmup
+          ? Math.min(3, Math.round((breakEvenProb - estWinProb) * 10))
+          : Math.min(8, Math.round((breakEvenProb - estWinProb) * 28))
+        : 0;
     const score = Math.max(
       0,
       Math.min(100, Math.round(50 + dampedLogitShift * SCORE_LOGIT_SCALE - bePenalty))
@@ -1833,7 +1867,7 @@ export class CaiLearningEngine {
 
       if (
         this.config.enabled &&
-        this.memory.trainedTradesCount >= MIN_TRAIN_TRADES &&
+        this.memory.trainedTradesCount >= MIN_SHADOW_WARMUP_TRADES &&
         evalResult.score >= this.config.minScore &&
         tok.priceUsd !== null &&
         tok.priceUsd > 0

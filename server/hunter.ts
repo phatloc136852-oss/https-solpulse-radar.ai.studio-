@@ -16,6 +16,8 @@ import {
 } from './monid.ts';
 
 let monidQueryCursor = 0;
+const MONID_SNIPER_COOLDOWN_MS = 12 * 60_000;
+const monidSnipedAtMs = new Map<string, number>();
 
 const REQUEST_TIMEOUT_MS = 8000;
 const APIFY_TIMEOUT_MS = 45000;
@@ -1180,7 +1182,19 @@ async function extractSolanaMintsWithLinkResolution(texts: string[]): Promise<st
   return Array.from(found);
 }
 
-function buildMonidSearchQueries(rawQuery: string, sniperTargets: Gate5SniperTarget[]): string[] {
+function pickMonidSearchPlan(
+  rawQuery: string,
+  sniperTargets: Gate5SniperTarget[],
+  nowMs: number
+): { query: string; sniperTarget: Gate5SniperTarget | null } {
+  const eligibleSniper = sniperTargets.filter(
+    (t) => nowMs - (monidSnipedAtMs.get(t.mint) ?? 0) >= MONID_SNIPER_COOLDOWN_MS
+  );
+  if (eligibleSniper.length > 0) {
+    const target = eligibleSniper[0];
+    return { query: target.mint, sniperTarget: target };
+  }
+
   const defaultRotating = [
     'dexscreener.com/solana',
     'pump.fun/coin',
@@ -1202,8 +1216,12 @@ function buildMonidSearchQueries(rawQuery: string, sniperTargets: Gate5SniperTar
   }
 
   const baseQueries = customTerms.length > 0 ? customTerms : defaultRotating;
-  const sniperQueries = sniperTargets.slice(0, 2).map((t) => `${t.mint}`);
-  return Array.from(new Set([...baseQueries, ...sniperQueries]));
+  const fallbackQueries = Array.from(
+    new Set([...baseQueries, ...sniperTargets.slice(0, 2).map((t) => t.mint)])
+  );
+  const chosen = fallbackQueries[monidQueryCursor % fallbackQueries.length];
+  monidQueryCursor = (monidQueryCursor + 1) % fallbackQueries.length;
+  return { query: chosen, sniperTarget: null };
 }
 
 export async function runXSearchApiSource(
@@ -1232,6 +1250,7 @@ export async function runXSearchApiSource(
 
   const candidates: HuntedSignalCandidate[] = [];
   const seenKeys = new Set<string>();
+  let monidAttempted = false;
 
   if (hasMonid) {
     if (isMonidInCooldown()) {
@@ -1240,13 +1259,18 @@ export async function runXSearchApiSource(
       }
     } else {
       try {
-        const monidQueries = buildMonidSearchQueries(query, sniperTargets);
+        const nowMs = Date.now();
+        const plan = pickMonidSearchPlan(query, sniperTargets, nowMs);
+        if (plan.sniperTarget) {
+          monidSnipedAtMs.set(plan.sniperTarget.mint, nowMs);
+          if (monidSnipedAtMs.size > 200) {
+            const oldest = monidSnipedAtMs.keys().next().value;
+            if (oldest) monidSnipedAtMs.delete(oldest);
+          }
+        }
 
-        // Round-robin ONE focused query per cycle to respect Monid Free Tier 50/hour budget
-        const targetQuery = monidQueries[monidQueryCursor % monidQueries.length];
-        monidQueryCursor = (monidQueryCursor + 1) % monidQueries.length;
-
-        const tweets = await searchXWithMonid(targetQuery, 10, force);
+        monidAttempted = true;
+        const tweets = await searchXWithMonid(plan.query, 10, force);
         const resolvedTweets = await Promise.all(
           tweets.map(async (tw) => {
             const text = tw.text || '';
@@ -1254,8 +1278,23 @@ export async function runXSearchApiSource(
             if (!handle || RESERVED_X_HANDLES.has(handle.toLowerCase())) {
               return { tw, handle: '', mints: [] as string[] };
             }
-            const mints = await extractSolanaMintsWithLinkResolution([text, tw.url || '']);
-            return { tw, handle, mints };
+            const mintSet = new Set(await extractSolanaMintsWithLinkResolution([text, tw.url || '']));
+            if (sniperTargets.length > 0) {
+              const lowerHandle = handle.toLowerCase();
+              for (const target of sniperTargets) {
+                const handleMatches = target.handles.some((h) => h.toLowerCase() === lowerHandle);
+                if (!handleMatches) continue;
+                const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '');
+                if (cleanSym.length >= 2) {
+                  const escaped = cleanSym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                  const symRegex = new RegExp(`(?:\\$|\\b)${escaped}\\b`, 'i');
+                  if (symRegex.test(text)) {
+                    mintSet.add(target.mint);
+                  }
+                }
+              }
+            }
+            return { tw, handle, mints: Array.from(mintSet) };
           })
         );
 
@@ -1319,16 +1358,16 @@ export async function runXSearchApiSource(
 
     const elapsedMs = nowMs - apifyBudgetState.lastRunMs;
     if (!force && apifyBudgetState.lastRunMs > 0 && elapsedMs < APIFY_MIN_INTERVAL_MS) {
-      return { candidates: [], error: null, skipped: true };
+      return { candidates: [], error: null, skipped: !monidAttempted };
     }
     if (force && apifyBudgetState.lastRunMs > 0 && elapsedMs < APIFY_MANUAL_GUARD_MS) {
-      return { candidates: [], error: null, skipped: true };
+      return { candidates: [], error: null, skipped: !monidAttempted };
     }
     if (!force && apifyBudgetState.tweetsUsed >= APIFY_DAILY_TWEET_BUDGET) {
       return {
         candidates: [],
         error: null,
-        skipped: true,
+        skipped: !monidAttempted,
       };
     }
 

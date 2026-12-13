@@ -331,6 +331,11 @@ export function CaiModuleView({
           <div className="mt-1 text-xs text-slate-400">
             {snapshot.trainedTradesCount < 3 ? (
               <span>Cần tối thiểu 3 lệnh TP/SL để kích hoạt mô phỏng lọc</span>
+            ) : snapshot.trainedTradesCount < 20 ? (
+              <span>
+                Shadow học nền ({snapshot.trainedTradesCount}/20 lệnh) · né{' '}
+                <span className="font-mono-tabular text-emerald-300">{backtest.avoidedSlCount}</span> SL
+              </span>
             ) : (
               <>
                 Đã né được <span className="font-mono-tabular text-emerald-300">{backtest.avoidedSlCount}</span>{' '}

@@ -260,6 +260,14 @@ export class PaperTradingEngine {
     return !this.canReenterMint(mint, token, caiCtx);
   }
 
+  public removePositionById(id: string): boolean {
+    const idx = this.positions.findIndex((p) => p.id === id);
+    if (idx === -1) return false;
+    this.positions.splice(idx, 1);
+    this.saveToDisk(true);
+    return true;
+  }
+
   public onAlertTriggered(
     alert: PushAlertEvent,
     token: MonitoredToken | undefined,
@@ -267,8 +275,10 @@ export class PaperTradingEngine {
     caiCtx?: CaiReentryContext | null
   ): PaperTradePosition | null {
     if (!forceOpen && !this.config.enabled) return null;
-    if (!forceOpen && this.config.triggerMode === 'five_gates' && alert.alertKind !== 'five_gates') {
-      return null;
+    if (!forceOpen && this.config.triggerMode === 'five_gates') {
+      if (alert.alertKind !== 'five_gates' || token?.gates.overallStatus !== 'matched') {
+        return null;
+      }
     }
 
     // Never duplicate open positions; auto triggers respect Smart Re-entry rules
@@ -492,19 +502,28 @@ export class PaperTradingEngine {
       }
     }
 
-    // Deduplicate concurrent open trades for the same mint (keep oldest openedAt)
-    const sorted = Array.from(byId.values()).sort(
-      (a, b) => (Date.parse(b.openedAt) || 0) - (Date.parse(a.openedAt) || 0)
+    // Deduplicate concurrent open trades & deploy-overlap duplicates opened within 5m for the same mint
+    const chronoAsc = Array.from(byId.values()).sort(
+      (a, b) => (Date.parse(a.openedAt) || 0) - (Date.parse(b.openedAt) || 0)
     );
     const seenOpenMints = new Set<string>();
-    const deduped: PaperTradePosition[] = [];
-    for (const p of sorted) {
+    const lastOpenedMsByMint = new Map<string, number>();
+    const dedupedAsc: PaperTradePosition[] = [];
+    for (const p of chronoAsc) {
+      const openedMs = Date.parse(p.openedAt) || 0;
+      const prevMs = lastOpenedMsByMint.get(p.mint);
+      if (prevMs !== undefined && Math.abs(openedMs - prevMs) <= 5 * 60_000) {
+        continue;
+      }
       if (p.status === 'open') {
         if (seenOpenMints.has(p.mint)) continue;
         seenOpenMints.add(p.mint);
       }
-      deduped.push(p);
+      lastOpenedMsByMint.set(p.mint, openedMs);
+      dedupedAsc.push(p);
     }
+
+    const deduped = dedupedAsc.reverse();
 
     this.positions = deduped.slice(0, 500);
     this.saveToDisk(true);
