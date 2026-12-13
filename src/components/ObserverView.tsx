@@ -1035,8 +1035,8 @@ export function ObserverView({
           </div>
           <span className="text-xs text-slate-400">
             {report?.aiConfigured
-              ? 'AI tổng hợp đã sẵn sàng trên máy chủ'
-              : 'Chế độ định lượng cục bộ (tùy chọn gắn GEMINI_API_KEY trên Render)'}
+              ? 'AI tổng hợp (AI Studio Free) đã sẵn sàng trên máy chủ'
+              : 'Chế độ định lượng cục bộ (gắn GEMINI_API_KEY miễn phí từ AI Studio để bật AI)'}
           </span>
         </div>
 

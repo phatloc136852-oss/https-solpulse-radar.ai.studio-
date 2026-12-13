@@ -1,49 +1,10 @@
 import 'dotenv/config';
 import express from 'express';
-import fs from 'node:fs';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WebSocket, WebSocketServer } from 'ws';
-import {
-  computeKolPerformance,
-  evaluateKolBotScore,
-  evaluateTokenGates,
-  formatShortAge,
-  type ArchivedCallRoi,
-} from './server/evaluator.ts';
-import {
-  applyGmgnSnapshotToToken,
-  fetchGmgnTokenInfoCached,
-  getGmgnCachedSnapshot,
-  hasGmgnApiKey,
-  isGmgnInCooldown,
-} from './server/gmgn.ts';
-import {
-  hasXSearchKey,
-  loadHunterSources,
-  normalizeTelegramSlug,
-  runDexKeywordSource,
-  runDexXFeedSource,
-  runGeckoSolanaFeedSource,
-  runGmgnCalloutHunterSource,
-  runGmgnRankHunterSource,
-  runTelegramChannelSource,
-  runXSearchApiSource,
-  saveHunterSources,
-  type Gate5SniperTarget,
-  type HuntedSignalCandidate,
-} from './server/hunter.ts';
-import {
-  applyDexPairToToken,
-  fetchDexScreenerBatch,
-  fetchDexTrendingSolanaWithX,
-  fetchFxTwitterPost,
-  fetchFxTwitterProfile,
-  fetchPoolOhlcvCandles,
-  fetchTokenHoldersAndRisk,
-  fetchTokenWebsiteLore,
-} from './server/liveFetcher.ts';
+import { WsGateway } from './server/api/wsGateway.ts';
 import {
   CaiLearningEngine,
   type PendingPreTradeApproval,
@@ -54,15 +15,55 @@ import {
   runGeminiBrainReflection,
 } from './server/caiGemini.ts';
 import {
+  getSupabaseStatus,
+  verifySupabaseConnectionAndSchema,
+} from './server/db/client.ts';
+import {
+  getRecentCaiDecisions,
+  hydrateBootStateFromDb,
+  recordCaiDecision,
+  saveCaiStateToDb,
+  saveCriteriaToDb,
+  syncCustomHunterSourcesToDb,
+  upsertKolRecord,
+  upsertTokenRecord,
+} from './server/db/repository.ts';
+import { DualStrategyManager } from './server/engine/strategyManager.ts';
+import {
+  computeKolPerformance,
+  evaluateKolBotScore,
+  evaluateTokenGates,
+  formatShortAge,
+  type ArchivedCallRoi,
+} from './server/evaluator.ts';
+import {
+  loadHunterSources,
+  normalizeTelegramSlug,
+  saveHunterSources,
+} from './server/hunter.ts';
+import { hasGmgnApiKey } from './server/gmgn.ts';
+import { hasXSearchKey, type HuntedSignalCandidate } from './server/hunter.ts';
+import {
+  HUNTER_INTERVAL_MS,
+  IngestPipeline,
+  SCAN_INTERVAL_MS,
+} from './server/ingest/pipeline.ts';
+import {
+  applyDexPairToToken,
+  fetchDexScreenerBatch,
+  fetchDexTrendingSolanaWithX,
+  fetchFxTwitterPost,
+  fetchFxTwitterProfile,
+  fetchPoolOhlcvCandles,
+  fetchTokenHoldersAndRisk,
+} from './server/liveFetcher.ts';
+import {
   analyzeCaiWithGemini,
   analyzeObserverWithGemini,
   buildObserverReport,
 } from './server/observer.ts';
-import { parseXCallMarkdown } from './server/parser.ts';
-import { PaperTradingEngine } from './server/paperTrader.ts';
 import { RollingCAIndex } from './server/rollingIndex.ts';
 import type {
-  CoordinatedClusterPair,
   FilterCriteria,
   KolHunterSource,
   KolProfile,
@@ -77,13 +78,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = process.env.RENDER ? Number(process.env.PORT) || 3000 : 3000;
-const SCAN_INTERVAL_MS = 15_000;
-const HUNTER_INTERVAL_MS = 30_000;
 const PAPER_POLL_INTERVAL_MS = 5_000;
-const INDEX_STATE_PATH = path.resolve(__dirname, '.data/live_ca_index_state.json');
-const HUNTER_SOURCES_PATH = path.resolve(__dirname, '.data/hunter_sources.json');
-const PAPER_TRADES_PATH = path.resolve(__dirname, '.data/paper_trades.json');
-const CAI_STATE_PATH = path.resolve(__dirname, '.data/cai_state.json');
+const DATA_DIR = path.resolve(__dirname, '.data');
+const INDEX_STATE_PATH = path.join(DATA_DIR, 'live_ca_index_state.json');
+const HUNTER_SOURCES_PATH = path.join(DATA_DIR, 'hunter_sources.json');
+const CAI_STATE_PATH = path.join(DATA_DIR, 'cai_state.json');
+
+const PRE_TRADE_GATE_COOLDOWN_MS = 15 * 60_000;
+const AUTO_AI_LEARN_COOLDOWN_MS = 20 * 60_000;
 
 // Server-authoritative state
 const tokenStore = new Map<string, MonitoredToken>();
@@ -91,20 +93,9 @@ const kolStore = new Map<string, KolProfile>();
 const archivedRoiByHandle = new Map<string, Map<string, ArchivedCallRoi>>();
 const alertedMints = new Set<string>();
 const alertsHistory: PushAlertEvent[] = [];
-const paperTrader = new PaperTradingEngine(PAPER_TRADES_PATH);
+
+const strategyManager = new DualStrategyManager(DATA_DIR);
 const caiEngine = new CaiLearningEngine(CAI_STATE_PATH);
-{
-  const pSnap = paperTrader.getSnapshot();
-  caiEngine.retrain(
-    pSnap.positions,
-    pSnap.config.stopLossPct,
-    pSnap.config.takeProfitPct,
-    pSnap.config.slippageFeePct,
-    pSnap.config.buyAmountSol,
-    pSnap.config.maxHoldHours,
-    { bumpVersion: false, skipAutoCalibrate: true }
-  );
-}
 const rollingIndex = new RollingCAIndex({
   windowMinutes: 90,
   tightMinutes: 5,
@@ -113,175 +104,132 @@ const rollingIndex = new RollingCAIndex({
   clusterMinCooccur: 3,
   persistPath: INDEX_STATE_PATH,
 });
-let hunterSources: KolHunterSource[] = loadHunterSources(HUNTER_SOURCES_PATH);
 
+let hunterSources: KolHunterSource[] = loadHunterSources(HUNTER_SOURCES_PATH);
 let criteria: FilterCriteria = { ...DEFAULT_FILTER_CRITERIA };
-let sourceTitle = 'Săn tự động Real-time (GMGN · DexScreener · GeckoTerminal · X)';
-let isScanning = false;
-let isHunting = false;
+let sourceTitle = 'SV2 Real-time (GMGN · DexScreener · GeckoTerminal · Telegram · X)';
 let isPaperPolling = false;
-let lastScanAt: string | null = null;
-let nextScanAt: string | null = null;
-let lastHuntAt: string | null = null;
-let scanCycleCount = 0;
-let bgCursor = 0;
 let webhookUrl: string | null = null;
 
-function isMcQualified(mc: number | null): boolean {
-  return mc !== null && Number.isFinite(mc) && mc >= criteria.mcMin && mc <= criteria.mcMax;
-}
-
-function archiveAndPruneOutOfRangeTokens(): number {
-  let pruned = 0;
-  for (const [mint, tok] of tokenStore.entries()) {
-    if (isMcQualified(tok.liveMc)) continue;
-
-    if (tok.liveMc !== null && tok.liveMc > 0) {
-      for (const c of tok.calls) {
-        const entryMc = c.mcAtCall ?? tok.logMc;
-        if (entryMc !== null && entryMc >= 500) {
-          const hKey = c.handle.toLowerCase();
-          let hMap = archivedRoiByHandle.get(hKey);
-          if (!hMap) {
-            hMap = new Map<string, ArchivedCallRoi>();
-            archivedRoiByHandle.set(hKey, hMap);
-          }
-          hMap.set(mint, {
-            mint,
-            symbol: tok.symbol,
-            mcAtCall: entryMc,
-            lastLiveMc: tok.liveMc,
-          });
-        }
-      }
-    }
-
-    tokenStore.delete(mint);
-    alertedMints.delete(mint);
-    pruned += 1;
-  }
-  return pruned;
-}
-
-function isAllowedWebhookUrl(raw: string): boolean {
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    return (
-      host === 'discord.com' ||
-      host === 'discordapp.com' ||
-      host === 'api.telegram.org'
-    );
-  } catch {
-    return false;
-  }
-}
-
-async function dispatchExternalWebhook(alert: PushAlertEvent): Promise<void> {
-  if (!webhookUrl || !isAllowedWebhookUrl(webhookUrl)) return;
-  try {
-    const prefix =
-      alert.alertKind === 'multi_call'
-        ? `📡 MULTI-CALL ĐỘC LẬP: $${alert.symbol}`
-        : `🚀 ĐẠT ĐỦ 5/5 ĐIỀU KIỆN: $${alert.symbol}`;
-    const summary = [
-      `${prefix} (${alert.name})`,
-      `MC: $${(alert.mc / 1000).toFixed(1)}K | Tuổi: ${formatShortAge(alert.ageMinutes)} | Holders: ${alert.holders}`,
-      `KOL: @${alert.caller} (${alert.callerFollowers?.toLocaleString('en-US') ?? '?'} flw) | Tương tác: ${alert.interactions}`,
-      alert.reason,
-      `X Post: ${alert.tweetUrl}`,
-      `Debot: ${alert.debotUrl}`,
-    ].join('\n');
-
-    await fetch(webhookUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: summary, text: summary }),
-    });
-  } catch {
-    // Silent failure for optional external webhook
-  }
-}
-
-function getSortedTokens(): MonitoredToken[] {
-  const rankOrder: Record<MonitoredToken['gates']['overallStatus'], number> = {
-    matched: 0,
-    partial: 1,
-    pending: 2,
-    rejected: 3,
-  };
-  return Array.from(tokenStore.values()).sort((a, b) => {
-    const ra = rankOrder[a.gates.overallStatus];
-    const rb = rankOrder[b.gates.overallStatus];
-    if (ra !== rb) return ra - rb;
-    if (b.gates.passCount !== a.gates.passCount) return b.gates.passCount - a.gates.passCount;
-    const aMulti = a.signal.tier === 'independent_confirmation' ? 2 : a.signal.tier === 'borderline' ? 1 : 0;
-    const bMulti = b.signal.tier === 'independent_confirmation' ? 2 : b.signal.tier === 'borderline' ? 1 : 0;
-    if (bMulti !== aMulti) return bMulti - aMulti;
-    const aMc = a.liveMc ?? a.logMc ?? 0;
-    const bMc = b.liveMc ?? b.logMc ?? 0;
-    return bMc - aMc;
-  });
-}
-
-function getSortedKols(): KolProfile[] {
-  return Array.from(kolStore.values()).sort((a, b) => {
-    if (a.verdict !== b.verdict) {
-      const ord = { human_kol: 0, suspect: 1, bot: 2 };
-      return ord[a.verdict] - ord[b.verdict];
-    }
-    return (b.followers ?? 0) - (a.followers ?? 0);
-  });
-}
-
-function getClusters(): CoordinatedClusterPair[] {
-  return rollingIndex.getCoordinatedClusters();
-}
-
-function buildSnapshot(): RadarSnapshot {
-  return {
-    tokens: getSortedTokens(),
-    kols: getSortedKols(),
-    clusters: getClusters(),
-    alerts: alertsHistory.slice(0, 100),
-    hunterSources,
-    paperTrading: paperTrader.getSnapshot(),
-    cai: caiEngine.getSnapshot(),
-    criteria,
-    isScanning,
-    isHunting,
-    lastScanAt,
-    nextScanAt,
-    lastHuntAt,
-    scanCycleCount,
-    sourceTitle,
-  };
-}
-
-let wss: WebSocketServer | null = null;
-
-function broadcast(message: WsServerMessage): void {
-  if (!wss) return;
-  const serialized = JSON.stringify(message);
-  for (const client of wss.clients) {
-    if (client.readyState === WebSocket.OPEN) {
-      client.send(serialized);
-    }
-  }
-}
-
-const PRE_TRADE_GATE_COOLDOWN_MS = 15 * 60_000;
-const AUTO_AI_LEARN_COOLDOWN_MS = 20 * 60_000;
 const preTradeGateCooldownByMint = new Map<string, number>();
 const preTradeInFlightMints = new Set<string>();
 let isCaiAiLearning = false;
 let lastAutoAiLearnMs = 0;
 let closedTradesSinceAiLearn = 0;
 
-async function processPendingPreTradeApprovals(
-  pending: PendingPreTradeApproval[]
-): Promise<void> {
+function isAllowedWebhookUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'discord.com' || host === 'discordapp.com' || host === 'api.telegram.org';
+  } catch {
+    return false;
+  }
+}
+
+async function dispatchTelegramBotAlerts(summary: string): Promise<void> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatIdsRaw = process.env.TELEGRAM_CHAT_IDS?.trim();
+  if (!token || !chatIdsRaw) return;
+  const chatIds = chatIdsRaw
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean)
+    .slice(0, 5);
+
+  await Promise.all(
+    chatIds.map(async (chatId) => {
+      try {
+        await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: chatId,
+            text: summary,
+            disable_web_page_preview: true,
+          }),
+        });
+      } catch {
+        // Non-fatal Telegram delivery failure
+      }
+    })
+  );
+}
+
+async function dispatchExternalAlert(alert: PushAlertEvent): Promise<void> {
+  const prefix =
+    alert.alertKind === 'multi_call'
+      ? `📡 MULTI-CALL ĐỘC LẬP: $${alert.symbol}`
+      : `🚀 ĐẠT ĐỦ 5/5 ĐIỀU KIỆN: $${alert.symbol}`;
+  const summary = [
+    `${prefix} (${alert.name})`,
+    `CA: ${alert.mint}`,
+    `MC: $${(alert.mc / 1000).toFixed(1)}K | Tuổi: ${formatShortAge(alert.ageMinutes)} | Holders: ${alert.holders}`,
+    `KOL: @${alert.caller} (${alert.callerFollowers?.toLocaleString('en-US') ?? '?'} flw) | Tương tác: ${alert.interactions}`,
+    alert.reason,
+    alert.tweetUrl ? `X Post: ${alert.tweetUrl}` : '',
+    `Debot: ${alert.debotUrl}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  if (webhookUrl && isAllowedWebhookUrl(webhookUrl)) {
+    try {
+      await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: summary, text: summary }),
+      });
+    } catch {
+      // Non-fatal webhook delivery failure
+    }
+  }
+
+  await dispatchTelegramBotAlerts(summary);
+}
+
+function timingSafeSecretEquals(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function retrainCaiFromStandardBenchmark(options?: {
+  bumpVersion?: boolean;
+  skipAutoCalibrate?: boolean;
+}): void {
+  const stdSummary = strategyManager.getStandardSummary();
+  const stdPositions = strategyManager.standardTrader.getPositions();
+  caiEngine.retrain(
+    stdPositions,
+    stdSummary.config.stopLossPct,
+    stdSummary.config.takeProfitPct,
+    stdSummary.config.slippageFeePct,
+    stdSummary.config.buyAmountSol,
+    stdSummary.config.maxHoldHours,
+    options
+  );
+}
+
+function persistCaiSnapshot(): void {
+  const snap = caiEngine.getSnapshot();
+  if (snap.memory) {
+    void saveCaiStateToDb({
+      config: snap.config,
+      memory: snap.memory,
+      calls: snap.calls,
+    });
+  }
+}
+
+let wsGateway: WsGateway | null = null;
+function broadcast(message: WsServerMessage): void {
+  wsGateway?.broadcast(message);
+}
+
+async function processPendingPreTradeApprovals(pending: PendingPreTradeApproval[]): Promise<void> {
   if (pending.length === 0) return;
   const nowMs = Date.now();
   let changed = false;
@@ -297,6 +245,23 @@ async function processPendingPreTradeApprovals(
     try {
       const memory = caiEngine.getLongTermMemory();
       const decision = await evaluatePreTradeWithGemini(item.token, item.evaluation, memory);
+
+      await recordCaiDecision({
+        id: `dec-${mint.slice(0, 6)}-${Date.now()}`,
+        mint,
+        symbol: item.token.symbol,
+        decision: decision.approved ? 'enter' : 'skip',
+        confidence: decision.confidence,
+        gateSource: decision.gateSource,
+        reasons: [
+          decision.note,
+          ...decision.riskTags,
+          ...item.evaluation.matchedReasons.slice(0, 2),
+        ].filter(Boolean),
+        modelVersion: `v${memory.modelVersion}`,
+        decidedAt: new Date().toISOString(),
+      });
+
       const opened = caiEngine.commitPreTradeDecision(
         item.token,
         item.evaluation,
@@ -313,6 +278,7 @@ async function processPendingPreTradeApprovals(
   }
 
   if (changed) {
+    persistCaiSnapshot();
     broadcast({ type: 'cai:updated', payload: caiEngine.getSnapshot() });
   }
 }
@@ -321,13 +287,14 @@ async function triggerCaiGeminiBrainLearning(): Promise<void> {
   if (isCaiAiLearning || !hasGeminiApiKey()) return;
   isCaiAiLearning = true;
   try {
-    const pSnap = paperTrader.getSnapshot();
-    const res = await runGeminiBrainReflection(caiEngine.getSnapshot(), pSnap.positions);
-    caiEngine.applyGeminiBrainUpdate(res.ok ? res.patch : null, pSnap.positions, {
+    const stdPositions = strategyManager.standardTrader.getPositions();
+    const res = await runGeminiBrainReflection(caiEngine.getSnapshot(), stdPositions);
+    caiEngine.applyGeminiBrainUpdate(res.ok ? res.patch : null, stdPositions, {
       error: res.ok ? null : res.error,
     });
     lastAutoAiLearnMs = Date.now();
     closedTradesSinceAiLearn = 0;
+    persistCaiSnapshot();
   } finally {
     isCaiAiLearning = false;
   }
@@ -336,14 +303,29 @@ async function triggerCaiGeminiBrainLearning(): Promise<void> {
 function syncCaiAndBroadcast(forceBroadcast = false): void {
   const deferPreTradeGate =
     hasGeminiApiKey() && caiEngine.getConfig().preTradeAiGate !== false;
+  const stdPositions = strategyManager.standardTrader.getPositions();
   const { newlyCalled, pendingPreTradeApprovals, updated } =
     caiEngine.syncLiveTokensAndPositions(
       tokenStore.values(),
-      paperTrader.getSnapshot().positions,
+      stdPositions,
       deferPreTradeGate
     );
   for (const callEv of newlyCalled) {
     broadcast({ type: 'cai:called', payload: callEv });
+    void recordCaiDecision({
+      id: `dec-${callEv.mint.slice(0, 6)}-${Date.now()}`,
+      mint: callEv.mint,
+      symbol: callEv.symbol,
+      decision: 'enter',
+      confidence: Number((callEv.winProbPct / 100).toFixed(2)),
+      gateSource: 'quant_math',
+      reasons: callEv.matchedReasons.slice(0, 4),
+      modelVersion: `v${caiEngine.getSnapshot().modelVersion}`,
+      decidedAt: callEv.calledAt,
+    });
+  }
+  if (updated || newlyCalled.length > 0) {
+    persistCaiSnapshot();
   }
   if (forceBroadcast || updated || newlyCalled.length > 0) {
     broadcast({ type: 'cai:updated', payload: caiEngine.getSnapshot() });
@@ -351,167 +333,6 @@ function syncCaiAndBroadcast(forceBroadcast = false): void {
   if (pendingPreTradeApprovals.length > 0) {
     void processPendingPreTradeApprovals(pendingPreTradeApprovals);
   }
-}
-
-function syncSignalsAndClusters(): void {
-  const allTokens = Array.from(tokenStore.values());
-  for (const [handle, kol] of kolStore.entries()) {
-    const clusteredWith = rollingIndex.getClusteredPeersFor(handle);
-    const scored = evaluateKolBotScore({ ...kol, clusteredWith }, criteria.minFollowers);
-    kolStore.set(handle, computeKolPerformance(scored, allTokens, archivedRoiByHandle));
-  }
-
-  for (const [mint, token] of tokenStore.entries()) {
-    const signal = rollingIndex.getSignal(
-      mint,
-      token.calls.map((c) => c.handle)
-    );
-    tokenStore.set(mint, { ...token, signal });
-  }
-}
-
-function ingestMarkdownLog(
-  markdown: string,
-  replaceExisting = false,
-  broadcastLiveAlerts = false
-): { addedTokens: number; addedCalls: number; multiCallAlerts: number } {
-  const parsed = parseXCallMarkdown(markdown);
-  sourceTitle = parsed.title;
-
-  if (replaceExisting) {
-    tokenStore.clear();
-    kolStore.clear();
-    alertedMints.clear();
-    rollingIndex.reset();
-  }
-
-  let addedTokens = 0;
-  let addedCalls = 0;
-  let multiCallAlerts = 0;
-
-  for (const [handle, stats] of Object.entries(parsed.rawCallCountByHandle)) {
-    const sortedTs = [...stats.timestamps].sort((a, b) => a - b);
-    let avgInterval: number | null = null;
-    if (sortedTs.length >= 2) {
-      let totalDiff = 0;
-      for (let i = 1; i < sortedTs.length; i++) {
-        totalDiff += (sortedTs[i] - sortedTs[i - 1]) / 60_000;
-      }
-      avgInterval = totalDiff / (sortedTs.length - 1);
-    }
-
-    const existingKol = kolStore.get(handle);
-    const baseKol: KolProfile = existingKol
-      ? {
-          ...existingKol,
-          callsInLog: existingKol.callsInLog + stats.callCount,
-          uniqueTokensCalled: existingKol.uniqueTokensCalled + stats.mints.size,
-          avgCallIntervalMinutes: avgInterval ?? existingKol.avgCallIntervalMinutes,
-        }
-      : {
-          handle,
-          name: handle,
-          avatarUrl: null,
-          followers: null,
-          following: null,
-          tweetsCount: null,
-          joinedAt: null,
-          verified: false,
-          description: '',
-          callsInLog: stats.callCount,
-          uniqueTokensCalled: stats.mints.size,
-          avgCallIntervalMinutes: avgInterval,
-          clusteredWith: [],
-          botScore: 25,
-          botReasons: ['Đang phân tích hồ sơ X...'],
-          verdict: 'suspect',
-          manualOverride: null,
-          lastCheckedAt: null,
-          discoveredVia: 'log_file',
-          discoveredAt: null,
-          trackedCallsWithMc: 0,
-          winningCalls: 0,
-          x2Calls: 0,
-          winRatePct: null,
-          avgMultiplier: null,
-          bestMultiplier: null,
-          bestSymbol: null,
-        };
-    kolStore.set(handle, evaluateKolBotScore(baseKol, criteria.minFollowers));
-  }
-
-  for (const incoming of parsed.tokens) {
-    const existing = tokenStore.get(incoming.mint);
-    if (!existing) {
-      tokenStore.set(incoming.mint, incoming);
-      addedTokens += 1;
-      addedCalls += incoming.calls.length;
-    } else {
-      const existingTweetIds = new Set(existing.calls.map((c) => c.tweetId));
-      const newCalls = incoming.calls.filter((c) => !existingTweetIds.has(c.tweetId));
-      if (newCalls.length > 0) {
-        existing.calls = [...newCalls, ...existing.calls].sort(
-          (a, b) => Date.parse(b.calledAt) - Date.parse(a.calledAt)
-        );
-        existing.totalCallCount = existing.calls.length;
-        existing.uniqueCallerCount = new Set(existing.calls.map((c) => c.handle)).size;
-        addedCalls += newCalls.length;
-      }
-      tokenStore.set(incoming.mint, existing);
-    }
-  }
-
-  // Replay all events chronologically through RollingCAIndex (tight/wide spread + Union-Find)
-  for (const ev of parsed.chronologicalEvents) {
-    const sig = rollingIndex.addCase(ev, true);
-    if (sig.isMultiCallAlert) {
-      multiCallAlerts += 1;
-      const tok = tokenStore.get(ev.ca);
-      if (tok) {
-        const latestCall = tok.calls[0];
-        const tierLabel =
-          sig.tier === 'independent_confirmation'
-            ? 'Xác nhận độc lập'
-            : 'Chưa rõ ràng (Borderline)';
-        const alert: PushAlertEvent = {
-          id: `multicall-${ev.ca}-${ev.tsMs}`,
-          mint: ev.ca,
-          symbol: tok.symbol,
-          name: tok.name,
-          triggeredAt: new Date(ev.tsMs).toISOString(),
-          alertKind: 'multi_call',
-          mc: tok.liveMc ?? tok.logMc ?? 0,
-          ageMinutes: tok.liveAgeMinutes ?? tok.logAgeMinutes ?? 0,
-          holders: tok.holders ?? 0,
-          caller: sig.effectiveIndependentSources.join(', '),
-          callerFollowers: null,
-          interactions: latestCall?.totalInteractions ?? 0,
-          signalTier: sig.tier,
-          independentSources: sig.effectiveIndependentSources.length,
-          spreadMinutes: sig.spreadMinutes,
-          tweetUrl: latestCall?.tweetUrl || '',
-          debotUrl: tok.debotUrl,
-          dexUrl: tok.dexUrl,
-          reason: `${sig.rawDistinctAccounts.length} tài khoản (${sig.effectiveIndependentSources.length} nguồn độc lập) · Spread ${sig.spreadMinutes}p · ${tierLabel}`,
-        };
-        if (!alertsHistory.some((a) => a.id === alert.id)) {
-          alertsHistory.unshift(alert);
-          if (alertsHistory.length > 100) alertsHistory.length = 100;
-          if (broadcastLiveAlerts) {
-            broadcast({ type: 'alert:triggered', payload: alert });
-          }
-        }
-      }
-    }
-  }
-  rollingIndex.flushPersist();
-  syncSignalsAndClusters();
-
-  for (const [mint, tok] of tokenStore.entries()) {
-    tokenStore.set(mint, evaluateTokenGates(tok, kolStore, criteria));
-  }
-
-  return { addedTokens, addedCalls, multiCallAlerts };
 }
 
 function getCaiReentryContextForToken(tok: MonitoredToken) {
@@ -522,121 +343,105 @@ function getCaiReentryContextForToken(tok: MonitoredToken) {
   };
 }
 
-function reevaluateAllAndCheckAlerts(): void {
-  syncSignalsAndClusters();
-  let paperUpdated = false;
+const pipeline = new IngestPipeline({
+  tokenStore,
+  kolStore,
+  archivedRoiByHandle,
+  alertedMints,
+  alertsHistory,
+  rollingIndex,
+  strategyManager,
+  getCriteria: () => criteria,
+  getHunterSources: () => hunterSources,
+  saveHunterSourcesLocal: (srcs) => saveHunterSources(HUNTER_SOURCES_PATH, srcs),
+  getCaiReentryContext: getCaiReentryContextForToken,
+  dispatchAlert: dispatchExternalAlert,
+  syncCaiAndBroadcast,
+  broadcast,
+  setSourceTitle: (t) => {
+    sourceTitle = t;
+  },
+});
 
-  for (const [mint, token] of tokenStore.entries()) {
-    const updated = evaluateTokenGates(token, kolStore, criteria);
-    tokenStore.set(mint, updated);
-
-    if (updated.gates.overallStatus === 'matched' && !alertedMints.has(mint)) {
-      alertedMints.add(mint);
-      const bestCall = updated.calls.find((c) => c.handle === updated.bestCaller) || updated.calls[0];
-      const kol = bestCall ? kolStore.get(bestCall.handle) : undefined;
-      const alert: PushAlertEvent = {
-        id: `${mint}-${Date.now()}`,
-        mint,
-        symbol: updated.symbol,
-        name: updated.name,
-        triggeredAt: new Date().toISOString(),
-        alertKind: 'five_gates',
-        mc: updated.liveMc ?? 0,
-        ageMinutes: updated.liveAgeMinutes ?? 0,
-        holders: updated.holders ?? 0,
-        caller: updated.bestCaller || 'unknown',
-        callerFollowers: kol?.followers ?? null,
-        interactions: bestCall?.totalInteractions ?? 0,
-        signalTier: updated.signal.tier,
-        independentSources: updated.signal.effectiveIndependentSources.length,
-        spreadMinutes: updated.signal.spreadMinutes,
-        tweetUrl: bestCall?.tweetUrl || '',
-        debotUrl: updated.debotUrl,
-        dexUrl: updated.dexUrl,
-        reason: `MC $${((updated.liveMc ?? 0) / 1000).toFixed(1)}K · Tuổi ${formatShortAge(updated.liveAgeMinutes ?? 0)} · ${updated.holders ?? 0} holders · @${updated.bestCaller} (${bestCall?.totalInteractions ?? 0} tương tác)`,
-      };
-      alertsHistory.unshift(alert);
-      if (alertsHistory.length > 100) alertsHistory.length = 100;
-      broadcast({ type: 'alert:triggered', payload: alert });
-      void dispatchExternalWebhook(alert);
-      if (paperTrader.onAlertTriggered(alert, updated, false, getCaiReentryContextForToken(updated))) {
-        paperUpdated = true;
-      }
-    }
-  }
-
-  if (
-    paperTrader.reconcileActiveSignals(
-      tokenStore.values(),
-      alertsHistory,
-      getCaiReentryContextForToken
-    ) > 0
-  ) {
-    paperUpdated = true;
-  }
-
-  if (paperUpdated) {
-    broadcast({ type: 'paper:updated', payload: paperTrader.getSnapshot() });
-  }
-  syncCaiAndBroadcast();
+function buildSnapshot(): RadarSnapshot {
+  return {
+    tokens: pipeline.getSortedTokens(),
+    kols: pipeline.getSortedKols(),
+    clusters: pipeline.getClusters(),
+    alerts: alertsHistory.slice(0, 100),
+    hunterSources,
+    paperTrading: strategyManager.getSandboxSnapshotWithBenchmark(),
+    cai: caiEngine.getSnapshot(),
+    caiDecisions: getRecentCaiDecisions(25),
+    supabaseStatus: getSupabaseStatus(),
+    criteria,
+    isScanning: pipeline.isScanning,
+    isHunting: pipeline.isHunting,
+    lastScanAt: pipeline.lastScanAt,
+    nextScanAt: pipeline.nextScanAt,
+    lastHuntAt: pipeline.lastHuntAt,
+    scanCycleCount: pipeline.scanCycleCount,
+    sourceTitle,
+  };
 }
 
 async function runPaperPollCycle(): Promise<void> {
   if (isPaperPolling) return;
-  const paperOpenMints = paperTrader.getOpenMints();
+  const strategyOpenMints = strategyManager.getOpenMints();
   const caiOpenMints = caiEngine.getOpenMints();
-  const combinedMints = Array.from(new Set([...paperOpenMints, ...caiOpenMints]));
+  const combinedMints = Array.from(new Set([...strategyOpenMints, ...caiOpenMints]));
   if (combinedMints.length === 0) return;
 
   isPaperPolling = true;
   try {
-    const prevClosed = paperTrader.getSnapshot().stats.closedTrades;
     const dexPairs = await fetchDexScreenerBatch(combinedMints);
+    let caiUpdated = false;
+    let caiClosedAny = false;
     let paperUpdated = false;
-    let closedIncreased = false;
+    let standardClosedDelta = 0;
 
     if (dexPairs.size > 0) {
-      if (paperOpenMints.length > 0) {
-        paperUpdated = await paperTrader.updateOpenPositionsWithBackfill(
+      if (strategyOpenMints.length > 0) {
+        const pollRes = await strategyManager.pollAndCloseOpenPositions(
           dexPairs,
           (pairAddr, agg) => fetchPoolOhlcvCandles(pairAddr, agg, 1000)
         );
+        paperUpdated = pollRes.sandboxChanged || pollRes.standardChanged;
+        standardClosedDelta = pollRes.standardClosedCountDelta;
       }
 
-      const caiPollRes =
-        caiOpenMints.length > 0
-          ? await caiEngine.updateOpenCallsWithBackfill(dexPairs, (pairAddr, agg) =>
-              fetchPoolOhlcvCandles(pairAddr, agg, 1000)
-            )
-          : { updated: false, closedAny: false };
+      if (caiOpenMints.length > 0) {
+        const caiPollRes = await caiEngine.updateOpenCallsWithBackfill(
+          dexPairs,
+          (pairAddr, agg) => fetchPoolOhlcvCandles(pairAddr, agg, 1000)
+        );
+        caiUpdated = caiPollRes.updated;
+        caiClosedAny = caiPollRes.closedAny;
+      }
 
       if (paperUpdated) {
-        const nextSnap = paperTrader.getSnapshot();
-        broadcast({ type: 'paper:updated', payload: nextSnap });
-        closedIncreased = nextSnap.stats.closedTrades > prevClosed;
-        if (closedIncreased && caiEngine.getConfig().autoRetrainOnClose) {
-          caiEngine.retrain(
-            nextSnap.positions,
-            nextSnap.config.stopLossPct,
-            nextSnap.config.takeProfitPct,
-            nextSnap.config.slippageFeePct,
-            nextSnap.config.buyAmountSol,
-            nextSnap.config.maxHoldHours
-          );
-          closedTradesSinceAiLearn += 1;
-          if (
-            closedTradesSinceAiLearn >= 5 &&
-            Date.now() - lastAutoAiLearnMs >= AUTO_AI_LEARN_COOLDOWN_MS &&
-            hasGeminiApiKey()
-          ) {
-            void triggerCaiGeminiBrainLearning().then(() => {
-              syncCaiAndBroadcast(true);
-            });
-          }
+        broadcast({
+          type: 'paper:updated',
+          payload: strategyManager.getSandboxSnapshotWithBenchmark(),
+        });
+      }
+
+      // CAI learns STRICTLY from the immutable Standard Benchmark (TP20/SL10)
+      if (standardClosedDelta > 0 && caiEngine.getConfig().autoRetrainOnClose) {
+        retrainCaiFromStandardBenchmark();
+        closedTradesSinceAiLearn += standardClosedDelta;
+        if (
+          closedTradesSinceAiLearn >= 5 &&
+          Date.now() - lastAutoAiLearnMs >= AUTO_AI_LEARN_COOLDOWN_MS &&
+          hasGeminiApiKey()
+        ) {
+          void triggerCaiGeminiBrainLearning().then(() => {
+            syncCaiAndBroadcast(true);
+          });
         }
       }
 
-      if (paperUpdated || caiPollRes.updated || caiPollRes.closedAny || closedIncreased) {
+      if (paperUpdated || caiUpdated || caiClosedAny || standardClosedDelta > 0) {
         syncCaiAndBroadcast(true);
       }
     }
@@ -645,193 +450,72 @@ async function runPaperPollCycle(): Promise<void> {
   }
 }
 
-async function runLiveScanCycle(): Promise<void> {
-  if (isScanning) return;
-  isScanning = true;
-  broadcast({ type: 'scan:status', payload: { isScanning: true, lastScanAt, nextScanAt } });
+async function bootHydrateState(): Promise<void> {
+  const sbStatus = await verifySupabaseConnectionAndSchema();
+  if (sbStatus.schemaReady) {
+    try {
+      const bundle = await hydrateBootStateFromDb();
+      if (bundle) {
+        if (bundle.criteria) {
+          criteria = { ...DEFAULT_FILTER_CRITERIA, ...bundle.criteria };
+        }
+        await strategyManager.initFromDb({
+          standardStrategyId: bundle.standardStrategy?.id ?? null,
+          standardVersion: bundle.standardStrategy?.version ?? 1,
+          sandboxStrategyId: bundle.sandboxStrategy?.id ?? null,
+          sandboxVersion: bundle.sandboxStrategy?.version ?? 1,
+          sandboxConfig: bundle.sandboxStrategy?.params ?? null,
+          standardPositions: bundle.standardPositions,
+          sandboxPositions: bundle.sandboxPositions,
+        });
 
-  try {
-    const allMints = Array.from(tokenStore.keys());
+        if (bundle.caiConfig || bundle.caiMemory || bundle.caiCalls.length > 0) {
+          const stdPositions = strategyManager.standardTrader.getPositions();
+          const stdConf = strategyManager.getStandardSummary().config;
+          caiEngine.syncTradeParams({
+            stopLossPct: stdConf.stopLossPct,
+            takeProfitPct: stdConf.takeProfitPct,
+            slippageFeePct: stdConf.slippageFeePct,
+            buyAmountSol: stdConf.buyAmountSol,
+            maxHoldHours: stdConf.maxHoldHours,
+          });
+          caiEngine.mergeFromCloud(
+            bundle.caiConfig,
+            bundle.caiCalls,
+            stdPositions,
+            bundle.caiMemory
+          );
+        }
 
-    // 1. Batch fetch live DexScreener prices, MC, LP, Age for ALL monitored tokens
-    if (allMints.length > 0) {
-      const dexPairs = await fetchDexScreenerBatch(allMints);
-      for (const mint of allMints) {
-        const tok = tokenStore.get(mint);
-        if (!tok) continue;
-        const updated = applyDexPairToToken(tok, dexPairs.get(mint));
-        tokenStore.set(mint, updated);
-      }
-    }
-
-    // Immediately remove any CAs whose live MC no longer satisfies [mcMin, mcMax]
-    archiveAndPruneOutOfRangeTokens();
-
-    // 2. Refresh KOL X profiles (stale > 10m or never checked)
-    const staleKols = Array.from(kolStore.values()).filter((k) => {
-      if (!k.lastCheckedAt) return true;
-      return Date.now() - Date.parse(k.lastCheckedAt) > 10 * 60_000;
-    });
-
-    if (staleKols.length > 0) {
-      const batch = staleKols.slice(0, 12);
-      const refreshed = await Promise.all(batch.map((k) => fetchFxTwitterProfile(k.handle, k)));
-      for (const k of refreshed) {
-        const clusteredWith = rollingIndex.getClusteredPeersFor(k.handle);
-        kolStore.set(k.handle, evaluateKolBotScore({ ...k, clusteredWith }, criteria.minFollowers));
-      }
-      broadcast({
-        type: 'kols:updated',
-        payload: { kols: getSortedKols(), clusters: getClusters() },
-      });
-    }
-
-    // 3. Identify priority tokens (within MC >= $60K + Age window, unhydrated, multi-call, or manual)
-    const tokensArr = Array.from(tokenStore.values());
-    const priorityTokens = tokensArr.filter((t) => {
-      if (t.liveMc === null || t.liveMc < 60_000) return false;
-      const needsHydration =
-        t.holders === null ||
-        t.calls.some((c) => /^\d+$/.test(c.tweetId) && !c.engagementLoaded);
-      const ageOk =
-        t.liveAgeMinutes !== null &&
-        t.liveAgeMinutes >= criteria.ageMinMinutes * 0.5 &&
-        t.liveAgeMinutes <= criteria.ageMaxMinutes;
-      const isMultiCall =
-        t.signal.tier === 'independent_confirmation' || t.signal.tier === 'borderline';
-      return needsHydration || ageOk || isMultiCall || t.source === 'manual';
-    });
-
-    // Rotate through remaining tokens in background chunks of 10
-    const bgBatch: MonitoredToken[] = [];
-    if (tokensArr.length > 0) {
-      for (let i = 0; i < Math.min(10, tokensArr.length); i++) {
-        bgBatch.push(tokensArr[(bgCursor + i) % tokensArr.length]);
-      }
-      bgCursor = (bgCursor + 10) % tokensArr.length;
-    }
-
-    const hydrateSet = new Map<string, MonitoredToken>();
-    for (const t of [...priorityTokens.slice(0, 20), ...bgBatch]) {
-      hydrateSet.set(t.mint, t);
-    }
-
-    // 4. Hydrate live holder counts & X post engagement concurrently
-    let gmgnInfoLookupsLeft = hasGmgnApiKey() && !isGmgnInCooldown() ? 1 : 0;
-    const toHydrate = Array.from(hydrateSet.values());
-    for (let i = 0; i < toHydrate.length; i += 5) {
-      const slice = toHydrate.slice(i, i + 5);
-      await Promise.all(
-        slice.map(async (tok) => {
-          const isPriority = priorityTokens.some((p) => p.mint === tok.mint);
-          const cachedGmgn = getGmgnCachedSnapshot(tok.mint);
-          if (cachedGmgn) {
-            Object.assign(tok, applyGmgnSnapshotToToken(tok, cachedGmgn));
-          } else if (
-            isPriority &&
-            gmgnInfoLookupsLeft > 0 &&
-            !isGmgnInCooldown() &&
-            (tok.holders === null || tok.gmgnSmartDegenCount == null)
-          ) {
-            gmgnInfoLookupsLeft -= 1;
-            const gmgnInfo = await fetchGmgnTokenInfoCached(tok.mint);
-            if (gmgnInfo) {
-              Object.assign(tok, applyGmgnSnapshotToToken(tok, gmgnInfo));
-            }
+        for (const alert of bundle.recentAlerts) {
+          if (!alertsHistory.some((a) => a.id === alert.id)) {
+            alertsHistory.push(alert);
+            alertedMints.add(alert.mint);
           }
-
-          if (tok.holders === null || isPriority) {
-            const onChain = await fetchTokenHoldersAndRisk(tok.mint);
-            if (onChain.holders !== null) tok.holders = onChain.holders;
-            if (onChain.holdersSource !== null) tok.holdersSource = onChain.holdersSource;
-            if (onChain.top10Pct !== null) tok.top10Pct = onChain.top10Pct;
-            if (onChain.lpLockedPct !== null) tok.lpLockedPct = onChain.lpLockedPct;
-            if (onChain.rugScore !== null) tok.rugScore = onChain.rugScore;
-            if (!tok.imageUrl && onChain.imageUrl) tok.imageUrl = onChain.imageUrl;
+        }
+        for (const kol of bundle.kols) {
+          kolStore.set(kol.handle, kol);
+        }
+        for (const customSrc of bundle.customHunterSources) {
+          const exists = hunterSources.some(
+            (s) => s.kind === customSrc.kind && s.target.toLowerCase() === customSrc.target.toLowerCase()
+          );
+          if (!exists) {
+            hunterSources.push(customSrc);
           }
-
-          const callsToFetch = tok.calls
-            .filter((c) => /^\d+$/.test(c.tweetId) && (!c.engagementLoaded || isPriority))
-            .sort((a, b) => {
-              if (a.engagementLoaded !== b.engagementLoaded) {
-                return a.engagementLoaded ? 1 : -1;
-              }
-              const ka = kolStore.get(a.handle);
-              const kb = kolStore.get(b.handle);
-              const aBot = ka?.verdict === 'bot' ? 1 : 0;
-              const bBot = kb?.verdict === 'bot' ? 1 : 0;
-              return aBot - bBot;
-            })
-            .slice(0, 2);
-
-          for (const call of callsToFetch) {
-            const { updatedCall, authorData } = await fetchFxTwitterPost(call);
-            const idx = tok.calls.findIndex((c) => c.tweetId === call.tweetId);
-            if (idx !== -1) {
-              tok.calls[idx] = updatedCall;
-            }
-            if (authorData && !kolStore.has(call.handle)) {
-              const newKol: KolProfile = {
-                handle: call.handle,
-                name: authorData.name || call.handle,
-                avatarUrl: authorData.avatar_url || null,
-                followers: authorData.followers ?? null,
-                following: authorData.following ?? null,
-                tweetsCount: null,
-                joinedAt: authorData.joined || null,
-                verified: Boolean(authorData.verification?.verified),
-                description: authorData.description || '',
-                callsInLog: 1,
-                uniqueTokensCalled: 1,
-                avgCallIntervalMinutes: null,
-                clusteredWith: rollingIndex.getClusteredPeersFor(call.handle),
-                botScore: 20,
-                botReasons: [],
-                verdict: 'human_kol',
-                manualOverride: null,
-                lastCheckedAt: new Date().toISOString(),
-                discoveredVia: 'log_file',
-                discoveredAt: null,
-                trackedCallsWithMc: 0,
-                winningCalls: 0,
-                x2Calls: 0,
-                winRatePct: null,
-                avgMultiplier: null,
-                bestMultiplier: null,
-                bestSymbol: null,
-              };
-              kolStore.set(call.handle, evaluateKolBotScore(newKol, criteria.minFollowers));
-            }
-          }
-
-          tok.lastUpdatedAt = new Date().toISOString();
-          tokenStore.set(tok.mint, tok);
-        })
-      );
+        }
+      }
+    } catch (err) {
+      console.error('SV2 Supabase boot hydration warning:', err);
     }
-
-    reevaluateAllAndCheckAlerts();
-    scanCycleCount += 1;
-    lastScanAt = new Date().toISOString();
-    nextScanAt = new Date(Date.now() + SCAN_INTERVAL_MS).toISOString();
-  } finally {
-    isScanning = false;
-    broadcast({
-      type: 'tokens:updated',
-      payload: {
-        tokens: getSortedTokens(),
-        clusters: getClusters(),
-        lastScanAt: lastScanAt ?? new Date().toISOString(),
-        nextScanAt: nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
-        scanCycleCount,
-        isScanning: false,
-      },
-    });
   }
+
+  retrainCaiFromStandardBenchmark({ bumpVersion: false, skipAutoCalibrate: true });
 }
 
 async function startServer() {
-  // Autonomous live-hunting mode: do NOT pre-load static 110-CA log file on boot.
+  await bootHydrateState();
+
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
@@ -839,8 +523,49 @@ async function startServer() {
     res.json(buildSnapshot());
   });
 
+  app.get('/api/system/supabase-status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getSupabaseStatus());
+  });
+
+  app.post('/api/system/supabase-recheck', async (_req, res) => {
+    const status = await verifySupabaseConnectionAndSchema();
+    if (status.schemaReady) {
+      await bootHydrateState();
+      broadcast({ type: 'snapshot', payload: buildSnapshot() });
+    } else {
+      broadcast({ type: 'supabase:status', payload: status });
+    }
+    res.json({ ok: true, status, supabaseStatus: status });
+  });
+
+  app.get('/api/strategies', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      standard: strategyManager.getStandardSummary(),
+      sandbox: strategyManager.getSandboxSnapshotWithBenchmark(),
+    });
+  });
+
+  app.get('/api/cai/decisions', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ decisions: getRecentCaiDecisions(30) });
+  });
+
+  app.get('/api/alerts', (req, res) => {
+    const sinceRaw = typeof req.query.since === 'string' ? req.query.since : '';
+    const sinceMs = sinceRaw ? Date.parse(sinceRaw) : Number.NaN;
+    if (Number.isFinite(sinceMs)) {
+      res.json({
+        alerts: alertsHistory.filter((a) => (Date.parse(a.triggeredAt) || 0) > sinceMs),
+      });
+      return;
+    }
+    res.json({ alerts: alertsHistory.slice(0, 100) });
+  });
+
   app.post('/api/scan', async (_req, res) => {
-    void runLiveScanCycle();
+    void pipeline.runLiveScanCycle();
     res.json({ ok: true, isScanning: true });
   });
 
@@ -880,28 +605,30 @@ async function startServer() {
     if (next.ageMaxMinutes < next.ageMinMinutes) next.ageMaxMinutes = next.ageMinMinutes;
 
     criteria = next;
+    void saveCriteriaToDb(criteria);
+
     alertedMints.clear();
-    archiveAndPruneOutOfRangeTokens();
+    pipeline.archiveAndPruneOutOfRangeTokens();
 
     for (const [handle, kol] of kolStore.entries()) {
       kolStore.set(handle, evaluateKolBotScore(kol, criteria.minFollowers));
     }
-    reevaluateAllAndCheckAlerts();
+    pipeline.reevaluateAllAndCheckAlerts();
 
     broadcast({ type: 'criteria:updated', payload: { criteria } });
     broadcast({
       type: 'kols:updated',
-      payload: { kols: getSortedKols(), clusters: getClusters() },
+      payload: { kols: pipeline.getSortedKols(), clusters: pipeline.getClusters() },
     });
     broadcast({
       type: 'tokens:updated',
       payload: {
-        tokens: getSortedTokens(),
-        clusters: getClusters(),
-        lastScanAt: lastScanAt ?? new Date().toISOString(),
-        nextScanAt: nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
-        scanCycleCount,
-        isScanning,
+        tokens: pipeline.getSortedTokens(),
+        clusters: pipeline.getClusters(),
+        lastScanAt: pipeline.lastScanAt ?? new Date().toISOString(),
+        nextScanAt: pipeline.nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
+        scanCycleCount: pipeline.scanCycleCount,
+        isScanning: pipeline.isScanning,
       },
     });
     res.json({ ok: true, criteria });
@@ -929,21 +656,22 @@ async function startServer() {
       criteria.minFollowers
     );
     kolStore.set(handle, updated);
-    reevaluateAllAndCheckAlerts();
+    void upsertKolRecord(updated);
+    pipeline.reevaluateAllAndCheckAlerts();
 
     broadcast({
       type: 'kols:updated',
-      payload: { kols: getSortedKols(), clusters: getClusters() },
+      payload: { kols: pipeline.getSortedKols(), clusters: pipeline.getClusters() },
     });
     broadcast({
       type: 'tokens:updated',
       payload: {
-        tokens: getSortedTokens(),
-        clusters: getClusters(),
-        lastScanAt: lastScanAt ?? new Date().toISOString(),
-        nextScanAt: nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
-        scanCycleCount,
-        isScanning,
+        tokens: pipeline.getSortedTokens(),
+        clusters: pipeline.getClusters(),
+        lastScanAt: pipeline.lastScanAt ?? new Date().toISOString(),
+        nextScanAt: pipeline.nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
+        scanCycleCount: pipeline.scanCycleCount,
+        isScanning: pipeline.isScanning,
       },
     });
     res.json({ ok: true, kol: updated });
@@ -961,7 +689,9 @@ async function startServer() {
     let handle = '';
     let tweetId = '';
     if (tweetUrlRaw) {
-      const m = tweetUrlRaw.match(/^https:\/\/(?:x|twitter)\.com\/([A-Za-z0-9_]{1,30})\/status\/(\d+)/);
+      const m = tweetUrlRaw.match(
+        /^https:\/\/(?:x|twitter)\.com\/([A-Za-z0-9_]{1,30})\/status\/(\d+)/
+      );
       if (!m) {
         res.status(400).json({ error: 'Link bài X phải có dạng https://x.com/<handle>/status/<id>.' });
         return;
@@ -1085,12 +815,17 @@ async function startServer() {
           dexUrl: token.dexUrl,
           reason: `${sig.rawDistinctAccounts.length} tài khoản (${sig.effectiveIndependentSources.length} nguồn độc lập) · Spread ${sig.spreadMinutes}p`,
         };
-        alertsHistory.unshift(multiAlert);
-        broadcast({ type: 'alert:triggered', payload: multiAlert });
-        if (paperTrader.onAlertTriggered(multiAlert, token)) {
-          broadcast({ type: 'paper:updated', payload: paperTrader.getSnapshot() });
+        const opened = await pipeline.emitAlertAndPaperTrade(
+          multiAlert,
+          token,
+          dexMap.get(mintRaw)?.pairAddress ?? null
+        );
+        if (opened) {
+          broadcast({
+            type: 'paper:updated',
+            payload: strategyManager.getSandboxSnapshotWithBenchmark(),
+          });
         }
-        void dispatchExternalWebhook(multiAlert);
       }
 
       if (!kolStore.has(handle)) {
@@ -1124,26 +859,29 @@ async function startServer() {
           bestSymbol: null,
         };
         const fullKol = await fetchFxTwitterProfile(handle, baseKol);
-        kolStore.set(handle, evaluateKolBotScore(fullKol, criteria.minFollowers));
+        const scored = evaluateKolBotScore(fullKol, criteria.minFollowers);
+        kolStore.set(handle, scored);
+        void upsertKolRecord(scored);
       }
     }
 
     tokenStore.set(mintRaw, token);
-    reevaluateAllAndCheckAlerts();
+    void upsertTokenRecord(token);
+    pipeline.reevaluateAllAndCheckAlerts();
 
     broadcast({
       type: 'kols:updated',
-      payload: { kols: getSortedKols(), clusters: getClusters() },
+      payload: { kols: pipeline.getSortedKols(), clusters: pipeline.getClusters() },
     });
     broadcast({
       type: 'tokens:updated',
       payload: {
-        tokens: getSortedTokens(),
-        clusters: getClusters(),
-        lastScanAt: lastScanAt ?? new Date().toISOString(),
-        nextScanAt: nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
-        scanCycleCount,
-        isScanning,
+        tokens: pipeline.getSortedTokens(),
+        clusters: pipeline.getClusters(),
+        lastScanAt: pipeline.lastScanAt ?? new Date().toISOString(),
+        nextScanAt: pipeline.nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
+        scanCycleCount: pipeline.scanCycleCount,
+        isScanning: pipeline.isScanning,
       },
     });
     res.json({ ok: true, token: tokenStore.get(mintRaw) });
@@ -1156,13 +894,13 @@ async function startServer() {
       res.status(400).json({ error: 'Nội dung file markdown không hợp lệ hoặc quá lớn.' });
       return;
     }
-    const result = ingestMarkdownLog(markdown, replace, true);
+    const result = pipeline.ingestMarkdownLog(markdown, replace, true);
     if (result.addedTokens === 0 && result.addedCalls === 0) {
       res.status(400).json({ error: 'Không tìm thấy case token Solana hợp lệ trong file markdown.' });
       return;
     }
     broadcast({ type: 'snapshot', payload: buildSnapshot() });
-    void runLiveScanCycle();
+    void pipeline.runLiveScanCycle();
     res.json({ ok: true, ...result });
   });
 
@@ -1227,449 +965,19 @@ async function startServer() {
         };
         tok = applyDexPairToToken(tok, pair);
         tokenStore.set(item.mint, tok);
+        void upsertTokenRecord(tok);
         added += 1;
       }
       if (added > 0) {
-        void runLiveScanCycle();
+        void pipeline.runLiveScanCycle();
       }
     }
 
     res.json({ ok: true, discoveredCount: added });
   });
 
-  async function ingestHuntedCandidates(
-    candidates: HuntedSignalCandidate[]
-  ): Promise<{ addedKols: number; addedTokens: number; addedCalls: number; perSourceStats: Map<string, { kols: number; cas: number }> }> {
-    const perSourceStats = new Map<string, { kols: number; cas: number }>();
-    if (candidates.length === 0) {
-      return { addedKols: 0, addedTokens: 0, addedCalls: 0, perSourceStats };
-    }
-
-    const uniqueMints = Array.from(new Set(candidates.map((c) => c.mint)));
-    const dexMap = await fetchDexScreenerBatch(uniqueMints);
-
-    let addedKols = 0;
-    let addedTokens = 0;
-    let addedCalls = 0;
-
-    // Prioritize candidates that have a real tweet status link
-    const ordered = [...candidates].sort((a, b) => {
-      const aHasTweet = a.tweetId ? 1 : 0;
-      const bHasTweet = b.tweetId ? 1 : 0;
-      return bHasTweet - aHasTweet;
-    });
-
-    const newHandlesToAudit = new Map<string, HuntedSignalCandidate>();
-
-    for (const cand of ordered) {
-      const pair = dexMap.get(cand.mint);
-      if (!pair) continue;
-
-      // Strictly only admit CAs whose live Market Cap qualifies [criteria.mcMin, criteria.mcMax]
-      const pairMc = pair.marketCap ?? pair.fdv ?? null;
-      if (!isMcQualified(pairMc)) continue;
-
-      const stat = perSourceStats.get(cand.sourceId) ?? { kols: 0, cas: 0 };
-      const nowIso = new Date().toISOString();
-
-      let tok = tokenStore.get(cand.mint);
-      const isNewToken = !tok;
-      const gmgnSnap = getGmgnCachedSnapshot(cand.mint);
-      if (!tok) {
-        const sourceTag: MonitoredToken['source'] =
-          cand.discoveredVia === 'gmgn_kol_feed' || cand.discoveredVia === 'gmgn_smart_rank'
-            ? 'hunter_gmgn'
-            : cand.discoveredVia === 'telegram_channel'
-              ? 'hunter_tg'
-              : cand.discoveredVia === 'x_search_api'
-                ? 'hunter_x'
-                : 'hunter_dex';
-
-        tok = {
-          mint: cand.mint,
-          symbol: pair.baseToken?.symbol || cand.symbolHint || cand.mint.slice(0, 5),
-          name: pair.baseToken?.name || cand.mint.slice(0, 8),
-          imageUrl: pair.info?.imageUrl || null,
-          dexUrl: pair.url || `https://dexscreener.com/solana/${cand.mint}`,
-          debotUrl: `https://debot.ai/token/solana/${cand.mint}`,
-          dexId: pair.dexId || null,
-          priceUsd: null,
-          priceChange5m: null,
-          priceChange1h: null,
-          priceChange24h: null,
-          volume24h: null,
-          buys24h: null,
-          sells24h: null,
-          liveMc: null,
-          liveLp: null,
-          pairCreatedAt: null,
-          liveAgeMinutes: null,
-          holders: null,
-          holdersSource: null,
-          top10Pct: null,
-          lpLockedPct: null,
-          rugScore: null,
-          logMc: null,
-          logLp: null,
-          logAgeMinutes: null,
-          calls: [],
-          bestCaller: cand.handle,
-          totalCallCount: 0,
-          uniqueCallerCount: 0,
-          signal: rollingIndex.getSignal(cand.mint, [cand.handle]),
-          source: sourceTag,
-          lastUpdatedAt: null,
-          gates: {
-            mcPass: null,
-            agePass: null,
-            holdersPass: null,
-            nonBotPass: null,
-            engagementPass: null,
-            overallStatus: 'pending',
-            failReasons: [],
-            passCount: 0,
-            totalGates: 5,
-          },
-        };
-        tok = applyDexPairToToken(tok, pair);
-        tok = applyGmgnSnapshotToToken(tok, gmgnSnap);
-        addedTokens += 1;
-        stat.cas += 1;
-      } else {
-        tok = applyDexPairToToken(tok, pair);
-        tok = applyGmgnSnapshotToToken(tok, gmgnSnap);
-      }
-
-      const effectiveTweetId = cand.tweetId || `profile-${cand.handle.toLowerCase()}`;
-      const alreadyHasCall = tok.calls.some(
-        (c) =>
-          c.tweetId === effectiveTweetId ||
-          (c.handle.toLowerCase() === cand.handle.toLowerCase() && !cand.tweetId)
-      );
-
-      if (!alreadyHasCall) {
-        if (cand.tweetId) {
-          const placeholderId = `profile-${cand.handle.toLowerCase()}`;
-          tok.calls = tok.calls.filter((c) => c.tweetId !== placeholderId);
-        }
-        const hasMetrics = typeof cand.likes === 'number' || typeof cand.views === 'number';
-        const likes = cand.likes ?? 0;
-        const retweets = cand.retweets ?? 0;
-        const replies = cand.replies ?? 0;
-        const callPost = {
-          tweetId: effectiveTweetId,
-          tweetUrl: cand.tweetUrl || `https://x.com/${cand.handle}`,
-          handle: cand.handle,
-          calledAt: cand.calledAt || nowIso,
-          mcAtCall:
-            typeof cand.mcAtCall === 'number' && cand.mcAtCall >= 500
-              ? cand.mcAtCall
-              : tok.liveMc,
-          text: cand.text,
-          likes: hasMetrics ? likes : null,
-          retweets: hasMetrics ? retweets : null,
-          replies: hasMetrics ? replies : null,
-          bookmarks: null,
-          views: hasMetrics ? (cand.views ?? 0) : null,
-          totalInteractions: hasMetrics ? likes + retweets + replies : null,
-          delayMinutes: null,
-          logVerdict: cand.tweetId ? 'hunter_tweet' : 'hunter_profile',
-          logScore: null,
-          engagementLoaded: hasMetrics,
-        };
-        tok.calls.unshift(callPost);
-        tok.totalCallCount = tok.calls.length;
-        tok.uniqueCallerCount = new Set(tok.calls.map((c) => c.handle)).size;
-        addedCalls += 1;
-
-        const evTs = Date.parse(callPost.calledAt);
-        const sig = rollingIndex.addCase({
-          ca: cand.mint,
-          token: tok.symbol,
-          account: cand.handle,
-          tsMs: Number.isFinite(evTs) ? evTs : Date.now(),
-        });
-        tok.signal = sig;
-
-        if (sig.isMultiCallAlert) {
-          const alertId = `multicall-${cand.mint}-${sig.effectiveIndependentSources.join(',')}`;
-          if (!alertsHistory.some((a) => a.id === alertId)) {
-            const multiAlert: PushAlertEvent = {
-              id: alertId,
-              mint: cand.mint,
-              symbol: tok.symbol,
-              name: tok.name,
-              triggeredAt: nowIso,
-              alertKind: 'multi_call',
-              mc: tok.liveMc ?? 0,
-              ageMinutes: tok.liveAgeMinutes ?? 0,
-              holders: tok.holders ?? 0,
-              caller: sig.effectiveIndependentSources.join(', '),
-              callerFollowers: cand.authorFollowers ?? null,
-              interactions: callPost.totalInteractions ?? 0,
-              signalTier: sig.tier,
-              independentSources: sig.effectiveIndependentSources.length,
-              spreadMinutes: sig.spreadMinutes,
-              tweetUrl: callPost.tweetUrl,
-              debotUrl: tok.debotUrl,
-              dexUrl: tok.dexUrl,
-              reason: `${sig.rawDistinctAccounts.length} tài khoản (${sig.effectiveIndependentSources.length} nguồn độc lập) · Spread ${sig.spreadMinutes}p`,
-            };
-            alertsHistory.unshift(multiAlert);
-            if (alertsHistory.length > 100) alertsHistory.length = 100;
-            broadcast({ type: 'alert:triggered', payload: multiAlert });
-            if (paperTrader.onAlertTriggered(multiAlert, tok, false, getCaiReentryContextForToken(tok))) {
-              broadcast({ type: 'paper:updated', payload: paperTrader.getSnapshot() });
-            }
-            void dispatchExternalWebhook(multiAlert);
-          }
-        }
-      }
-
-      tokenStore.set(cand.mint, tok);
-
-      if (!kolStore.has(cand.handle)) {
-        const newKol: KolProfile = {
-          handle: cand.handle,
-          name: cand.authorName || cand.handle,
-          avatarUrl: cand.authorAvatar || null,
-          followers: cand.authorFollowers ?? null,
-          following: cand.authorFollowing ?? null,
-          tweetsCount: null,
-          joinedAt: cand.authorJoined || null,
-          verified: Boolean(cand.authorVerified),
-          description: cand.authorBio || '',
-          callsInLog: 1,
-          uniqueTokensCalled: 1,
-          avgCallIntervalMinutes: null,
-          clusteredWith: rollingIndex.getClusteredPeersFor(cand.handle),
-          botScore: 25,
-          botReasons: ['Mới phát hiện · Đang kiểm tra hồ sơ X...'],
-          verdict: 'suspect',
-          manualOverride: null,
-          lastCheckedAt: cand.authorFollowers !== undefined ? nowIso : null,
-          discoveredVia: cand.discoveredVia,
-          discoveredAt: nowIso,
-          trackedCallsWithMc: 0,
-          winningCalls: 0,
-          x2Calls: 0,
-          winRatePct: null,
-          avgMultiplier: null,
-          bestMultiplier: null,
-          bestSymbol: null,
-        };
-        kolStore.set(cand.handle, evaluateKolBotScore(newKol, criteria.minFollowers));
-        if (cand.authorFollowers === undefined) {
-          newHandlesToAudit.set(cand.handle, cand);
-        }
-        addedKols += 1;
-        stat.kols += 1;
-      } else if (isNewToken) {
-        stat.cas += 0;
-      }
-
-      perSourceStats.set(cand.sourceId, stat);
-    }
-
-    // Live FxTwitter profile audit for newly hunted KOLs (capped at 12 per run)
-    const toAudit = Array.from(newHandlesToAudit.keys()).slice(0, 12);
-    if (toAudit.length > 0) {
-      await Promise.all(
-        toAudit.map(async (handle) => {
-          const existing = kolStore.get(handle);
-          if (!existing) return;
-          const refreshed = await fetchFxTwitterProfile(handle, existing);
-          kolStore.set(
-            handle,
-            evaluateKolBotScore(
-              { ...refreshed, clusteredWith: rollingIndex.getClusteredPeersFor(handle) },
-              criteria.minFollowers
-            )
-          );
-        })
-      );
-    }
-
-    if (addedTokens > 0 || addedCalls > 0 || addedKols > 0) {
-      rollingIndex.flushPersist();
-      reevaluateAllAndCheckAlerts();
-    }
-
-    return { addedKols, addedTokens, addedCalls, perSourceStats };
-  }
-
-  async function runHunterCycle(forceXSearch = false): Promise<{
-    addedKols: number;
-    addedTokens: number;
-    addedCalls: number;
-  }> {
-    if (isHunting) {
-      return { addedKols: 0, addedTokens: 0, addedCalls: 0 };
-    }
-    isHunting = true;
-    broadcast({
-      type: 'hunter:updated',
-      payload: { hunterSources, isHunting: true, lastHuntAt },
-    });
-
-    try {
-      const gmgnReady = hasGmgnApiKey();
-      const xSearchReady = hasXSearchKey();
-      for (const src of hunterSources) {
-        if (
-          (src.kind === 'gmgn_smart_rank' || src.kind === 'gmgn_kol_feed') &&
-          src.status === 'needs_key' &&
-          gmgnReady
-        ) {
-          src.enabled = true;
-          src.status = 'active';
-          src.lastError = null;
-        } else if (
-          src.kind === 'x_search_api' &&
-          src.status === 'needs_key' &&
-          xSearchReady
-        ) {
-          src.enabled = true;
-          src.status = 'active';
-          src.lastError = null;
-        }
-      }
-
-      const enabledSources = hunterSources.filter((s) => s.enabled);
-      const allCandidates: HuntedSignalCandidate[] = [];
-      const nowIso = new Date().toISOString();
-
-      const gate5SniperTargets: Gate5SniperTarget[] = Array.from(tokenStore.values())
-        .filter(
-          (t) =>
-            (t.liveMc ?? 0) >= 60_000 &&
-            t.gates.mcPass === true &&
-            t.gates.agePass === true &&
-            t.gates.holdersPass === true &&
-            t.gates.nonBotPass === true &&
-            t.gates.engagementPass === null &&
-            !t.calls.some((c) => /^\d+$/.test(c.tweetId))
-        )
-        .sort((a, b) => {
-          const aScore =
-            (a.gmgnSmartDegenCount ?? 0) * 10 +
-            (a.gmgnRenownedCount ?? 0) * 15 +
-            a.uniqueCallerCount * 5;
-          const bScore =
-            (b.gmgnSmartDegenCount ?? 0) * 10 +
-            (b.gmgnRenownedCount ?? 0) * 15 +
-            b.uniqueCallerCount * 5;
-          if (bScore !== aScore) return bScore - aScore;
-          return (b.pairCreatedAt ?? 0) - (a.pairCreatedAt ?? 0);
-        })
-        .slice(0, 8)
-        .map((t) => ({
-          mint: t.mint,
-          symbol: t.symbol,
-          handles: Array.from(
-            new Set(
-              t.calls
-                .map((c) => c.handle)
-                .filter((h) => kolStore.get(h)?.verdict !== 'bot')
-            )
-          ),
-        }));
-
-      await Promise.all(
-        enabledSources.map(async (src) => {
-          let result: {
-            candidates: HuntedSignalCandidate[];
-            error: string | null;
-            needsKey?: boolean;
-            skipped?: boolean;
-          } = { candidates: [], error: null };
-
-          if (src.kind === 'gmgn_smart_rank') {
-            result = await runGmgnRankHunterSource(src.id, criteria);
-          } else if (src.kind === 'gmgn_kol_feed') {
-            result = await runGmgnCalloutHunterSource(src.id);
-          } else if (src.kind === 'dex_x_feed') {
-            result = await runDexXFeedSource(src.id);
-          } else if (src.kind === 'gecko_solana_feed') {
-            result = await runGeckoSolanaFeedSource(src.id);
-          } else if (src.kind === 'dex_keyword_search') {
-            result = await runDexKeywordSource(src.id, src.target);
-          } else if (src.kind === 'telegram_channel') {
-            result = await runTelegramChannelSource(src.id, src.target);
-          } else if (src.kind === 'x_search_api') {
-            result = await runXSearchApiSource(
-              src.id,
-              src.target,
-              forceXSearch,
-              gate5SniperTargets
-            );
-          }
-
-          if (!result.skipped) {
-            src.lastRunAt = nowIso;
-          }
-          if (result.needsKey) {
-            src.status = 'needs_key';
-            src.enabled = false;
-            src.lastError = result.error;
-          } else if (result.error) {
-            src.status = 'error';
-            src.lastError = result.error;
-          } else {
-            src.status = 'active';
-            src.lastError = null;
-          }
-          allCandidates.push(...result.candidates);
-        })
-      );
-
-      const summary = await ingestHuntedCandidates(allCandidates);
-      for (const src of hunterSources) {
-        const delta = summary.perSourceStats.get(src.id);
-        if (delta) {
-          src.discoveredKolsCount += delta.kols;
-          src.discoveredCasCount += delta.cas;
-        }
-      }
-
-      lastHuntAt = nowIso;
-      saveHunterSources(HUNTER_SOURCES_PATH, hunterSources);
-
-      if (summary.addedTokens > 0 || summary.addedCalls > 0 || summary.addedKols > 0) {
-        broadcast({
-          type: 'kols:updated',
-          payload: { kols: getSortedKols(), clusters: getClusters() },
-        });
-        broadcast({
-          type: 'tokens:updated',
-          payload: {
-            tokens: getSortedTokens(),
-            clusters: getClusters(),
-            lastScanAt: lastScanAt ?? nowIso,
-            nextScanAt: nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
-            scanCycleCount,
-            isScanning,
-          },
-        });
-        void runLiveScanCycle();
-      }
-
-      return {
-        addedKols: summary.addedKols,
-        addedTokens: summary.addedTokens,
-        addedCalls: summary.addedCalls,
-      };
-    } finally {
-      isHunting = false;
-      broadcast({
-        type: 'hunter:updated',
-        payload: { hunterSources, isHunting: false, lastHuntAt },
-      });
-    }
-  }
-
   app.post('/api/hunter/run', async (_req, res) => {
-    const summary = await runHunterCycle(true);
+    const summary = await pipeline.runHunterCycle(true);
     res.json({ ok: true, ...summary, hunterSources });
   });
 
@@ -1709,7 +1017,8 @@ async function startServer() {
       };
       hunterSources.push(newSource);
       saveHunterSources(HUNTER_SOURCES_PATH, hunterSources);
-      const summary = await runHunterCycle();
+      void syncCustomHunterSourcesToDb(hunterSources);
+      const summary = await pipeline.runHunterCycle();
       res.json({ ok: true, source: newSource, ...summary, hunterSources });
       return;
     }
@@ -1744,7 +1053,8 @@ async function startServer() {
       };
       hunterSources.push(newSource);
       saveHunterSources(HUNTER_SOURCES_PATH, hunterSources);
-      const summary = await runHunterCycle();
+      void syncCustomHunterSourcesToDb(hunterSources);
+      const summary = await pipeline.runHunterCycle();
       res.json({ ok: true, source: newSource, ...summary, hunterSources });
       return;
     }
@@ -1761,22 +1071,23 @@ async function startServer() {
     }
     if (src.kind === 'x_search_api' && !hasXSearchKey()) {
       res.status(400).json({
-        error: 'Cần cấu hình APIFY_API_TOKEN, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trong biến môi trường server.',
+        error: 'Cần cấu hình MONID_API_KEY, APIFY_API_TOKEN, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trong biến môi trường server.',
       });
       return;
     }
     if ((src.kind === 'gmgn_smart_rank' || src.kind === 'gmgn_kol_feed') && !hasGmgnApiKey()) {
       res.status(400).json({
-        error: 'Cần thêm GMGN_API_KEY vào file .env ở thư mục gốc dự án hoặc biến môi trường server.',
+        error: 'Cần thêm GMGN_API_KEY vào biến môi trường server.',
       });
       return;
     }
     src.enabled = !src.enabled;
     src.status = src.enabled ? 'active' : 'idle';
     saveHunterSources(HUNTER_SOURCES_PATH, hunterSources);
+    void syncCustomHunterSourcesToDb(hunterSources);
     broadcast({
       type: 'hunter:updated',
-      payload: { hunterSources, isHunting, lastHuntAt },
+      payload: { hunterSources, isHunting: pipeline.isHunting, lastHuntAt: pipeline.lastHuntAt },
     });
     res.json({ ok: true, source: src, hunterSources });
   });
@@ -1796,7 +1107,7 @@ async function startServer() {
     saveHunterSources(HUNTER_SOURCES_PATH, hunterSources);
     broadcast({
       type: 'hunter:updated',
-      payload: { hunterSources, isHunting, lastHuntAt },
+      payload: { hunterSources, isHunting: pipeline.isHunting, lastHuntAt: pipeline.lastHuntAt },
     });
     res.json({ ok: true, hunterSources });
   });
@@ -1845,15 +1156,27 @@ async function startServer() {
       tokenStore.values()
     );
     kolStore.set(rawHandle, evaluated);
+    void upsertKolRecord(evaluated);
 
     broadcast({
       type: 'kols:updated',
-      payload: { kols: getSortedKols(), clusters: getClusters() },
+      payload: { kols: pipeline.getSortedKols(), clusters: pipeline.getClusters() },
     });
     res.json({ ok: true, kol: evaluated });
   });
 
   app.post('/api/hunter/ingest', async (req, res) => {
+    const expectedSecret = process.env.WEBHOOK_SECRET?.trim();
+    if (expectedSecret) {
+      const headerSecret =
+        (req.header('x-webhook-secret') ?? '').trim() ||
+        (req.header('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
+      if (!headerSecret || !timingSafeSecretEquals(headerSecret, expectedSecret)) {
+        res.status(401).json({ error: 'Unauthorized: WEBHOOK_SECRET không khớp.' });
+        return;
+      }
+    }
+
     const rawItems = Array.isArray(req.body?.items)
       ? req.body.items
       : req.body?.ca
@@ -1901,20 +1224,20 @@ async function startServer() {
       return;
     }
 
-    const summary = await ingestHuntedCandidates(candidates);
+    const summary = await pipeline.ingestHuntedCandidates(candidates);
     broadcast({
       type: 'kols:updated',
-      payload: { kols: getSortedKols(), clusters: getClusters() },
+      payload: { kols: pipeline.getSortedKols(), clusters: pipeline.getClusters() },
     });
     broadcast({
       type: 'tokens:updated',
       payload: {
-        tokens: getSortedTokens(),
-        clusters: getClusters(),
-        lastScanAt: lastScanAt ?? new Date().toISOString(),
-        nextScanAt: nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
-        scanCycleCount,
-        isScanning,
+        tokens: pipeline.getSortedTokens(),
+        clusters: pipeline.getClusters(),
+        lastScanAt: pipeline.lastScanAt ?? new Date().toISOString(),
+        nextScanAt: pipeline.nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
+        scanCycleCount: pipeline.scanCycleCount,
+        isScanning: pipeline.isScanning,
       },
     });
     res.json({
@@ -1947,60 +1270,21 @@ async function startServer() {
     res.json({
       ok: true,
       status: 'alive',
+      version: 'sv2',
       uptimeSec: Math.round(process.uptime()),
       monitoredTokens: tokenStore.size,
-      openPaperTrades: paperTrader.getOpenMints().length,
-      lastScanAt,
-      lastHuntAt,
+      openPaperTrades: strategyManager.getOpenMints().length,
+      supabase: getSupabaseStatus(),
+      lastScanAt: pipeline.lastScanAt,
+      lastHuntAt: pipeline.lastHuntAt,
     });
   });
 
   app.get('/api/paper-trading', (_req, res) => {
-    res.json(paperTrader.getSnapshot());
+    res.json(strategyManager.getSandboxSnapshotWithBenchmark());
   });
 
-  app.post('/api/hunter/sources/hydrate', (req, res) => {
-    const rawSources = Array.isArray(req.body?.sources) ? req.body.sources : [];
-    let added = 0;
-    for (const item of rawSources) {
-      if (!item || typeof item !== 'object') continue;
-      const kind = item.kind;
-      const target = typeof item.target === 'string' ? item.target.trim() : '';
-      if (kind !== 'telegram_channel' && kind !== 'dex_keyword_search') continue;
-      if (!target || target.length > 80) continue;
-      const exists = hunterSources.some(
-        (s) => s.kind === kind && s.target.toLowerCase() === target.toLowerCase()
-      );
-      if (exists) continue;
-      hunterSources.push({
-        id:
-          typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 80
-            ? item.id
-            : `${kind === 'telegram_channel' ? 'tg' : 'dex'}-${Date.now()}-${added}`,
-        kind,
-        label: typeof item.label === 'string' && item.label.trim() ? item.label.trim().slice(0, 80) : target,
-        target,
-        builtIn: false,
-        enabled: typeof item.enabled === 'boolean' ? item.enabled : true,
-        status: 'idle',
-        lastRunAt: null,
-        lastError: null,
-        discoveredKolsCount: 0,
-        discoveredCasCount: 0,
-      });
-      added += 1;
-    }
-    if (added > 0) {
-      saveHunterSources(HUNTER_SOURCES_PATH, hunterSources);
-      broadcast({
-        type: 'hunter:updated',
-        payload: { hunterSources, isHunting, lastHuntAt },
-      });
-    }
-    res.json({ ok: true, added, hunterSources });
-  });
-
-  app.post('/api/paper-trading/config', (req, res) => {
+  app.post('/api/paper-trading/config', async (req, res) => {
     const body = req.body as Record<string, unknown>;
     const patch = {
       enabled: typeof body?.enabled === 'boolean' ? body.enabled : undefined,
@@ -2015,56 +1299,22 @@ async function startServer() {
           : undefined,
       maxHoldHours: typeof body?.maxHoldHours === 'number' ? body.maxHoldHours : undefined,
     };
-    paperTrader.updateConfig(patch);
-    paperTrader.reconcileActiveSignals(tokenStore.values(), alertsHistory);
-    const snapshot = paperTrader.getSnapshot();
+    await strategyManager.updateSandboxConfig(patch);
+    strategyManager.reconcileActiveSignals(tokenStore.values(), alertsHistory);
+    const snapshot = strategyManager.getSandboxSnapshotWithBenchmark();
     broadcast({ type: 'paper:updated', payload: snapshot });
-    caiEngine.retrain(
-      snapshot.positions,
-      snapshot.config.stopLossPct,
-      snapshot.config.takeProfitPct,
-      snapshot.config.slippageFeePct,
-      snapshot.config.buyAmountSol,
-      snapshot.config.maxHoldHours
-    );
-    syncCaiAndBroadcast(true);
-    res.json({ ok: true, paperTrading: snapshot });
-  });
-
-  app.post('/api/paper-trading/hydrate', async (req, res) => {
-    const body = req.body as Record<string, unknown>;
-    const cloudConfig =
-      body?.config && typeof body.config === 'object'
-        ? (body.config as Partial<import('./src/shared/types.ts').PaperTradeConfig>)
-        : null;
-    const cloudPositions = Array.isArray(body?.positions)
-      ? (body.positions as import('./src/shared/types.ts').PaperTradePosition[])
-      : [];
-
-    paperTrader.mergeFromCloud(cloudConfig, cloudPositions);
-    paperTrader.reconcileActiveSignals(tokenStore.values(), alertsHistory);
-    await runPaperPollCycle();
-    const snapshot = paperTrader.getSnapshot();
-    broadcast({ type: 'paper:updated', payload: snapshot });
-    caiEngine.retrain(
-      snapshot.positions,
-      snapshot.config.stopLossPct,
-      snapshot.config.takeProfitPct,
-      snapshot.config.slippageFeePct,
-      snapshot.config.buyAmountSol,
-      snapshot.config.maxHoldHours
-    );
-    syncCaiAndBroadcast(true);
+    // Note: sandbox config changes DO NOT touch CAI's standard benchmark training!
     res.json({ ok: true, paperTrading: snapshot });
   });
 
   app.post('/api/paper-trading/seed', (_req, res) => {
-    const opened = paperTrader.seedFromMatchedTokens(
+    const result = strategyManager.seedFromMatchedTokens(
       Array.from(tokenStore.values()),
       alertsHistory
     );
-    const snapshot = paperTrader.getSnapshot();
-    if (opened > 0) {
+    const snapshot = strategyManager.getSandboxSnapshotWithBenchmark();
+    const opened = result.sandboxOpened;
+    if (opened > 0 || result.standardOpened > 0) {
       broadcast({ type: 'paper:updated', payload: snapshot });
       syncCaiAndBroadcast(true);
     }
@@ -2077,29 +1327,19 @@ async function startServer() {
       res.status(400).json({ error: 'ID lệnh không hợp lệ.' });
       return;
     }
-    const closed = paperTrader.manualClosePosition(id);
+    const closed = strategyManager.manualCloseSandboxPosition(id);
     if (!closed) {
-      res.status(404).json({ error: 'Không tìm thấy lệnh đang mở.' });
+      res.status(404).json({ error: 'Không tìm thấy lệnh Sandbox đang mở.' });
       return;
     }
-    const snapshot = paperTrader.getSnapshot();
+    const snapshot = strategyManager.getSandboxSnapshotWithBenchmark();
     broadcast({ type: 'paper:updated', payload: snapshot });
-    syncCaiAndBroadcast(true);
     res.json({ ok: true, position: closed, paperTrading: snapshot });
   });
 
-  app.post('/api/paper-trading/reset', (_req, res) => {
-    const snapshot = paperTrader.resetAll();
+  app.post('/api/paper-trading/reset', async (_req, res) => {
+    const snapshot = await strategyManager.resetSandbox();
     broadcast({ type: 'paper:updated', payload: snapshot });
-    caiEngine.retrain(
-      snapshot.positions,
-      snapshot.config.stopLossPct,
-      snapshot.config.takeProfitPct,
-      snapshot.config.slippageFeePct,
-      snapshot.config.buyAmountSol,
-      snapshot.config.maxHoldHours
-    );
-    syncCaiAndBroadcast(true);
     res.json({ ok: true, paperTrading: snapshot });
   });
 
@@ -2110,16 +1350,9 @@ async function startServer() {
   });
 
   app.post('/api/cai/retrain', async (_req, res) => {
-    const pSnap = paperTrader.getSnapshot();
-    caiEngine.retrain(
-      pSnap.positions,
-      pSnap.config.stopLossPct,
-      pSnap.config.takeProfitPct,
-      pSnap.config.slippageFeePct,
-      pSnap.config.buyAmountSol,
-      pSnap.config.maxHoldHours
-    );
+    retrainCaiFromStandardBenchmark();
     await triggerCaiGeminiBrainLearning();
+    persistCaiSnapshot();
     syncCaiAndBroadcast(true);
     res.json({ ok: true, cai: caiEngine.getSnapshot() });
   });
@@ -2138,42 +1371,16 @@ async function startServer() {
       preTradeAiGate:
         typeof body?.preTradeAiGate === 'boolean' ? body.preTradeAiGate : undefined,
     };
-    const pSnap = paperTrader.getSnapshot();
+    const stdSummary = strategyManager.getStandardSummary();
     caiEngine.syncTradeParams({
-      stopLossPct: pSnap.config.stopLossPct,
-      takeProfitPct: pSnap.config.takeProfitPct,
-      slippageFeePct: pSnap.config.slippageFeePct,
-      buyAmountSol: pSnap.config.buyAmountSol,
-      maxHoldHours: pSnap.config.maxHoldHours,
+      stopLossPct: stdSummary.config.stopLossPct,
+      takeProfitPct: stdSummary.config.takeProfitPct,
+      slippageFeePct: stdSummary.config.slippageFeePct,
+      buyAmountSol: stdSummary.config.buyAmountSol,
+      maxHoldHours: stdSummary.config.maxHoldHours,
     });
-    caiEngine.updateConfig(patch, pSnap.positions);
-    syncCaiAndBroadcast(true);
-    res.json({ ok: true, cai: caiEngine.getSnapshot() });
-  });
-
-  app.post('/api/cai/hydrate', (req, res) => {
-    const body = req.body as Record<string, unknown>;
-    const cloudConfig =
-      body?.config && typeof body.config === 'object'
-        ? (body.config as Partial<import('./src/shared/types.ts').CaiConfig>)
-        : null;
-    const cloudCalls = Array.isArray(body?.calls)
-      ? (body.calls as import('./src/shared/types.ts').CaiCallEvent[])
-      : [];
-    const cloudMemory =
-      body?.memory && typeof body.memory === 'object'
-        ? (body.memory as Partial<import('./src/shared/types.ts').CaiLongTermMemory>)
-        : null;
-
-    const pSnap = paperTrader.getSnapshot();
-    caiEngine.syncTradeParams({
-      stopLossPct: pSnap.config.stopLossPct,
-      takeProfitPct: pSnap.config.takeProfitPct,
-      slippageFeePct: pSnap.config.slippageFeePct,
-      buyAmountSol: pSnap.config.buyAmountSol,
-      maxHoldHours: pSnap.config.maxHoldHours,
-    });
-    caiEngine.mergeFromCloud(cloudConfig, cloudCalls, pSnap.positions, cloudMemory);
+    caiEngine.updateConfig(patch, strategyManager.standardTrader.getPositions());
+    persistCaiSnapshot();
     syncCaiAndBroadcast(true);
     res.json({ ok: true, cai: caiEngine.getSnapshot() });
   });
@@ -2191,13 +1398,13 @@ async function startServer() {
       return;
     }
 
-    const pSnap = paperTrader.getSnapshot();
+    const stdSummary = strategyManager.getStandardSummary();
     caiEngine.syncTradeParams({
-      stopLossPct: pSnap.config.stopLossPct,
-      takeProfitPct: pSnap.config.takeProfitPct,
-      slippageFeePct: pSnap.config.slippageFeePct,
-      buyAmountSol: pSnap.config.buyAmountSol,
-      maxHoldHours: pSnap.config.maxHoldHours,
+      stopLossPct: stdSummary.config.stopLossPct,
+      takeProfitPct: stdSummary.config.takeProfitPct,
+      slippageFeePct: stdSummary.config.slippageFeePct,
+      buyAmountSol: stdSummary.config.buyAmountSol,
+      maxHoldHours: stdSummary.config.maxHoldHours,
     });
 
     let liveQuote: { priceUsd?: number | null; marketCap?: number | null } | null = null;
@@ -2212,7 +1419,7 @@ async function startServer() {
         };
       }
     } catch {
-      // Fall back to tokenStore or cached currentPriceUsd
+      // Fall back to tokenStore
     }
     if (!liveQuote) {
       const tok = tokenStore.get(existing.mint);
@@ -2227,49 +1434,45 @@ async function startServer() {
       return;
     }
 
+    persistCaiSnapshot();
     syncCaiAndBroadcast(true);
     res.json({ ok: true, call: closed, cai: caiEngine.getSnapshot() });
   });
 
   app.post('/api/cai/reset', (_req, res) => {
     caiEngine.resetCalls();
+    persistCaiSnapshot();
     syncCaiAndBroadcast(true);
     res.json({ ok: true, cai: caiEngine.getSnapshot() });
   });
 
   const getObserverInput = () => ({
     uptimeSec: process.uptime(),
-    lastScanAt,
-    lastHuntAt,
+    lastScanAt: pipeline.lastScanAt,
+    lastHuntAt: pipeline.lastHuntAt,
     tokens: Array.from(tokenStore.values()),
     kols: Array.from(kolStore.values()),
-    clusters: getClusters(),
+    clusters: pipeline.getClusters(),
     hunterSources,
     criteria,
-    paper: paperTrader.getSnapshot(),
+    paper: strategyManager.getSandboxSnapshotWithBenchmark(),
+    standardSummary: strategyManager.getStandardSummary(),
     cai: caiEngine.getSnapshot(),
-    webhookConfigured: Boolean(webhookUrl),
-    dataDir: path.resolve(__dirname, '.data'),
+    supabaseStatus: getSupabaseStatus(),
+    webhookConfigured: Boolean(webhookUrl || process.env.TELEGRAM_BOT_TOKEN?.trim()),
+    dataDir: DATA_DIR,
   });
 
   app.post('/api/cai/analyze', async (req, res) => {
     const question =
       typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 500) : '';
-    const pSnap = paperTrader.getSnapshot();
-    caiEngine.retrain(
-      pSnap.positions,
-      pSnap.config.stopLossPct,
-      pSnap.config.takeProfitPct,
-      pSnap.config.slippageFeePct,
-      pSnap.config.buyAmountSol,
-      pSnap.config.maxHoldHours
-    );
+    retrainCaiFromStandardBenchmark();
     syncCaiAndBroadcast(false);
     const caiSnap = caiEngine.getSnapshot();
     const obsReport = buildObserverReport(getObserverInput());
     const analysis = await analyzeCaiWithGemini(
       caiSnap,
-      pSnap.positions,
+      strategyManager.standardTrader.getPositions(),
       question,
       obsReport.architecture
     );
@@ -2291,14 +1494,13 @@ async function startServer() {
   });
 
   const server = http.createServer(app);
-  wss = new WebSocketServer({ noServer: true });
-
-  wss.on('connection', (ws) => {
-    const snapshotMsg: WsServerMessage = {
-      type: 'snapshot',
-      payload: buildSnapshot(),
-    };
-    ws.send(JSON.stringify(snapshotMsg));
+  wsGateway = new WsGateway({
+    getSnapshot: buildSnapshot,
+    getAlertsSince: (sinceIso) => {
+      const sinceMs = Date.parse(sinceIso);
+      if (!Number.isFinite(sinceMs)) return [];
+      return alertsHistory.filter((a) => (Date.parse(a.triggeredAt) || 0) > sinceMs);
+    },
   });
 
   const isDev = process.env.NODE_ENV !== 'production';
@@ -2335,26 +1537,26 @@ async function startServer() {
       return;
     }
     if (pathname === '/ws') {
-      wss?.handleUpgrade(req, socket, head, (ws) => {
-        wss?.emit('connection', ws, req);
-      });
+      wsGateway?.handleUpgrade(req, socket, head);
     } else if (!isDev || pathname !== '/vite-ws') {
       socket.destroy();
     }
   });
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`SolPulse Radar listening on http://localhost:${PORT}`);
-    // Start autonomous KOL & CA hunting immediately on boot, then refresh every 30s
+    const sb = getSupabaseStatus();
+    console.log(
+      `SolPulse Radar SV2 listening on http://localhost:${PORT} [storage=${sb.storageMode}]`
+    );
     void (async () => {
-      await runHunterCycle();
-      await runLiveScanCycle();
+      await pipeline.runHunterCycle();
+      await pipeline.runLiveScanCycle();
     })();
     setInterval(() => {
-      void runLiveScanCycle();
+      void pipeline.runLiveScanCycle();
     }, SCAN_INTERVAL_MS);
     setInterval(() => {
-      void runHunterCycle();
+      void pipeline.runHunterCycle();
     }, HUNTER_INTERVAL_MS);
     setInterval(() => {
       void runPaperPollCycle();

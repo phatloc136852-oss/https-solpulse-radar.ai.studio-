@@ -1,0 +1,1151 @@
+import type {
+  CoordinatedClusterPair,
+  FilterCriteria,
+  KolHunterSource,
+  KolProfile,
+  MonitoredToken,
+  PushAlertEvent,
+  WsServerMessage,
+} from '../../src/shared/types.ts';
+import {
+  classifyCallFromDb,
+  insertAlertWithDedupe,
+  insertRawEvent,
+  insertTokenCallRecord,
+  isSourceCircuitOpen,
+  markSourceError,
+  markSourceSuccess,
+  syncCustomHunterSourcesToDb,
+  upsertKolRecord,
+  upsertTokenRecord,
+} from '../db/repository.ts';
+import type { DualStrategyManager } from '../engine/strategyManager.ts';
+import {
+  computeKolPerformance,
+  evaluateKolBotScore,
+  evaluateTokenGates,
+  formatShortAge,
+  type ArchivedCallRoi,
+} from '../evaluator.ts';
+import {
+  applyGmgnSnapshotToToken,
+  fetchGmgnTokenInfoCached,
+  getGmgnCachedSnapshot,
+  hasGmgnApiKey,
+  isGmgnInCooldown,
+} from '../gmgn.ts';
+import {
+  hasXSearchKey,
+  runDexKeywordSource,
+  runDexXFeedSource,
+  runGeckoSolanaFeedSource,
+  runGmgnCalloutHunterSource,
+  runGmgnRankHunterSource,
+  runTelegramChannelSource,
+  runXSearchApiSource,
+  type Gate5SniperTarget,
+  type HuntedSignalCandidate,
+} from '../hunter.ts';
+import {
+  applyDexPairToToken,
+  fetchDexScreenerBatch,
+  fetchFxTwitterPost,
+  fetchFxTwitterProfile,
+  fetchTokenHoldersAndRisk,
+} from '../liveFetcher.ts';
+import type { CaiReentryContext } from '../paperTrader.ts';
+import { parseXCallMarkdown } from '../parser.ts';
+import type { RollingCAIndex } from '../rollingIndex.ts';
+
+export const SCAN_INTERVAL_MS = 15_000;
+export const HUNTER_INTERVAL_MS = 30_000;
+
+export interface IngestPipelineDeps {
+  tokenStore: Map<string, MonitoredToken>;
+  kolStore: Map<string, KolProfile>;
+  archivedRoiByHandle: Map<string, Map<string, ArchivedCallRoi>>;
+  alertedMints: Set<string>;
+  alertsHistory: PushAlertEvent[];
+  rollingIndex: RollingCAIndex;
+  strategyManager: DualStrategyManager;
+  getCriteria: () => FilterCriteria;
+  getHunterSources: () => KolHunterSource[];
+  saveHunterSourcesLocal: (sources: KolHunterSource[]) => void;
+  getCaiReentryContext: (tok: MonitoredToken) => CaiReentryContext;
+  dispatchAlert: (alert: PushAlertEvent) => Promise<void>;
+  syncCaiAndBroadcast: (forceBroadcast?: boolean) => void;
+  broadcast: (message: WsServerMessage) => void;
+  setSourceTitle: (title: string) => void;
+}
+
+export class IngestPipeline {
+  private deps: IngestPipelineDeps;
+  public isScanning = false;
+  public isHunting = false;
+  public lastScanAt: string | null = null;
+  public nextScanAt: string | null = null;
+  public lastHuntAt: string | null = null;
+  public scanCycleCount = 0;
+  private bgCursor = 0;
+
+  constructor(deps: IngestPipelineDeps) {
+    this.deps = deps;
+  }
+
+  public isMcQualified(mc: number | null): boolean {
+    const c = this.deps.getCriteria();
+    return mc !== null && Number.isFinite(mc) && mc >= c.mcMin && mc <= c.mcMax;
+  }
+
+  public getSortedTokens(): MonitoredToken[] {
+    const rankOrder: Record<MonitoredToken['gates']['overallStatus'], number> = {
+      matched: 0,
+      partial: 1,
+      pending: 2,
+      rejected: 3,
+    };
+    return Array.from(this.deps.tokenStore.values()).sort((a, b) => {
+      const ra = rankOrder[a.gates.overallStatus];
+      const rb = rankOrder[b.gates.overallStatus];
+      if (ra !== rb) return ra - rb;
+      if (b.gates.passCount !== a.gates.passCount) return b.gates.passCount - a.gates.passCount;
+      const aMulti = a.signal.tier === 'independent_confirmation' ? 2 : a.signal.tier === 'borderline' ? 1 : 0;
+      const bMulti = b.signal.tier === 'independent_confirmation' ? 2 : b.signal.tier === 'borderline' ? 1 : 0;
+      if (bMulti !== aMulti) return bMulti - aMulti;
+      const aMc = a.liveMc ?? a.logMc ?? 0;
+      const bMc = b.liveMc ?? b.logMc ?? 0;
+      return bMc - aMc;
+    });
+  }
+
+  public getSortedKols(): KolProfile[] {
+    return Array.from(this.deps.kolStore.values()).sort((a, b) => {
+      if (a.verdict !== b.verdict) {
+        const ord = { human_kol: 0, suspect: 1, bot: 2 };
+        return ord[a.verdict] - ord[b.verdict];
+      }
+      return (b.followers ?? 0) - (a.followers ?? 0);
+    });
+  }
+
+  public getClusters(): CoordinatedClusterPair[] {
+    return this.deps.rollingIndex.getCoordinatedClusters();
+  }
+
+  public archiveAndPruneOutOfRangeTokens(): number {
+    let pruned = 0;
+    for (const [mint, tok] of this.deps.tokenStore.entries()) {
+      if (this.isMcQualified(tok.liveMc)) continue;
+
+      if (tok.liveMc !== null && tok.liveMc > 0) {
+        for (const c of tok.calls) {
+          const entryMc = c.mcAtCall ?? tok.logMc;
+          if (entryMc !== null && entryMc >= 500) {
+            const hKey = c.handle.toLowerCase();
+            let hMap = this.deps.archivedRoiByHandle.get(hKey);
+            if (!hMap) {
+              hMap = new Map<string, ArchivedCallRoi>();
+              this.deps.archivedRoiByHandle.set(hKey, hMap);
+            }
+            hMap.set(mint, {
+              mint,
+              symbol: tok.symbol,
+              mcAtCall: entryMc,
+              lastLiveMc: tok.liveMc,
+            });
+          }
+        }
+      }
+
+      this.deps.tokenStore.delete(mint);
+      this.deps.alertedMints.delete(mint);
+      pruned += 1;
+    }
+    return pruned;
+  }
+
+  public syncSignalsAndClusters(): void {
+    const allTokens = Array.from(this.deps.tokenStore.values());
+    const minFollowers = this.deps.getCriteria().minFollowers;
+
+    for (const [handle, kol] of this.deps.kolStore.entries()) {
+      const clusteredWith = this.deps.rollingIndex.getClusteredPeersFor(handle);
+      const scored = evaluateKolBotScore({ ...kol, clusteredWith }, minFollowers);
+      this.deps.kolStore.set(
+        handle,
+        computeKolPerformance(scored, allTokens, this.deps.archivedRoiByHandle)
+      );
+    }
+
+    for (const [mint, token] of this.deps.tokenStore.entries()) {
+      const signal = this.deps.rollingIndex.getSignal(
+        mint,
+        token.calls.map((c) => c.handle)
+      );
+      this.deps.tokenStore.set(mint, { ...token, signal });
+    }
+  }
+
+  public async emitAlertAndPaperTrade(
+    alert: PushAlertEvent,
+    token: MonitoredToken,
+    poolAddress?: string | null
+  ): Promise<boolean> {
+    const gatesPassed = [
+      token.gates.mcPass ? 'mc' : '',
+      token.gates.agePass ? 'age' : '',
+      token.gates.holdersPass ? 'holders' : '',
+      token.gates.nonBotPass ? 'non_bot' : '',
+      token.gates.engagementPass ? 'engagement' : '',
+    ].filter(Boolean);
+
+    const dedupe = await insertAlertWithDedupe(alert, {
+      gatesPassed,
+      gatesFailed: token.gates.failReasons,
+      score: Math.round((token.gates.passCount / Math.max(1, token.gates.totalGates)) * 100),
+      poolAddress: poolAddress ?? null,
+      cooldownMinutes: 30,
+    });
+
+    if (!dedupe.isNew) {
+      return false;
+    }
+
+    if (!this.deps.alertsHistory.some((a) => a.id === alert.id)) {
+      this.deps.alertsHistory.unshift(alert);
+      if (this.deps.alertsHistory.length > 100) this.deps.alertsHistory.length = 100;
+    }
+
+    this.deps.broadcast({ type: 'alert:triggered', payload: alert });
+    void this.deps.dispatchAlert(alert);
+
+    const opened = this.deps.strategyManager.onAlertTriggered(
+      alert,
+      token,
+      false,
+      this.deps.getCaiReentryContext(token)
+    );
+    return Boolean(opened.sandboxPos || opened.standardPos);
+  }
+
+  public reevaluateAllAndCheckAlerts(): void {
+    this.syncSignalsAndClusters();
+    const criteria = this.deps.getCriteria();
+    let paperUpdated = false;
+    const pendingAlerts: Array<{ alert: PushAlertEvent; token: MonitoredToken }> = [];
+
+    for (const [mint, token] of this.deps.tokenStore.entries()) {
+      const updated = evaluateTokenGates(token, this.deps.kolStore, criteria);
+      this.deps.tokenStore.set(mint, updated);
+
+      if (updated.gates.overallStatus === 'matched' && !this.deps.alertedMints.has(mint)) {
+        this.deps.alertedMints.add(mint);
+        const bestCall = updated.calls.find((c) => c.handle === updated.bestCaller) || updated.calls[0];
+        const kol = bestCall ? this.deps.kolStore.get(bestCall.handle) : undefined;
+        const alert: PushAlertEvent = {
+          id: `${mint}-${Date.now()}`,
+          mint,
+          symbol: updated.symbol,
+          name: updated.name,
+          triggeredAt: new Date().toISOString(),
+          alertKind: 'five_gates',
+          mc: updated.liveMc ?? 0,
+          ageMinutes: updated.liveAgeMinutes ?? 0,
+          holders: updated.holders ?? 0,
+          caller: updated.bestCaller || 'unknown',
+          callerFollowers: kol?.followers ?? null,
+          interactions: bestCall?.totalInteractions ?? 0,
+          signalTier: updated.signal.tier,
+          independentSources: updated.signal.effectiveIndependentSources.length,
+          spreadMinutes: updated.signal.spreadMinutes,
+          tweetUrl: bestCall?.tweetUrl || '',
+          debotUrl: updated.debotUrl,
+          dexUrl: updated.dexUrl,
+          reason: `MC $${((updated.liveMc ?? 0) / 1000).toFixed(1)}K · Tuổi ${formatShortAge(updated.liveAgeMinutes ?? 0)} · ${updated.holders ?? 0} holders · @${updated.bestCaller} (${bestCall?.totalInteractions ?? 0} tương tác)`,
+        };
+        pendingAlerts.push({ alert, token: updated });
+      }
+    }
+
+    const reconciled = this.deps.strategyManager.reconcileActiveSignals(
+      this.deps.tokenStore.values(),
+      this.deps.alertsHistory,
+      (t) => this.deps.getCaiReentryContext(t)
+    );
+    if (reconciled.sandboxOpened > 0 || reconciled.standardOpened > 0) {
+      paperUpdated = true;
+    }
+
+    if (pendingAlerts.length > 0) {
+      void (async () => {
+        let anyPaper = false;
+        for (const item of pendingAlerts) {
+          const opened = await this.emitAlertAndPaperTrade(item.alert, item.token);
+          if (opened) anyPaper = true;
+        }
+        if (anyPaper) {
+          this.deps.broadcast({
+            type: 'paper:updated',
+            payload: this.deps.strategyManager.getSandboxSnapshotWithBenchmark(),
+          });
+        }
+      })();
+    }
+
+    if (paperUpdated) {
+      this.deps.broadcast({
+        type: 'paper:updated',
+        payload: this.deps.strategyManager.getSandboxSnapshotWithBenchmark(),
+      });
+    }
+    this.deps.syncCaiAndBroadcast();
+  }
+
+  public ingestMarkdownLog(
+    markdown: string,
+    replaceExisting = false,
+    broadcastLiveAlerts = false
+  ): { addedTokens: number; addedCalls: number; multiCallAlerts: number } {
+    const parsed = parseXCallMarkdown(markdown);
+    this.deps.setSourceTitle(parsed.title);
+
+    if (replaceExisting) {
+      this.deps.tokenStore.clear();
+      this.deps.kolStore.clear();
+      this.deps.alertedMints.clear();
+      this.deps.rollingIndex.reset();
+    }
+
+    let addedTokens = 0;
+    let addedCalls = 0;
+    let multiCallAlerts = 0;
+    const minFollowers = this.deps.getCriteria().minFollowers;
+
+    for (const [handle, stats] of Object.entries(parsed.rawCallCountByHandle)) {
+      const sortedTs = [...stats.timestamps].sort((a, b) => a - b);
+      let avgInterval: number | null = null;
+      if (sortedTs.length >= 2) {
+        let totalDiff = 0;
+        for (let i = 1; i < sortedTs.length; i++) {
+          totalDiff += (sortedTs[i] - sortedTs[i - 1]) / 60_000;
+        }
+        avgInterval = totalDiff / (sortedTs.length - 1);
+      }
+
+      const existingKol = this.deps.kolStore.get(handle);
+      const baseKol: KolProfile = existingKol
+        ? {
+            ...existingKol,
+            callsInLog: existingKol.callsInLog + stats.callCount,
+            uniqueTokensCalled: existingKol.uniqueTokensCalled + stats.mints.size,
+            avgCallIntervalMinutes: avgInterval ?? existingKol.avgCallIntervalMinutes,
+          }
+        : {
+            handle,
+            name: handle,
+            avatarUrl: null,
+            followers: null,
+            following: null,
+            tweetsCount: null,
+            joinedAt: null,
+            verified: false,
+            description: '',
+            callsInLog: stats.callCount,
+            uniqueTokensCalled: stats.mints.size,
+            avgCallIntervalMinutes: avgInterval,
+            clusteredWith: [],
+            botScore: 25,
+            botReasons: ['Đang phân tích hồ sơ X...'],
+            verdict: 'suspect',
+            manualOverride: null,
+            lastCheckedAt: null,
+            discoveredVia: 'log_file',
+            discoveredAt: null,
+            trackedCallsWithMc: 0,
+            winningCalls: 0,
+            x2Calls: 0,
+            winRatePct: null,
+            avgMultiplier: null,
+            bestMultiplier: null,
+            bestSymbol: null,
+          };
+      const evaluated = evaluateKolBotScore(baseKol, minFollowers);
+      this.deps.kolStore.set(handle, evaluated);
+      void upsertKolRecord(evaluated);
+    }
+
+    for (const incoming of parsed.tokens) {
+      const existing = this.deps.tokenStore.get(incoming.mint);
+      if (!existing) {
+        this.deps.tokenStore.set(incoming.mint, incoming);
+        addedTokens += 1;
+        addedCalls += incoming.calls.length;
+        void upsertTokenRecord(incoming);
+      } else {
+        const existingTweetIds = new Set(existing.calls.map((c) => c.tweetId));
+        const newCalls = incoming.calls.filter((c) => !existingTweetIds.has(c.tweetId));
+        if (newCalls.length > 0) {
+          existing.calls = [...newCalls, ...existing.calls].sort(
+            (a, b) => Date.parse(b.calledAt) - Date.parse(a.calledAt)
+          );
+          existing.totalCallCount = existing.calls.length;
+          existing.uniqueCallerCount = new Set(existing.calls.map((c) => c.handle)).size;
+          addedCalls += newCalls.length;
+        }
+        this.deps.tokenStore.set(incoming.mint, existing);
+        void upsertTokenRecord(existing);
+      }
+    }
+
+    for (const ev of parsed.chronologicalEvents) {
+      const sig = this.deps.rollingIndex.addCase(ev, true);
+      if (sig.isMultiCallAlert) {
+        multiCallAlerts += 1;
+        const tok = this.deps.tokenStore.get(ev.ca);
+        if (tok) {
+          const latestCall = tok.calls[0];
+          const tierLabel =
+            sig.tier === 'independent_confirmation'
+              ? 'Xác nhận độc lập'
+              : 'Chưa rõ ràng (Borderline)';
+          const alert: PushAlertEvent = {
+            id: `multicall-${ev.ca}-${ev.tsMs}`,
+            mint: ev.ca,
+            symbol: tok.symbol,
+            name: tok.name,
+            triggeredAt: new Date(ev.tsMs).toISOString(),
+            alertKind: 'multi_call',
+            mc: tok.liveMc ?? tok.logMc ?? 0,
+            ageMinutes: tok.liveAgeMinutes ?? tok.logAgeMinutes ?? 0,
+            holders: tok.holders ?? 0,
+            caller: sig.effectiveIndependentSources.join(', '),
+            callerFollowers: null,
+            interactions: latestCall?.totalInteractions ?? 0,
+            signalTier: sig.tier,
+            independentSources: sig.effectiveIndependentSources.length,
+            spreadMinutes: sig.spreadMinutes,
+            tweetUrl: latestCall?.tweetUrl || '',
+            debotUrl: tok.debotUrl,
+            dexUrl: tok.dexUrl,
+            reason: `${sig.rawDistinctAccounts.length} tài khoản (${sig.effectiveIndependentSources.length} nguồn độc lập) · Spread ${sig.spreadMinutes}p · ${tierLabel}`,
+          };
+          if (!this.deps.alertsHistory.some((a) => a.id === alert.id)) {
+            this.deps.alertsHistory.unshift(alert);
+            if (this.deps.alertsHistory.length > 100) this.deps.alertsHistory.length = 100;
+            if (broadcastLiveAlerts) {
+              this.deps.broadcast({ type: 'alert:triggered', payload: alert });
+            }
+          }
+        }
+      }
+    }
+    this.deps.rollingIndex.flushPersist();
+    this.syncSignalsAndClusters();
+
+    const criteria = this.deps.getCriteria();
+    for (const [mint, tok] of this.deps.tokenStore.entries()) {
+      this.deps.tokenStore.set(mint, evaluateTokenGates(tok, this.deps.kolStore, criteria));
+    }
+
+    return { addedTokens, addedCalls, multiCallAlerts };
+  }
+
+  public async ingestHuntedCandidates(candidates: HuntedSignalCandidate[]): Promise<{
+    addedKols: number;
+    addedTokens: number;
+    addedCalls: number;
+    perSourceStats: Map<string, { kols: number; cas: number }>;
+  }> {
+    const perSourceStats = new Map<string, { kols: number; cas: number }>();
+    if (candidates.length === 0) {
+      return { addedKols: 0, addedTokens: 0, addedCalls: 0, perSourceStats };
+    }
+
+    const uniqueMints = Array.from(new Set(candidates.map((c) => c.mint)));
+    const dexMap = await fetchDexScreenerBatch(uniqueMints);
+
+    let addedKols = 0;
+    let addedTokens = 0;
+    let addedCalls = 0;
+
+    const ordered = [...candidates].sort((a, b) => {
+      const aHasTweet = a.tweetId ? 1 : 0;
+      const bHasTweet = b.tweetId ? 1 : 0;
+      return bHasTweet - aHasTweet;
+    });
+
+    const newHandlesToAudit = new Map<string, HuntedSignalCandidate>();
+    const minFollowers = this.deps.getCriteria().minFollowers;
+
+    for (const cand of ordered) {
+      const pair = dexMap.get(cand.mint);
+      if (!pair) continue;
+
+      const pairMc = pair.marketCap ?? pair.fdv ?? null;
+      if (!this.isMcQualified(pairMc)) continue;
+
+      const dbSourceName =
+        cand.discoveredVia === 'gmgn_kol_feed' || cand.discoveredVia === 'gmgn_smart_rank'
+          ? 'gmgn'
+          : cand.discoveredVia === 'telegram_channel'
+            ? 'telegram'
+            : cand.discoveredVia === 'gecko_solana_feed'
+              ? 'geckoterminal'
+              : cand.discoveredVia === 'x_search_api'
+                ? 'x_search'
+                : 'dexscreener';
+
+      const sourceEventId = cand.tweetId
+        ? `${cand.mint}:${cand.tweetId}`
+        : `${cand.mint}:${cand.sourceId}:${cand.handle.toLowerCase()}`;
+
+      await insertRawEvent({
+        source: dbSourceName,
+        sourceEventId,
+        mint: cand.mint,
+        payload: {
+          sourceId: cand.sourceId,
+          handle: cand.handle,
+          tweetUrl: cand.tweetUrl,
+          mc: pairMc,
+        },
+      });
+
+      const stat = perSourceStats.get(cand.sourceId) ?? { kols: 0, cas: 0 };
+      const nowIso = new Date().toISOString();
+
+      let tok = this.deps.tokenStore.get(cand.mint);
+      const gmgnSnap = getGmgnCachedSnapshot(cand.mint);
+      if (!tok) {
+        const sourceTag: MonitoredToken['source'] =
+          cand.discoveredVia === 'gmgn_kol_feed' || cand.discoveredVia === 'gmgn_smart_rank'
+            ? 'hunter_gmgn'
+            : cand.discoveredVia === 'telegram_channel'
+              ? 'hunter_tg'
+              : cand.discoveredVia === 'x_search_api'
+                ? 'hunter_x'
+                : 'hunter_dex';
+
+        tok = {
+          mint: cand.mint,
+          symbol: pair.baseToken?.symbol || cand.symbolHint || cand.mint.slice(0, 5),
+          name: pair.baseToken?.name || cand.mint.slice(0, 8),
+          imageUrl: pair.info?.imageUrl || null,
+          dexUrl: pair.url || `https://dexscreener.com/solana/${cand.mint}`,
+          debotUrl: `https://debot.ai/token/solana/${cand.mint}`,
+          dexId: pair.dexId || null,
+          priceUsd: null,
+          priceChange5m: null,
+          priceChange1h: null,
+          priceChange24h: null,
+          volume24h: null,
+          buys24h: null,
+          sells24h: null,
+          liveMc: null,
+          liveLp: null,
+          pairCreatedAt: null,
+          liveAgeMinutes: null,
+          holders: null,
+          holdersSource: null,
+          top10Pct: null,
+          lpLockedPct: null,
+          rugScore: null,
+          logMc: null,
+          logLp: null,
+          logAgeMinutes: null,
+          calls: [],
+          bestCaller: cand.handle,
+          totalCallCount: 0,
+          uniqueCallerCount: 0,
+          signal: this.deps.rollingIndex.getSignal(cand.mint, [cand.handle]),
+          source: sourceTag,
+          lastUpdatedAt: null,
+          gates: {
+            mcPass: null,
+            agePass: null,
+            holdersPass: null,
+            nonBotPass: null,
+            engagementPass: null,
+            overallStatus: 'pending',
+            failReasons: [],
+            passCount: 0,
+            totalGates: 5,
+          },
+        };
+        tok = applyDexPairToToken(tok, pair);
+        tok = applyGmgnSnapshotToToken(tok, gmgnSnap);
+        addedTokens += 1;
+        stat.cas += 1;
+      } else {
+        tok = applyDexPairToToken(tok, pair);
+        tok = applyGmgnSnapshotToToken(tok, gmgnSnap);
+      }
+
+      const effectiveTweetId = cand.tweetId || `profile-${cand.handle.toLowerCase()}`;
+      const alreadyHasCall = tok.calls.some(
+        (c) =>
+          c.tweetId === effectiveTweetId ||
+          (c.handle.toLowerCase() === cand.handle.toLowerCase() && !cand.tweetId)
+      );
+
+      if (!alreadyHasCall) {
+        if (cand.tweetId) {
+          const placeholderId = `profile-${cand.handle.toLowerCase()}`;
+          tok.calls = tok.calls.filter((c) => c.tweetId !== placeholderId);
+        }
+        const hasMetrics = typeof cand.likes === 'number' || typeof cand.views === 'number';
+        const likes = cand.likes ?? 0;
+        const retweets = cand.retweets ?? 0;
+        const replies = cand.replies ?? 0;
+        const calledAtIso = cand.calledAt || nowIso;
+
+        const callClass = await classifyCallFromDb({
+          mint: cand.mint,
+          handle: cand.handle,
+          source: dbSourceName,
+          fallbackPriorCalls: tok.calls,
+          windowMinutes: 15,
+        });
+
+        const callPost = {
+          tweetId: effectiveTweetId,
+          tweetUrl: cand.tweetUrl || `https://x.com/${cand.handle}`,
+          handle: cand.handle,
+          calledAt: calledAtIso,
+          mcAtCall:
+            typeof cand.mcAtCall === 'number' && cand.mcAtCall >= 500
+              ? cand.mcAtCall
+              : tok.liveMc,
+          text: cand.text,
+          likes: hasMetrics ? likes : null,
+          retweets: hasMetrics ? retweets : null,
+          replies: hasMetrics ? replies : null,
+          bookmarks: null,
+          views: hasMetrics ? (cand.views ?? 0) : null,
+          totalInteractions: hasMetrics ? likes + retweets + replies : null,
+          delayMinutes: null,
+          logVerdict: cand.tweetId ? 'hunter_tweet' : 'hunter_profile',
+          logScore: null,
+          engagementLoaded: hasMetrics,
+        };
+        tok.calls.unshift(callPost);
+        tok.totalCallCount = tok.calls.length;
+        tok.uniqueCallerCount = new Set(tok.calls.map((c) => c.handle)).size;
+        addedCalls += 1;
+
+        const evTs = Date.parse(callPost.calledAt);
+        const sig = this.deps.rollingIndex.addCase({
+          ca: cand.mint,
+          token: tok.symbol,
+          account: cand.handle,
+          tsMs: Number.isFinite(evTs) ? evTs : Date.now(),
+        });
+        tok.signal = sig;
+
+        const bsr =
+          typeof tok.buys24h === 'number' && typeof tok.sells24h === 'number' && tok.sells24h > 0
+            ? Number((tok.buys24h / tok.sells24h).toFixed(2))
+            : null;
+
+        await upsertTokenRecord(tok);
+        await insertTokenCallRecord({
+          mint: cand.mint,
+          source: dbSourceName,
+          handle: cand.handle,
+          tweetId: cand.tweetId || null,
+          callClass,
+          priceUsdAtCall: tok.priceUsd,
+          mcUsdAtCall: callPost.mcAtCall ?? tok.liveMc,
+          lpUsdAtCall: tok.liveLp,
+          buySellRatioAtCall: bsr,
+          rawText: cand.text,
+          calledAt: calledAtIso,
+        });
+
+        if (sig.isMultiCallAlert) {
+          const alertId = `multicall-${cand.mint}-${sig.effectiveIndependentSources.join(',')}`;
+          const multiAlert: PushAlertEvent = {
+            id: alertId,
+            mint: cand.mint,
+            symbol: tok.symbol,
+            name: tok.name,
+            triggeredAt: nowIso,
+            alertKind: 'multi_call',
+            mc: tok.liveMc ?? 0,
+            ageMinutes: tok.liveAgeMinutes ?? 0,
+            holders: tok.holders ?? 0,
+            caller: sig.effectiveIndependentSources.join(', '),
+            callerFollowers: cand.authorFollowers ?? null,
+            interactions: callPost.totalInteractions ?? 0,
+            signalTier: sig.tier,
+            independentSources: sig.effectiveIndependentSources.length,
+            spreadMinutes: sig.spreadMinutes,
+            tweetUrl: callPost.tweetUrl,
+            debotUrl: tok.debotUrl,
+            dexUrl: tok.dexUrl,
+            reason: `${sig.rawDistinctAccounts.length} tài khoản (${sig.effectiveIndependentSources.length} nguồn độc lập) · Spread ${sig.spreadMinutes}p`,
+          };
+          const opened = await this.emitAlertAndPaperTrade(multiAlert, tok, pair.pairAddress ?? null);
+          if (opened) {
+            this.deps.broadcast({
+              type: 'paper:updated',
+              payload: this.deps.strategyManager.getSandboxSnapshotWithBenchmark(),
+            });
+          }
+        }
+      }
+
+      this.deps.tokenStore.set(cand.mint, tok);
+
+      if (!this.deps.kolStore.has(cand.handle)) {
+        const newKol: KolProfile = {
+          handle: cand.handle,
+          name: cand.authorName || cand.handle,
+          avatarUrl: cand.authorAvatar || null,
+          followers: cand.authorFollowers ?? null,
+          following: cand.authorFollowing ?? null,
+          tweetsCount: null,
+          joinedAt: cand.authorJoined || null,
+          verified: Boolean(cand.authorVerified),
+          description: cand.authorBio || '',
+          callsInLog: 1,
+          uniqueTokensCalled: 1,
+          avgCallIntervalMinutes: null,
+          clusteredWith: this.deps.rollingIndex.getClusteredPeersFor(cand.handle),
+          botScore: 25,
+          botReasons: ['Mới phát hiện · Đang kiểm tra hồ sơ X...'],
+          verdict: 'suspect',
+          manualOverride: null,
+          lastCheckedAt: cand.authorFollowers !== undefined ? nowIso : null,
+          discoveredVia: cand.discoveredVia,
+          discoveredAt: nowIso,
+          trackedCallsWithMc: 0,
+          winningCalls: 0,
+          x2Calls: 0,
+          winRatePct: null,
+          avgMultiplier: null,
+          bestMultiplier: null,
+          bestSymbol: null,
+        };
+        const scoredKol = evaluateKolBotScore(newKol, minFollowers);
+        this.deps.kolStore.set(cand.handle, scoredKol);
+        void upsertKolRecord(scoredKol);
+
+        if (cand.authorFollowers === undefined) {
+          newHandlesToAudit.set(cand.handle, cand);
+        }
+        addedKols += 1;
+        stat.kols += 1;
+      }
+
+      perSourceStats.set(cand.sourceId, stat);
+    }
+
+    const toAudit = Array.from(newHandlesToAudit.keys()).slice(0, 12);
+    if (toAudit.length > 0) {
+      await Promise.all(
+        toAudit.map(async (handle) => {
+          const existing = this.deps.kolStore.get(handle);
+          if (!existing) return;
+          const refreshed = await fetchFxTwitterProfile(handle, existing);
+          const evaluated = evaluateKolBotScore(
+            { ...refreshed, clusteredWith: this.deps.rollingIndex.getClusteredPeersFor(handle) },
+            minFollowers
+          );
+          this.deps.kolStore.set(handle, evaluated);
+          void upsertKolRecord(evaluated);
+        })
+      );
+    }
+
+    if (addedTokens > 0 || addedCalls > 0 || addedKols > 0) {
+      this.deps.rollingIndex.flushPersist();
+      this.reevaluateAllAndCheckAlerts();
+    }
+
+    return { addedKols, addedTokens, addedCalls, perSourceStats };
+  }
+
+  public async runHunterCycle(forceXSearch = false): Promise<{
+    addedKols: number;
+    addedTokens: number;
+    addedCalls: number;
+  }> {
+    if (this.isHunting) {
+      return { addedKols: 0, addedTokens: 0, addedCalls: 0 };
+    }
+    const hunterSources = this.deps.getHunterSources();
+    this.isHunting = true;
+    this.deps.broadcast({
+      type: 'hunter:updated',
+      payload: { hunterSources, isHunting: true, lastHuntAt: this.lastHuntAt },
+    });
+
+    try {
+      const gmgnReady = hasGmgnApiKey();
+      const xSearchReady = hasXSearchKey();
+      for (const src of hunterSources) {
+        if (
+          (src.kind === 'gmgn_smart_rank' || src.kind === 'gmgn_kol_feed') &&
+          src.status === 'needs_key' &&
+          gmgnReady
+        ) {
+          src.enabled = true;
+          src.status = 'active';
+          src.lastError = null;
+        } else if (src.kind === 'x_search_api' && src.status === 'needs_key' && xSearchReady) {
+          src.enabled = true;
+          src.status = 'active';
+          src.lastError = null;
+        }
+      }
+
+      const enabledSources = hunterSources.filter((s) => s.enabled);
+      const allCandidates: HuntedSignalCandidate[] = [];
+      const nowIso = new Date().toISOString();
+      const criteria = this.deps.getCriteria();
+
+      // Quota-first Gate 5 Sniper: only run X search for tokens that already passed Gates 1-4!
+      const gate5SniperTargets: Gate5SniperTarget[] = Array.from(this.deps.tokenStore.values())
+        .filter(
+          (t) =>
+            (t.liveMc ?? 0) >= 60_000 &&
+            t.gates.mcPass === true &&
+            t.gates.agePass === true &&
+            t.gates.holdersPass === true &&
+            t.gates.nonBotPass === true &&
+            t.gates.engagementPass === null &&
+            !t.calls.some((c) => /^\d+$/.test(c.tweetId))
+        )
+        .sort((a, b) => {
+          const aScore =
+            (a.gmgnSmartDegenCount ?? 0) * 10 +
+            (a.gmgnRenownedCount ?? 0) * 15 +
+            a.uniqueCallerCount * 5;
+          const bScore =
+            (b.gmgnSmartDegenCount ?? 0) * 10 +
+            (b.gmgnRenownedCount ?? 0) * 15 +
+            b.uniqueCallerCount * 5;
+          if (bScore !== aScore) return bScore - aScore;
+          return (b.pairCreatedAt ?? 0) - (a.pairCreatedAt ?? 0);
+        })
+        .slice(0, 8)
+        .map((t) => ({
+          mint: t.mint,
+          symbol: t.symbol,
+          handles: Array.from(
+            new Set(
+              t.calls
+                .map((c) => c.handle)
+                .filter((h) => this.deps.kolStore.get(h)?.verdict !== 'bot')
+            )
+          ),
+        }));
+
+      await Promise.all(
+        enabledSources.map(async (src) => {
+          const breakerName = src.kind;
+          if (!forceXSearch && isSourceCircuitOpen(breakerName)) {
+            src.status = 'error';
+            src.lastError = `Circuit Breaker đang mở tạm (tự thử lại sau)`;
+            return;
+          }
+
+          let result: {
+            candidates: HuntedSignalCandidate[];
+            error: string | null;
+            needsKey?: boolean;
+            skipped?: boolean;
+          } = { candidates: [], error: null };
+
+          if (src.kind === 'gmgn_smart_rank') {
+            result = await runGmgnRankHunterSource(src.id, criteria);
+          } else if (src.kind === 'gmgn_kol_feed') {
+            result = await runGmgnCalloutHunterSource(src.id);
+          } else if (src.kind === 'dex_x_feed') {
+            result = await runDexXFeedSource(src.id);
+          } else if (src.kind === 'gecko_solana_feed') {
+            result = await runGeckoSolanaFeedSource(src.id);
+          } else if (src.kind === 'dex_keyword_search') {
+            result = await runDexKeywordSource(src.id, src.target);
+          } else if (src.kind === 'telegram_channel') {
+            result = await runTelegramChannelSource(src.id, src.target);
+          } else if (src.kind === 'x_search_api') {
+            result = await runXSearchApiSource(
+              src.id,
+              src.target,
+              forceXSearch,
+              gate5SniperTargets
+            );
+          }
+
+          if (!result.skipped) {
+            src.lastRunAt = nowIso;
+          }
+          if (result.needsKey) {
+            src.status = 'needs_key';
+            src.enabled = false;
+            src.lastError = result.error;
+            src.consecutiveErrors = 0;
+            src.circuitOpenUntil = null;
+          } else if (result.error) {
+            const cb = await markSourceError(breakerName, result.error);
+            src.status = 'error';
+            src.lastError = result.error;
+            src.consecutiveErrors = cb.consecutiveErrors;
+            src.circuitOpenUntil = cb.circuitOpenUntil;
+          } else if (!result.skipped) {
+            await markSourceSuccess(breakerName);
+            src.status = 'active';
+            src.lastError = null;
+            src.consecutiveErrors = 0;
+            src.circuitOpenUntil = null;
+          }
+          allCandidates.push(...result.candidates);
+        })
+      );
+
+      const summary = await this.ingestHuntedCandidates(allCandidates);
+      for (const src of hunterSources) {
+        const delta = summary.perSourceStats.get(src.id);
+        if (delta) {
+          src.discoveredKolsCount += delta.kols;
+          src.discoveredCasCount += delta.cas;
+        }
+      }
+
+      this.lastHuntAt = nowIso;
+      this.deps.saveHunterSourcesLocal(hunterSources);
+      void syncCustomHunterSourcesToDb(hunterSources);
+
+      if (summary.addedTokens > 0 || summary.addedCalls > 0 || summary.addedKols > 0) {
+        this.deps.broadcast({
+          type: 'kols:updated',
+          payload: { kols: this.getSortedKols(), clusters: this.getClusters() },
+        });
+        this.deps.broadcast({
+          type: 'tokens:updated',
+          payload: {
+            tokens: this.getSortedTokens(),
+            clusters: this.getClusters(),
+            lastScanAt: this.lastScanAt ?? nowIso,
+            nextScanAt: this.nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
+            scanCycleCount: this.scanCycleCount,
+            isScanning: this.isScanning,
+          },
+        });
+        void this.runLiveScanCycle();
+      }
+
+      return {
+        addedKols: summary.addedKols,
+        addedTokens: summary.addedTokens,
+        addedCalls: summary.addedCalls,
+      };
+    } finally {
+      this.isHunting = false;
+      this.deps.broadcast({
+        type: 'hunter:updated',
+        payload: {
+          hunterSources: this.deps.getHunterSources(),
+          isHunting: false,
+          lastHuntAt: this.lastHuntAt,
+        },
+      });
+    }
+  }
+
+  public async runLiveScanCycle(): Promise<void> {
+    if (this.isScanning) return;
+    this.isScanning = true;
+    this.deps.broadcast({
+      type: 'scan:status',
+      payload: { isScanning: true, lastScanAt: this.lastScanAt, nextScanAt: this.nextScanAt },
+    });
+
+    const criteria = this.deps.getCriteria();
+
+    try {
+      const allMints = Array.from(this.deps.tokenStore.keys());
+
+      if (allMints.length > 0) {
+        const dexPairs = await fetchDexScreenerBatch(allMints);
+        for (const mint of allMints) {
+          const tok = this.deps.tokenStore.get(mint);
+          if (!tok) continue;
+          const updated = applyDexPairToToken(tok, dexPairs.get(mint));
+          this.deps.tokenStore.set(mint, updated);
+        }
+      }
+
+      this.archiveAndPruneOutOfRangeTokens();
+
+      const staleKols = Array.from(this.deps.kolStore.values()).filter((k) => {
+        if (!k.lastCheckedAt) return true;
+        return Date.now() - Date.parse(k.lastCheckedAt) > 10 * 60_000;
+      });
+
+      if (staleKols.length > 0) {
+        const batch = staleKols.slice(0, 12);
+        const refreshed = await Promise.all(batch.map((k) => fetchFxTwitterProfile(k.handle, k)));
+        for (const k of refreshed) {
+          const clusteredWith = this.deps.rollingIndex.getClusteredPeersFor(k.handle);
+          const evaluated = evaluateKolBotScore(
+            { ...k, clusteredWith },
+            criteria.minFollowers
+          );
+          this.deps.kolStore.set(k.handle, evaluated);
+          void upsertKolRecord(evaluated);
+        }
+        this.deps.broadcast({
+          type: 'kols:updated',
+          payload: { kols: this.getSortedKols(), clusters: this.getClusters() },
+        });
+      }
+
+      const tokensArr = Array.from(this.deps.tokenStore.values());
+      const priorityTokens = tokensArr.filter((t) => {
+        if (t.liveMc === null || t.liveMc < 60_000) return false;
+        const needsHydration =
+          t.holders === null ||
+          t.calls.some((c) => /^\d+$/.test(c.tweetId) && !c.engagementLoaded);
+        const ageOk =
+          t.liveAgeMinutes !== null &&
+          t.liveAgeMinutes >= criteria.ageMinMinutes * 0.5 &&
+          t.liveAgeMinutes <= criteria.ageMaxMinutes;
+        const isMultiCall =
+          t.signal.tier === 'independent_confirmation' || t.signal.tier === 'borderline';
+        return needsHydration || ageOk || isMultiCall || t.source === 'manual';
+      });
+
+      const bgBatch: MonitoredToken[] = [];
+      if (tokensArr.length > 0) {
+        for (let i = 0; i < Math.min(10, tokensArr.length); i++) {
+          bgBatch.push(tokensArr[(this.bgCursor + i) % tokensArr.length]);
+        }
+        this.bgCursor = (this.bgCursor + 10) % tokensArr.length;
+      }
+
+      const hydrateSet = new Map<string, MonitoredToken>();
+      for (const t of [...priorityTokens.slice(0, 20), ...bgBatch]) {
+        hydrateSet.set(t.mint, t);
+      }
+
+      let gmgnInfoLookupsLeft = hasGmgnApiKey() && !isGmgnInCooldown() ? 1 : 0;
+      const toHydrate = Array.from(hydrateSet.values());
+      for (let i = 0; i < toHydrate.length; i += 5) {
+        const slice = toHydrate.slice(i, i + 5);
+        await Promise.all(
+          slice.map(async (tok) => {
+            const isPriority = priorityTokens.some((p) => p.mint === tok.mint);
+            const cachedGmgn = getGmgnCachedSnapshot(tok.mint);
+            if (cachedGmgn) {
+              Object.assign(tok, applyGmgnSnapshotToToken(tok, cachedGmgn));
+            } else if (
+              isPriority &&
+              gmgnInfoLookupsLeft > 0 &&
+              !isGmgnInCooldown() &&
+              (tok.holders === null || tok.gmgnSmartDegenCount == null)
+            ) {
+              gmgnInfoLookupsLeft -= 1;
+              const gmgnInfo = await fetchGmgnTokenInfoCached(tok.mint);
+              if (gmgnInfo) {
+                Object.assign(tok, applyGmgnSnapshotToToken(tok, gmgnInfo));
+              }
+            }
+
+            if (tok.holders === null || isPriority) {
+              const onChain = await fetchTokenHoldersAndRisk(tok.mint);
+              if (onChain.holders !== null) tok.holders = onChain.holders;
+              if (onChain.holdersSource !== null) tok.holdersSource = onChain.holdersSource;
+              if (onChain.top10Pct !== null) tok.top10Pct = onChain.top10Pct;
+              if (onChain.lpLockedPct !== null) tok.lpLockedPct = onChain.lpLockedPct;
+              if (onChain.rugScore !== null) tok.rugScore = onChain.rugScore;
+              if (!tok.imageUrl && onChain.imageUrl) tok.imageUrl = onChain.imageUrl;
+            }
+
+            const callsToFetch = tok.calls
+              .filter((c) => /^\d+$/.test(c.tweetId) && (!c.engagementLoaded || isPriority))
+              .sort((a, b) => {
+                if (a.engagementLoaded !== b.engagementLoaded) {
+                  return a.engagementLoaded ? 1 : -1;
+                }
+                const ka = this.deps.kolStore.get(a.handle);
+                const kb = this.deps.kolStore.get(b.handle);
+                const aBot = ka?.verdict === 'bot' ? 1 : 0;
+                const bBot = kb?.verdict === 'bot' ? 1 : 0;
+                return aBot - bBot;
+              })
+              .slice(0, 2);
+
+            for (const call of callsToFetch) {
+              const { updatedCall, authorData } = await fetchFxTwitterPost(call);
+              const idx = tok.calls.findIndex((c) => c.tweetId === call.tweetId);
+              if (idx !== -1) {
+                tok.calls[idx] = updatedCall;
+              }
+              if (authorData && !this.deps.kolStore.has(call.handle)) {
+                const newKol: KolProfile = {
+                  handle: call.handle,
+                  name: authorData.name || call.handle,
+                  avatarUrl: authorData.avatar_url || null,
+                  followers: authorData.followers ?? null,
+                  following: authorData.following ?? null,
+                  tweetsCount: null,
+                  joinedAt: authorData.joined || null,
+                  verified: Boolean(authorData.verification?.verified),
+                  description: authorData.description || '',
+                  callsInLog: 1,
+                  uniqueTokensCalled: 1,
+                  avgCallIntervalMinutes: null,
+                  clusteredWith: this.deps.rollingIndex.getClusteredPeersFor(call.handle),
+                  botScore: 20,
+                  botReasons: [],
+                  verdict: 'human_kol',
+                  manualOverride: null,
+                  lastCheckedAt: new Date().toISOString(),
+                  discoveredVia: 'log_file',
+                  discoveredAt: null,
+                  trackedCallsWithMc: 0,
+                  winningCalls: 0,
+                  x2Calls: 0,
+                  winRatePct: null,
+                  avgMultiplier: null,
+                  bestMultiplier: null,
+                  bestSymbol: null,
+                };
+                const evaluated = evaluateKolBotScore(newKol, criteria.minFollowers);
+                this.deps.kolStore.set(call.handle, evaluated);
+                void upsertKolRecord(evaluated);
+              }
+            }
+
+            tok.lastUpdatedAt = new Date().toISOString();
+            this.deps.tokenStore.set(tok.mint, tok);
+            if (isPriority) {
+              void upsertTokenRecord(tok);
+            }
+          })
+        );
+      }
+
+      this.reevaluateAllAndCheckAlerts();
+      this.scanCycleCount += 1;
+      this.lastScanAt = new Date().toISOString();
+      this.nextScanAt = new Date(Date.now() + SCAN_INTERVAL_MS).toISOString();
+    } finally {
+      this.isScanning = false;
+      this.deps.broadcast({
+        type: 'tokens:updated',
+        payload: {
+          tokens: this.getSortedTokens(),
+          clusters: this.getClusters(),
+          lastScanAt: this.lastScanAt ?? new Date().toISOString(),
+          nextScanAt: this.nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
+          scanCycleCount: this.scanCycleCount,
+          isScanning: false,
+        },
+      });
+    }
+  }
+}

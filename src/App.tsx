@@ -1,5 +1,4 @@
-import type { User } from 'firebase/auth';
-import { BellRing, ExternalLink, X } from 'lucide-react';
+import { BellRing, CheckCircle2, Database, ExternalLink, RefreshCw, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CaiModuleView } from './components/CaiModuleView';
 import { CriteriaBar } from './components/CriteriaBar';
@@ -23,6 +22,7 @@ import type {
   PaperTradeSnapshot,
   PushAlertEvent,
   RadarSnapshot,
+  SupabaseRuntimeStatus,
   WsServerMessage,
 } from './shared/types';
 import {
@@ -30,25 +30,6 @@ import {
   DEFAULT_FILTER_CRITERIA,
   DEFAULT_PAPER_TRADE_CONFIG,
 } from './shared/types';
-import {
-  clearCaiCallsInCloud,
-  clearPaperTradesInCloud,
-  type CloudCaiSyncState,
-  type CloudTradeSyncState,
-  loadCloudState,
-  saveCaiBrainToCloud,
-  saveCaiConfigToCloud,
-  savePaperConfigToCloud,
-  saveRadarCriteriaToCloud,
-  signInWithGoogle,
-  signOutFirebase,
-  subscribeAuth,
-  syncCaiCallsToCloud,
-  syncHunterSourcesToCloud,
-  syncPaperPositionsToCloud,
-  testFirestoreConnection,
-  upsertUserProfile,
-} from './utils/firebase';
 import {
   formatAge,
   formatUsd,
@@ -126,31 +107,15 @@ export default function App() {
     if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
     return Notification.permission;
   });
-  const [cloudUser, setCloudUser] = useState<User | null>(null);
-  const [cloudSyncing, setCloudSyncing] = useState(false);
-  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [supabaseStatus, setSupabaseStatus] = useState<SupabaseRuntimeStatus | null>(null);
+  const [supabaseModalOpen, setSupabaseModalOpen] = useState(false);
+  const [recheckingSupabase, setRecheckingSupabase] = useState(false);
 
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
   const criteriaRef = useRef(criteria);
   criteriaRef.current = criteria;
-  const paperPositionsRef = useRef(paperTrading.positions);
-  paperPositionsRef.current = paperTrading.positions;
-  const caiCallsRef = useRef(caiSnapshot.calls);
-  caiCallsRef.current = caiSnapshot.calls;
-
-  const cloudHydratedUidRef = useRef<string | null>(null);
-  const caiCloudDisabledRef = useRef(false);
-  const caiBrainCloudDisabledRef = useRef(false);
-  const tradeSyncMapRef = useRef<Map<string, CloudTradeSyncState>>(new Map());
-  const caiCallSyncMapRef = useRef<Map<string, CloudCaiSyncState>>(new Map());
-  const sourceSyncMapRef = useRef<Map<string, string>>(new Map());
-  const lastConfigHashRef = useRef('');
-  const lastCaiConfigHashRef = useRef('');
-  const lastCaiBrainHashRef = useRef('');
-  const lastCriteriaHashRef = useRef('');
-  const lastStatusHashRef = useRef('');
-  const lastCaiStatusHashRef = useRef('');
+  const latestAlertIsoRef = useRef<string | null>(null);
 
   const pushToast = useCallback((alert: PushAlertEvent) => {
     setToastAlerts((prev) => {
@@ -171,9 +136,13 @@ export default function App() {
     setKols(snap.kols);
     setClusters(snap.clusters ?? []);
     setAlerts(snap.alerts);
+    if (snap.alerts[0]?.triggeredAt) {
+      latestAlertIsoRef.current = snap.alerts[0].triggeredAt;
+    }
     setHunterSources(snap.hunterSources ?? []);
     if (snap.paperTrading) setPaperTrading(snap.paperTrading);
     if (snap.cai) setCaiSnapshot(snap.cai);
+    if (snap.supabaseStatus) setSupabaseStatus(snap.supabaseStatus);
     setCriteria(snap.criteria);
     setIsScanning(snap.isScanning);
     setIsHunting(Boolean(snap.isHunting));
@@ -184,7 +153,7 @@ export default function App() {
     setLoading(false);
   }, []);
 
-  // Initial HTTP fetch + WebSocket real-time subscription with auto-reconnect
+  // Initial HTTP fetch + WebSocket real-time subscription with ?since= catch-up
   useEffect(() => {
     let cancelled = false;
     let ws: WebSocket | null = null;
@@ -204,7 +173,10 @@ export default function App() {
     const connectWs = () => {
       if (cancelled) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      const sinceQuery = latestAlertIsoRef.current
+        ? `?since=${encodeURIComponent(latestAlertIsoRef.current)}`
+        : '';
+      ws = new WebSocket(`${proto}//${window.location.host}/ws${sinceQuery}`);
 
       ws.onopen = () => {
         if (!cancelled) setWsConnected(true);
@@ -233,6 +205,8 @@ export default function App() {
             setPaperTrading(msg.payload);
           } else if (msg.type === 'cai:updated') {
             setCaiSnapshot(msg.payload);
+          } else if (msg.type === 'supabase:status') {
+            setSupabaseStatus(msg.payload);
           } else if (msg.type === 'cai:called') {
             const ev = msg.payload;
             pushToast({
@@ -260,6 +234,7 @@ export default function App() {
             setLastScanAt(msg.payload.lastScanAt);
             setNextScanAt(msg.payload.nextScanAt);
           } else if (msg.type === 'alert:triggered') {
+            latestAlertIsoRef.current = msg.payload.triggeredAt;
             setAlerts((prev) => {
               if (prev.some((a) => a.id === msg.payload.id)) return prev;
               return [msg.payload, ...prev].slice(0, 100);
@@ -307,385 +282,6 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [nextScanAt]);
 
-  // Firebase Auth listener + initial Cloud Hydration
-  useEffect(() => {
-    let active = true;
-    const unsubscribe = subscribeAuth((user) => {
-      if (!active) return;
-
-      if (!user) {
-        cloudHydratedUidRef.current = null;
-        caiCloudDisabledRef.current = false;
-        caiBrainCloudDisabledRef.current = false;
-        tradeSyncMapRef.current.clear();
-        caiCallSyncMapRef.current.clear();
-        sourceSyncMapRef.current.clear();
-        lastConfigHashRef.current = '';
-        lastCaiConfigHashRef.current = '';
-        lastCaiBrainHashRef.current = '';
-        lastCriteriaHashRef.current = '';
-        lastStatusHashRef.current = '';
-        lastCaiStatusHashRef.current = '';
-        setCloudUser(null);
-        setCloudSyncing(false);
-        return;
-      }
-
-      if (!user.emailVerified) {
-        setCloudUser(null);
-        setCloudError('Tài khoản Google chưa xác minh email để đồng bộ Firestore.');
-        return;
-      }
-
-      setCloudUser(user);
-      setCloudSyncing(true);
-      setCloudError(null);
-
-      void (async () => {
-        try {
-          await testFirestoreConnection();
-          await upsertUserProfile(user);
-          const cloud = await loadCloudState(user.uid);
-          if (!active) return;
-
-          tradeSyncMapRef.current = cloud.tradeSyncMap;
-          caiCallSyncMapRef.current = cloud.caiCallSyncMap;
-          sourceSyncMapRef.current = cloud.sourceSyncMap;
-
-          const hydrateRes = await fetch('/api/paper-trading/hydrate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              config: cloud.paperConfig,
-              positions: cloud.paperPositions,
-            }),
-          });
-          if (hydrateRes.ok && active) {
-            const data = (await hydrateRes.json()) as { paperTrading?: PaperTradeSnapshot };
-            if (data.paperTrading) {
-              setPaperTrading(data.paperTrading);
-              if (cloud.paperConfig) {
-                lastConfigHashRef.current = JSON.stringify(data.paperTrading.config);
-              }
-            }
-          }
-
-          caiCloudDisabledRef.current = cloud.caiRulesMissing;
-          caiBrainCloudDisabledRef.current = cloud.caiBrainRulesMissing;
-          if (!cloud.caiRulesMissing) {
-            const caiHydrateRes = await fetch('/api/cai/hydrate', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                config: cloud.caiConfig,
-                calls: cloud.caiCalls,
-                memory: cloud.caiBrain,
-              }),
-            });
-            if (caiHydrateRes.ok && active) {
-              const caiData = (await caiHydrateRes.json()) as { cai?: CaiSnapshot };
-              if (caiData.cai) {
-                setCaiSnapshot(caiData.cai);
-                if (cloud.caiConfig) {
-                  lastCaiConfigHashRef.current = JSON.stringify(caiData.cai.config);
-                }
-                if (cloud.caiBrain) {
-                  lastCaiBrainHashRef.current = JSON.stringify(cloud.caiBrain);
-                }
-              }
-            }
-            if (cloud.caiBrainRulesMissing && active) {
-              setCloudError(
-                'Firestore chưa cập nhật Rules mới cho Bộ nhớ dài hạn CAI (caiBrain). Vào Firebase Console → Firestore → Rules dán firestore.rules mới rồi Publish.'
-              );
-            }
-          } else if (active) {
-            setCloudError(
-              'Firestore (solp-685f5) chưa cập nhật Rules mới cho Sổ Kèo CAI. Anh vào Firebase Console → Firestore Database → Rules dán bản firestore.rules mới rồi bấm Publish.'
-            );
-          }
-
-          if (cloud.radarCriteria) {
-            const isLegacyDefaultMc =
-              cloud.radarCriteria.mcMin === 35_000 && cloud.radarCriteria.mcMax === 250_000;
-            const mergedCriteria: FilterCriteria = {
-              ...DEFAULT_FILTER_CRITERIA,
-              ...criteriaRef.current,
-              ...cloud.radarCriteria,
-              ...(isLegacyDefaultMc ? { mcMin: 70_000, mcMax: 170_000 } : {}),
-            };
-            lastCriteriaHashRef.current = JSON.stringify({
-              mcMin: mergedCriteria.mcMin,
-              mcMax: mergedCriteria.mcMax,
-              ageMinMinutes: mergedCriteria.ageMinMinutes,
-              ageMaxMinutes: mergedCriteria.ageMaxMinutes,
-              minHolders: mergedCriteria.minHolders,
-              minInteractions: mergedCriteria.minInteractions,
-              minFollowers: mergedCriteria.minFollowers,
-              excludeBots: mergedCriteria.excludeBots,
-            });
-            if (isLegacyDefaultMc) {
-              void saveRadarCriteriaToCloud(user.uid, mergedCriteria);
-            }
-            await fetch('/api/criteria', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(mergedCriteria),
-            });
-          }
-
-          if (cloud.hunterSources.length > 0) {
-            const srcRes = await fetch('/api/hunter/sources/hydrate', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ sources: cloud.hunterSources }),
-            });
-            if (srcRes.ok && active) {
-              const srcData = (await srcRes.json()) as { hunterSources?: KolHunterSource[] };
-              if (srcData.hunterSources) setHunterSources(srcData.hunterSources);
-            }
-          }
-
-          if (active) {
-            cloudHydratedUidRef.current = user.uid;
-          }
-        } catch (err) {
-          if (active) {
-            const msg = err instanceof Error ? err.message : '';
-            if (msg.includes('permission-denied') || msg.includes('insufficient permissions')) {
-              setCloudError(
-                'Firestore chưa có Rules truy cập. Anh vào Firestore Database → Rules dán bộ luật bảo mật rồi bấm Publish.'
-              );
-            } else {
-              setCloudError(
-                'Không thể đồng bộ Firestore. Kiểm tra quyền truy cập hoặc domain Firebase.'
-              );
-            }
-          }
-        } finally {
-          if (active) setCloudSyncing(false);
-        }
-      })();
-    });
-
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, []);
-
-  // Sync Paper Trading Config to Firestore
-  useEffect(() => {
-    if (!cloudUser || cloudHydratedUidRef.current !== cloudUser.uid || loading) return;
-    const hash = JSON.stringify(paperTrading.config);
-    if (hash === lastConfigHashRef.current) return;
-
-    const timer = window.setTimeout(() => {
-      void savePaperConfigToCloud(cloudUser.uid, paperTrading.config)
-        .then(() => {
-          lastConfigHashRef.current = hash;
-        })
-        .catch(() => {
-          setCloudError('Lỗi lưu cấu hình Kiểm thử lên Firestore.');
-        });
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [cloudUser, loading, paperTrading.config]);
-
-  // Sync Radar Filter Criteria to Firestore
-  useEffect(() => {
-    if (!cloudUser || cloudHydratedUidRef.current !== cloudUser.uid || loading) return;
-    const hash = JSON.stringify({
-      mcMin: criteria.mcMin,
-      mcMax: criteria.mcMax,
-      ageMinMinutes: criteria.ageMinMinutes,
-      ageMaxMinutes: criteria.ageMaxMinutes,
-      minHolders: criteria.minHolders,
-      minInteractions: criteria.minInteractions,
-      minFollowers: criteria.minFollowers,
-      excludeBots: criteria.excludeBots,
-    });
-    if (hash === lastCriteriaHashRef.current) return;
-
-    const timer = window.setTimeout(() => {
-      void saveRadarCriteriaToCloud(cloudUser.uid, criteria)
-        .then(() => {
-          lastCriteriaHashRef.current = hash;
-        })
-        .catch(() => {
-          setCloudError('Lỗi lưu bộ lọc Radar lên Firestore.');
-        });
-    }, 600);
-    return () => window.clearTimeout(timer);
-  }, [cloudUser, loading, criteria]);
-
-  // Sync Custom Hunter Sources to Firestore
-  useEffect(() => {
-    if (!cloudUser || cloudHydratedUidRef.current !== cloudUser.uid || loading) return;
-    const timer = window.setTimeout(() => {
-      void syncHunterSourcesToCloud(cloudUser.uid, hunterSources, sourceSyncMapRef.current).catch(
-        () => {
-          setCloudError('Lỗi lưu nguồn săn KOL lên Firestore.');
-        }
-      );
-    }, 600);
-    return () => window.clearTimeout(timer);
-  }, [cloudUser, loading, hunterSources]);
-
-  // Sync Paper Trading Positions to Firestore (immediate on open/close, debounced on live ticks)
-  useEffect(() => {
-    if (!cloudUser || cloudHydratedUidRef.current !== cloudUser.uid || loading) return;
-    const statusHash = paperTrading.positions
-      .slice(0, 200)
-      .map((p) => `${p.id}:${p.status}`)
-      .join('|');
-    const stateChanged = statusHash !== lastStatusHashRef.current;
-    const delayMs = stateChanged ? 350 : 15_000;
-
-    const timer = window.setTimeout(() => {
-      void syncPaperPositionsToCloud(
-        cloudUser.uid,
-        paperPositionsRef.current,
-        tradeSyncMapRef.current
-      )
-        .then(() => {
-          lastStatusHashRef.current = statusHash;
-          setCloudError((prev) =>
-            prev && prev.startsWith('Lỗi đồng bộ lệnh Kiểm thử') ? null : prev
-          );
-        })
-        .catch((err) => {
-          let detail = '';
-          if (err instanceof Error) {
-            try {
-              const parsed = JSON.parse(err.message) as { error?: string };
-              detail = parsed.error ? ` (${parsed.error})` : '';
-            } catch {
-              detail = err.message ? ` (${err.message.slice(0, 90)})` : '';
-            }
-          }
-          setCloudError(`Lỗi đồng bộ lệnh Kiểm thử lên Firestore${detail}.`);
-        });
-    }, delayMs);
-    return () => window.clearTimeout(timer);
-  }, [cloudUser, loading, paperTrading.positions]);
-
-  // Sync CAI Config to Firestore
-  useEffect(() => {
-    if (
-      !cloudUser ||
-      cloudHydratedUidRef.current !== cloudUser.uid ||
-      caiCloudDisabledRef.current ||
-      loading
-    ) {
-      return;
-    }
-    const hash = JSON.stringify(caiSnapshot.config);
-    if (hash === lastCaiConfigHashRef.current) return;
-
-    const timer = window.setTimeout(() => {
-      void saveCaiConfigToCloud(cloudUser.uid, caiSnapshot.config)
-        .then(() => {
-          lastCaiConfigHashRef.current = hash;
-        })
-        .catch((err) => {
-          const msg = err instanceof Error ? err.message : '';
-          if (msg.includes('permission-denied') || msg.includes('insufficient permissions')) {
-            setCloudError(
-              'Firestore chưa có quyền lưu cấu hình CAI mới (autoCalibrate/preTradeGate). Vui lòng Publish bản firestore.rules mới.'
-            );
-          } else {
-            setCloudError('Lỗi lưu cấu hình module CAI lên Firestore.');
-          }
-        });
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [cloudUser, loading, caiSnapshot.config]);
-
-  // Sync CAI Long-Term Memory (caiBrain) to Firestore
-  useEffect(() => {
-    if (
-      !cloudUser ||
-      cloudHydratedUidRef.current !== cloudUser.uid ||
-      caiCloudDisabledRef.current ||
-      caiBrainCloudDisabledRef.current ||
-      loading ||
-      !caiSnapshot.memory
-    ) {
-      return;
-    }
-    const mem = caiSnapshot.memory;
-    const hash = JSON.stringify(mem);
-    if (hash === lastCaiBrainHashRef.current) return;
-
-    const timer = window.setTimeout(() => {
-      void saveCaiBrainToCloud(cloudUser.uid, mem)
-        .then(() => {
-          lastCaiBrainHashRef.current = hash;
-          setCloudError((prev) =>
-            prev && prev.includes('caiBrain') ? null : prev
-          );
-        })
-        .catch((err) => {
-          const msg = err instanceof Error ? err.message : '';
-          if (msg.includes('permission-denied') || msg.includes('insufficient permissions')) {
-            caiBrainCloudDisabledRef.current = true;
-            setCloudError(
-              'Firestore chưa cập nhật Rules mới cho Bộ nhớ dài hạn CAI (caiBrain). Vào Firebase Console → Firestore → Rules dán firestore.rules mới rồi Publish.'
-            );
-          } else {
-            setCloudError('Lỗi đồng bộ Bộ nhớ dài hạn CAI lên Firestore.');
-          }
-        });
-    }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [cloudUser, loading, caiSnapshot.memory]);
-
-  // Sync Sổ Kèo CAI Đã Gọi (caiCalls) to Firestore
-  useEffect(() => {
-    if (
-      !cloudUser ||
-      cloudHydratedUidRef.current !== cloudUser.uid ||
-      caiCloudDisabledRef.current ||
-      loading
-    ) {
-      return;
-    }
-    const statusHash = caiSnapshot.calls
-      .slice(0, 200)
-      .map((c) => `${c.id}:${c.outcomeStatus}`)
-      .join('|');
-    const stateChanged = statusHash !== lastCaiStatusHashRef.current;
-    const delayMs = stateChanged ? 400 : 15_000;
-
-    const timer = window.setTimeout(() => {
-      void syncCaiCallsToCloud(
-        cloudUser.uid,
-        caiCallsRef.current,
-        caiCallSyncMapRef.current
-      )
-        .then(() => {
-          lastCaiStatusHashRef.current = statusHash;
-          setCloudError((prev) =>
-            prev && prev.startsWith('Lỗi đồng bộ Sổ Kèo CAI') ? null : prev
-          );
-        })
-        .catch((err) => {
-          let detail = '';
-          if (err instanceof Error) {
-            try {
-              const parsed = JSON.parse(err.message) as { error?: string };
-              detail = parsed.error ? ` (${parsed.error})` : '';
-            } catch {
-              detail = err.message ? ` (${err.message.slice(0, 90)})` : '';
-            }
-          }
-          setCloudError(`Lỗi đồng bộ Sổ Kèo CAI lên Firestore${detail}.`);
-        });
-    }, delayMs);
-    return () => window.clearTimeout(timer);
-  }, [cloudUser, loading, caiSnapshot.calls]);
-
   const handleRequestPush = async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) {
       setPushPermission('unsupported');
@@ -699,30 +295,17 @@ export default function App() {
     setPushPermission(result);
   };
 
-  const handleSignInGoogle = async () => {
-    setCloudError(null);
+  const handleRecheckSupabase = async () => {
+    setRecheckingSupabase(true);
     try {
-      await signInWithGoogle();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user')) return;
-      if (msg.includes('unauthorized-domain')) {
-        setCloudError(
-          'Tên miền hiện tại chưa được cấp phép trong Firebase Auth (Authorized Domains).'
-        );
-        return;
+      const res = await fetch('/api/system/supabase-recheck', { method: 'POST' });
+      if (res.ok) {
+        const data = (await res.json()) as { supabaseStatus?: SupabaseRuntimeStatus };
+        if (data.supabaseStatus) setSupabaseStatus(data.supabaseStatus);
       }
-      if (msg.includes('popup-blocked')) {
-        setCloudError('Trình duyệt đang chặn cửa sổ đăng nhập Google.');
-        return;
-      }
-      setCloudError('Đăng nhập Google không thành công. Vui lòng thử lại.');
+    } finally {
+      setRecheckingSupabase(false);
     }
-  };
-
-  const handleSignOutGoogle = async () => {
-    setCloudError(null);
-    await signOutFirebase();
   };
 
   const handleTestPush = () => {
@@ -903,18 +486,10 @@ export default function App() {
   };
 
   const handleResetPaperTrades = async () => {
-    const existingIds = paperPositionsRef.current.map((p) => p.id);
     const res = await fetch('/api/paper-trading/reset', { method: 'POST' });
     if (res.ok) {
       const data = (await res.json()) as { paperTrading?: PaperTradeSnapshot };
       if (data.paperTrading) setPaperTrading(data.paperTrading);
-      if (cloudUser && cloudHydratedUidRef.current === cloudUser.uid) {
-        tradeSyncMapRef.current.clear();
-        lastStatusHashRef.current = '';
-        await clearPaperTradesInCloud(cloudUser.uid, existingIds).catch(() => {
-          setCloudError('Đã xóa trên máy chủ nhưng chưa xóa hết bản sao trên Firestore.');
-        });
-      }
     }
   };
 
@@ -973,22 +548,10 @@ export default function App() {
   };
 
   const handleResetCaiCalls = async () => {
-    const existingIds = caiCallsRef.current.map((c) => c.id);
     const res = await fetch('/api/cai/reset', { method: 'POST' });
     if (res.ok) {
       const data = (await res.json()) as { cai?: CaiSnapshot };
       if (data.cai) setCaiSnapshot(data.cai);
-      if (
-        cloudUser &&
-        cloudHydratedUidRef.current === cloudUser.uid &&
-        !caiCloudDisabledRef.current
-      ) {
-        caiCallSyncMapRef.current.clear();
-        lastCaiStatusHashRef.current = '';
-        await clearCaiCallsInCloud(cloudUser.uid, existingIds).catch(() => {
-          setCloudError('Đã xóa trên máy chủ nhưng chưa xóa hết Sổ Kèo CAI trên Firestore.');
-        });
-      }
     }
   };
 
@@ -1007,28 +570,10 @@ export default function App() {
         alertCount={alerts.length}
         caiCallCount={caiSnapshot.calls.length}
         paperOpenCount={paperTrading.stats.openTrades}
-        cloudUser={cloudUser}
-        cloudSyncing={cloudSyncing}
+        supabaseStatus={supabaseStatus}
         onTogglePush={() => void handleRequestPush()}
-        onSignInGoogle={() => void handleSignInGoogle()}
-        onSignOutGoogle={() => void handleSignOutGoogle()}
+        onOpenSupabaseModal={() => setSupabaseModalOpen(true)}
       />
-
-      {cloudError && (
-        <div className="border-b border-rose-500/30 bg-rose-950/40 px-6 py-2 text-xs text-rose-200">
-          <div className="w-full flex items-center justify-between gap-4">
-            <span>{cloudError}</span>
-            <button
-              type="button"
-              onClick={() => setCloudError(null)}
-              className="text-rose-300 hover:text-white"
-              aria-label="Đóng thông báo lỗi"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
 
       <CriteriaBar
         criteria={criteria}
@@ -1208,6 +753,125 @@ export default function App() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* SV2 Supabase Postgres Status & Setup Modal */}
+      {supabaseModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-xl border border-white/15 bg-[#111723] p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Database
+                  className={`h-5 w-5 ${
+                    supabaseStatus?.schemaReady ? 'text-emerald-400' : 'text-amber-400'
+                  }`}
+                />
+                <div>
+                  <h2 className="font-display text-base font-bold text-slate-50">
+                    Lưu trữ SV2 · Supabase Postgres
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Backend tự đọc/ghi thẳng Database, không cần mở tab trình duyệt để đồng bộ.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSupabaseModalOpen(false)}
+                className="text-slate-400 hover:text-slate-100"
+                aria-label="Đóng"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-white/10 bg-[#0B0F17] p-3.5 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Chế độ hiện tại</span>
+                <span
+                  className={`font-mono-tabular font-semibold ${
+                    supabaseStatus?.storageMode === 'supabase'
+                      ? 'text-emerald-400'
+                      : 'text-amber-300'
+                  }`}
+                >
+                  {supabaseStatus?.storageMode === 'supabase'
+                    ? 'Supabase Postgres (Production)'
+                    : 'Lưu tạm cục bộ (Local Fallback)'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Host Supabase</span>
+                <span className="font-mono-tabular text-slate-200">
+                  {supabaseStatus?.urlHost ?? 'Chưa khai báo SUPABASE_URL'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Schema 11 bảng SV2</span>
+                <span className="inline-flex items-center gap-1 font-mono-tabular">
+                  {supabaseStatus?.schemaReady ? (
+                    <span className="inline-flex items-center gap-1 text-emerald-400">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Đầy đủ 11/11 bảng
+                    </span>
+                  ) : (
+                    <span className="text-amber-300">
+                      {supabaseStatus?.missingTables?.length
+                        ? `Thiếu ${supabaseStatus.missingTables.length} bảng`
+                        : 'Chưa kiểm tra được'}
+                    </span>
+                  )}
+                </span>
+              </div>
+              {supabaseStatus?.lastError && (
+                <div className="rounded border border-amber-500/25 bg-amber-500/5 px-2.5 py-2 text-[11px] text-amber-200">
+                  {supabaseStatus.lastError}
+                </div>
+              )}
+              {supabaseStatus?.missingTables && supabaseStatus.missingTables.length > 0 && (
+                <div className="text-[11px] font-mono-tabular text-rose-300">
+                  Bảng thiếu: {supabaseStatus.missingTables.join(', ')}
+                </div>
+              )}
+            </div>
+
+            {!supabaseStatus?.schemaReady && (
+              <div className="rounded-lg border border-white/10 bg-[#0B0F17]/70 p-3.5 space-y-2 text-xs text-slate-300">
+                <div className="font-semibold text-slate-100">2 bước kích hoạt Supabase Free:</div>
+                <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-300 leading-relaxed">
+                  <li>
+                    Mở <span className="text-slate-100 font-medium">Supabase Dashboard → SQL Editor</span>, dán toàn bộ file{' '}
+                    <code className="font-mono text-emerald-300">sql/schema.sql</code> và bấm Run.
+                  </li>
+                  <li>
+                    Gắn <code className="font-mono text-emerald-300">SUPABASE_URL</code> và{' '}
+                    <code className="font-mono text-emerald-300">SUPABASE_SERVICE_ROLE_KEY</code> vào biến môi trường máy chủ (kèm{' '}
+                    <code className="font-mono text-emerald-300">GEMINI_API_KEY</code> của AI Studio Free).
+                  </li>
+                </ol>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => void handleRecheckSupabase()}
+                disabled={recheckingSupabase}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${recheckingSupabase ? 'animate-spin' : ''}`} />
+                <span>{recheckingSupabase ? 'Đang kiểm tra...' : 'Kiểm tra kết nối Supabase'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSupabaseModalOpen(false)}
+                className="rounded-lg border border-white/10 bg-[#0B0F17] px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-white/5"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

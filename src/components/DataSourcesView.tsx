@@ -257,6 +257,11 @@ export function DataSourcesView({
                 <p className="text-[11px] text-slate-400 font-mono-tabular">
                   Phát hiện: {src.discoveredKolsCount} KOL mới · {src.discoveredCasCount} CA mới
                   {src.lastRunAt ? ` · Quét ${formatTimeAgo(src.lastRunAt)}` : ''}
+                  {src.circuitOpenUntil && Date.parse(src.circuitOpenUntil) > Date.now()
+                    ? ` · Tạm ngắt mạch tới ${new Date(src.circuitOpenUntil).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`
+                    : (src.consecutiveErrors ?? 0) > 0
+                      ? ` · Lỗi liên tiếp: ${src.consecutiveErrors}`
+                      : ''}
                   {src.lastError ? ` · ${src.lastError}` : ''}
                 </p>
               </div>

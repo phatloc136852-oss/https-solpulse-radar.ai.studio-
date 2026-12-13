@@ -1,5 +1,5 @@
-import type { User } from 'firebase/auth';
-import { Bell, BellOff, Cloud, LogOut } from 'lucide-react';
+import { Bell, BellOff, Database } from 'lucide-react';
+import type { SupabaseRuntimeStatus } from '../shared/types';
 
 export type NavTab = 'radar' | 'cai' | 'kols' | 'paper' | 'alerts' | 'sources' | 'observer';
 
@@ -11,11 +11,9 @@ interface TopBarProps {
   alertCount: number;
   caiCallCount: number;
   paperOpenCount: number;
-  cloudUser: User | null;
-  cloudSyncing: boolean;
+  supabaseStatus: SupabaseRuntimeStatus | null;
   onTogglePush: () => void;
-  onSignInGoogle: () => void;
-  onSignOutGoogle: () => void;
+  onOpenSupabaseModal: () => void;
 }
 
 export function TopBar({
@@ -25,17 +23,15 @@ export function TopBar({
   alertCount,
   caiCallCount,
   paperOpenCount,
-  cloudUser,
-  cloudSyncing,
+  supabaseStatus,
   onTogglePush,
-  onSignInGoogle,
-  onSignOutGoogle,
+  onOpenSupabaseModal,
 }: TopBarProps) {
   const pushActive = pushPermission === 'granted';
-  const shortUser =
-    cloudUser?.displayName?.split(' ')[0] ||
-    cloudUser?.email?.split('@')[0] ||
-    'Cloud';
+  const dbReady = Boolean(supabaseStatus?.schemaReady && supabaseStatus?.storageMode === 'supabase');
+  const dbConnectedNeedsSchema = Boolean(
+    supabaseStatus?.configured && supabaseStatus?.connected && !supabaseStatus?.schemaReady
+  );
 
   const navItems: Array<{ id: NavTab; label: string }> = [
     { id: 'radar', label: 'Radar' },
@@ -83,30 +79,41 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: Cloud sync & push CTA */}
+        {/* Zone 3: SV2 Supabase storage status & push CTA */}
         <div className="flex items-center gap-2.5 shrink-0">
-          {cloudUser ? (
-            <button
-              type="button"
-              onClick={onSignOutGoogle}
-              title={`Đang đồng bộ Cloud: ${cloudUser.email ?? shortUser} (bấm để đăng xuất)`}
-              className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#111723] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-            >
-              <Cloud className="h-3.5 w-3.5 text-emerald-400" />
-              <span>{cloudSyncing ? 'Đang đồng bộ...' : shortUser}</span>
-              <LogOut className="h-3 w-3 text-slate-400" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onSignInGoogle}
-              title="Đăng nhập Google để sao lưu sổ lệnh & cấu hình lên Firestore Cloud"
-              className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#111723] px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-            >
-              <Cloud className="h-3.5 w-3.5 text-slate-400" />
-              <span>Lưu Cloud</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onOpenSupabaseModal}
+            title={
+              dbReady
+                ? `Supabase Postgres đang hoạt động (${supabaseStatus?.urlHost ?? 'connected'})`
+                : 'Xem trạng thái kết nối Supabase Postgres SV2'
+            }
+            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+              dbReady
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                : dbConnectedNeedsSchema
+                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                  : 'border-white/10 bg-[#111723] text-slate-300 hover:bg-white/5'
+            }`}
+          >
+            <Database
+              className={`h-3.5 w-3.5 ${
+                dbReady
+                  ? 'text-emerald-400'
+                  : dbConnectedNeedsSchema
+                    ? 'text-amber-400'
+                    : 'text-slate-400'
+              }`}
+            />
+            <span>
+              {dbReady
+                ? 'Supabase DB'
+                : dbConnectedNeedsSchema
+                  ? 'Thiếu bảng SQL'
+                  : 'Cài Supabase'}
+            </span>
+          </button>
 
           <button
             type="button"

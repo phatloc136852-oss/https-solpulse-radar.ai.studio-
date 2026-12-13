@@ -258,7 +258,7 @@ export function CaiModuleView({
       {/* Header */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <Bot className="h-5 w-5 text-emerald-400 shrink-0" />
             <h1 className="font-display text-xl font-bold text-slate-50">
               Module CAI — Kèo AI Tinh Chọn &amp; Tự Học
@@ -266,6 +266,14 @@ export function CaiModuleView({
             <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-mono-tabular text-emerald-300">
               v{snapshot.modelVersion} · {snapshot.trainedTradesCount} lệnh đã học
             </span>
+            {snapshot.trainingSource === 'standard_benchmark' && (
+              <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[11px] font-mono-tabular text-sky-300">
+                Học từ Standard TP20/SL10
+                {snapshot.standardTradesCount !== undefined
+                  ? ` (${snapshot.standardTradesCount} lệnh chuẩn)`
+                  : ''}
+              </span>
+            )}
           </div>
           <p className="mt-1 text-sm text-slate-400 max-w-3xl">
             Bộ não CAI tự động học từ lịch sử chốt lời / cắt lỗ của SolPulse để đúc kết trọng số đặc trưng. Mỗi CA vượt qua 5 cổng Radar đều được CAI chấm điểm và chỉ những kèo đạt ngưỡng tinh chọn mới được gọi vào Module CAI.
@@ -642,7 +650,7 @@ export function CaiModuleView({
                 Chưa có kèo nào bị Cổng Duyệt Cuối chặn. Khi có CA đạt điểm CAI ≥ {config.minScore}, Gemini sẽ kiểm tra nội dung tweet X, momentum 5m và LP/MC trước khi gọi lệnh.
               </div>
             ) : (
-              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+              <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
                 {memory.preTradeRejectLogs.slice(0, 6).map((rej) => (
                   <div
                     key={rej.id}
@@ -663,6 +671,61 @@ export function CaiModuleView({
                     <p className="text-[11px] text-slate-300 leading-relaxed">{rej.reason}</p>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {snapshot.recentDecisions && snapshot.recentDecisions.length > 0 && (
+              <div className="pt-2 border-t border-white/10 space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+                  <span>Nhật ký kiểm duyệt Pre-Trade (cai_decisions)</span>
+                  <span className="font-mono-tabular">{snapshot.recentDecisions.length} gần nhất</span>
+                </div>
+                <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                  {snapshot.recentDecisions.slice(0, 12).map((dec) => {
+                    const isEnter = dec.decision === 'enter';
+                    const sourceLabel =
+                      dec.gateSource === 'gemini_free'
+                        ? 'AI Studio Free'
+                        : dec.gateSource === 'quant_math'
+                          ? 'Định lượng'
+                          : 'Dự phòng';
+                    return (
+                      <div
+                        key={dec.id}
+                        className="rounded border border-white/10 bg-[#0B0F17]/70 px-2.5 py-1.5 text-[11px] space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 font-mono-tabular">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`font-semibold ${
+                                isEnter ? 'text-emerald-400' : 'text-rose-400'
+                              }`}
+                            >
+                              {isEnter ? 'CHO VÀO' : 'TỪ CHỐI'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onSelectToken(dec.mint)}
+                              className="font-semibold text-slate-100 hover:text-emerald-300 truncate"
+                            >
+                              ${dec.symbol}
+                            </button>
+                            <span className="text-slate-500">·</span>
+                            <span className="text-slate-300">{Math.round(dec.confidence * 100)}%</span>
+                            <span className="text-slate-500">·</span>
+                            <span className="text-sky-300">{sourceLabel}</span>
+                          </div>
+                          <span className="text-slate-500 shrink-0">
+                            {formatTimeAgo(dec.decidedAt)}
+                          </span>
+                        </div>
+                        {dec.reasons[0] && (
+                          <p className="text-slate-400 truncate">{dec.reasons[0]}</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

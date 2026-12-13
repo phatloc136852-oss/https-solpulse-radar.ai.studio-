@@ -76,6 +76,8 @@ export interface KolHunterSource {
   lastError: string | null;
   discoveredKolsCount: number;
   discoveredCasCount: number;
+  consecutiveErrors?: number;
+  circuitOpenUntil?: string | null;
 }
 
 export interface KolProfile {
@@ -233,6 +235,16 @@ export const DEFAULT_PAPER_TRADE_CONFIG: PaperTradeConfig = {
   maxHoldHours: 24,
 };
 
+export const DEFAULT_STANDARD_PAPER_CONFIG: PaperTradeConfig = {
+  enabled: true,
+  buyAmountSol: 1,
+  takeProfitPct: 20,
+  stopLossPct: 10,
+  slippageFeePct: 2,
+  triggerMode: 'five_gates',
+  maxHoldHours: 24,
+};
+
 export type PaperTradeStatus = 'open' | 'tp_hit' | 'sl_hit' | 'timeout' | 'manual_closed';
 
 export interface PaperTradePosition {
@@ -272,6 +284,9 @@ export interface PaperTradePosition {
   maxDrawdownPct: number;
   lastCheckedAt: string;
   closeReason: string | null;
+  strategyKind?: 'standard' | 'sandbox';
+  entrySlippagePct?: number;
+  poolAddress?: string | null;
 }
 
 export interface PaperTradeStats {
@@ -291,10 +306,46 @@ export interface PaperTradeStats {
   avgDrawdownPct: number | null;
 }
 
+export interface StrategySummarySnapshot {
+  kind: 'standard' | 'sandbox';
+  name: string;
+  version: number;
+  config: PaperTradeConfig;
+  stats: PaperTradeStats;
+  positionsCount: number;
+  recentPositions?: PaperTradePosition[];
+}
+
 export interface PaperTradeSnapshot {
   config: PaperTradeConfig;
   positions: PaperTradePosition[];
   stats: PaperTradeStats;
+  strategyKind?: 'standard' | 'sandbox';
+  strategyVersion?: number;
+  standard?: StrategySummarySnapshot;
+}
+
+export interface SupabaseRuntimeStatus {
+  configured: boolean;
+  connected: boolean;
+  schemaReady: boolean;
+  urlHost: string | null;
+  storageMode: 'supabase' | 'local_fallback';
+  lastError: string | null;
+  missingTables: string[];
+  checkedAt: string;
+}
+
+export interface CaiDecisionAuditEntry {
+  id: string;
+  mint: string;
+  symbol: string;
+  decision: 'enter' | 'skip' | 'exit';
+  confidence: number;
+  gateSource: 'quant_math' | 'gemini_free' | 'fallback';
+  reasons: string[];
+  modelVersion: string;
+  decidedAt: string;
 }
 
 export interface RadarSnapshot {
@@ -305,6 +356,8 @@ export interface RadarSnapshot {
   hunterSources: KolHunterSource[];
   paperTrading: PaperTradeSnapshot;
   cai?: CaiSnapshot;
+  caiDecisions?: CaiDecisionAuditEntry[];
+  supabaseStatus?: SupabaseRuntimeStatus;
   criteria: FilterCriteria;
   isScanning: boolean;
   isHunting: boolean;
@@ -342,6 +395,7 @@ export type WsServerMessage =
   | { type: 'cai:called'; payload: CaiCallEvent }
   | { type: 'criteria:updated'; payload: { criteria: FilterCriteria } }
   | { type: 'alert:triggered'; payload: PushAlertEvent }
+  | { type: 'supabase:status'; payload: SupabaseRuntimeStatus }
   | {
       type: 'scan:status';
       payload: { isScanning: boolean; lastScanAt: string | null; nextScanAt: string | null };
@@ -715,5 +769,8 @@ export interface CaiSnapshot {
   liveCandidates: CaiLiveCandidate[];
   forensics?: DeepQuantForensics;
   memory?: CaiLongTermMemory;
+  trainingSource?: 'standard_benchmark' | 'hybrid';
+  standardTradesCount?: number;
+  recentDecisions?: CaiDecisionAuditEntry[];
 }
 

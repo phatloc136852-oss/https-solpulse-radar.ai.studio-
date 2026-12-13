@@ -251,6 +251,49 @@ export function PaperTradingView({
         </div>
       )}
 
+      {snapshot.standard && (
+        <div className="flex flex-col gap-3 rounded-lg border border-emerald-500/25 bg-[#111723] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
+              <span>Chiến lược Chuẩn cho CAI học ({snapshot.standard.name})</span>
+              <span className="font-mono-tabular text-[11px] text-slate-400">
+                TP +{snapshot.standard.config.takeProfitPct}% · SL -{snapshot.standard.config.stopLossPct}% · Phí {snapshot.standard.config.slippageFeePct}%
+              </span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              Chạy độc lập làm nguồn sự thật cố định cho CAI. Anh có thể thoải mái chỉnh thông số Sandbox bên dưới mà không làm nhiễu bộ nhớ AI.
+            </p>
+          </div>
+          <div className="flex items-center gap-4 text-xs font-mono-tabular shrink-0">
+            <div>
+              <span className="text-slate-400">Winrate chuẩn: </span>
+              <span className="font-bold text-emerald-400">
+                {snapshot.standard.stats.winRatePct !== null
+                  ? `${snapshot.standard.stats.winRatePct}%`
+                  : '—'}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-400">PnL: </span>
+              <span
+                className={`font-bold ${
+                  snapshot.standard.stats.totalPnlSol > 0
+                    ? 'text-emerald-400'
+                    : snapshot.standard.stats.totalPnlSol < 0
+                      ? 'text-rose-400'
+                      : 'text-slate-200'
+                }`}
+              >
+                {formatSolSigned(snapshot.standard.stats.totalPnlSol)}
+              </span>
+            </div>
+            <span className="text-slate-400">
+              {snapshot.standard.stats.openTrades} mở · {snapshot.standard.stats.closedTrades} đóng
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* 4-column KPI strip */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-lg border border-white/10 bg-[#111723] p-4">
@@ -651,6 +694,9 @@ export function PaperTradingView({
                         </div>
                         <div className="mt-0.5 text-[11px] text-slate-500">
                           LP {formatUsd(pos.entryLp)} · {pos.entryHolders} holders
+                          {pos.entrySlippagePct && pos.entrySlippagePct > 0
+                            ? ` · Trượt ~${pos.entrySlippagePct.toFixed(1)}%`
+                            : ''}
                         </div>
                       </td>
 

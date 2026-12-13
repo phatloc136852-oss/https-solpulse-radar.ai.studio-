@@ -15,6 +15,8 @@ import type {
   ObserverReport,
   PaperTradePosition,
   PaperTradeSnapshot,
+  StrategySummarySnapshot,
+  SupabaseRuntimeStatus,
   SystemArchitectureSnapshot,
 } from '../src/shared/types.ts';
 import { buildSystemArchitectureSnapshot } from './architectureInspector.ts';
@@ -30,7 +32,9 @@ export interface ObserverRuntimeInput {
   hunterSources: KolHunterSource[];
   criteria: FilterCriteria;
   paper: PaperTradeSnapshot;
+  standardSummary?: StrategySummarySnapshot;
   cai?: CaiSnapshot;
+  supabaseStatus?: SupabaseRuntimeStatus;
   webhookConfigured?: boolean;
   dataDir?: string;
 }
@@ -230,6 +234,21 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
           ? `Tất cả ${openPositions.length} lệnh đang mở đều được cập nhật giá dưới 60s.`
           : `${staleOpen.length}/${openPositions.length} lệnh mở bị trễ cập nhật giá > 60s.`,
   });
+
+  // 7. SV2 Persistence backend check (Supabase Postgres vs local_fallback)
+  if (input.supabaseStatus) {
+    const sb = input.supabaseStatus;
+    auditChecks.push({
+      id: 'storage_backend',
+      label: 'Cơ sở dữ liệu bền vững SV2 (Supabase)',
+      status: sb.schemaReady ? 'pass' : sb.configured ? 'fail' : 'warn',
+      detail: sb.schemaReady
+        ? `Đã kết nối Supabase (${sb.urlHost ?? 'Postgres'}), đủ 11 bảng, Dual-Strategy & CAI học tách biệt.`
+        : sb.configured
+          ? `Đã gắn SUPABASE_URL nhưng gặp lỗi schema/kết nối: ${sb.lastError ?? 'Chưa chạy sql/schema.sql'}`
+          : 'Đang chạy chế độ tạm cục bộ (.data/*.json). Gắn SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY để lưu vĩnh viễn.',
+    });
+  }
 
   const failCount = auditChecks.filter((c) => c.status === 'fail').length;
   const warnCount = auditChecks.filter((c) => c.status === 'warn').length;
@@ -438,6 +457,7 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
     criteria,
     paper,
     cai: input.cai,
+    supabaseStatus: input.supabaseStatus,
     webhookConfigured: Boolean(input.webhookConfigured),
     dataDir: input.dataDir ?? path.resolve(process.cwd(), '.data'),
   });
@@ -511,10 +531,17 @@ export async function analyzeObserverWithGemini(
 
     const contextPayload = {
       systemArchitectureBlueprint: {
-        stack: 'Express + WebSocket (/ws) + React/Vite + Local JSON (.data/) + Firebase Firestore Sync',
+        stack: 'SV2 Modular Express + WebSocket (/ws?since=) + React/Vite + Supabase Postgres (Dual-Strategy) + AI Studio Free (@google/genai)',
+        storageMode: input.supabaseStatus?.storageMode ?? 'local_fallback',
         layers: report.architecture?.stages,
-        constraints: 'Không dùng X real-time firehose; quét Radar 15s, Hunter 30s, Paper poll 5s + GeckoTerminal OHLCV backfill, cooldown re-entry 2h.',
+        constraints: 'Quota-first pipeline: quét On-chain/Dex/TG trước (30s), chỉ bắn tỉa X /status/ cho ca qua phễu, Paper poll 5s + OHLCV backfill, Dual-Strategy tách Standard Benchmark TP20/SL10 làm nguồn học sạch cho CAI.',
       },
+      standardBenchmark: input.standardSummary
+        ? {
+            config: input.standardSummary.config,
+            stats: input.standardSummary.stats,
+          }
+        : undefined,
       livePipelineTelemetry: {
         tokenFunnel: report.architecture?.tokenFunnel,
         kolAndClusterGraph: report.architecture?.kolAndClusterGraph,
@@ -566,9 +593,9 @@ export async function analyzeObserverWithGemini(
       : `Hãy đọc sâu toàn bộ cấu trúc 6 tầng của SolPulse Radar và phân tích toàn diện: (1) Đánh giá đường ống dữ liệu từ Nguồn săn -> Anti-Bot/Union-Find -> Phễu 5 cổng Radar (chỉ rõ điểm nghẽn cổng nào rớt/pending nhiều nhất & độ phủ GMGN/FxTwitter), (2) Chẩn đoán gốc rễ lệnh cắt lỗ (slBreakdown) & độ nhạy TP/SL, (3) Đọc tổ hợp 2D thắng mạnh / bẫy thua, (4) Chỉ ra rủi ro kiến trúc/hạ tầng trong persistenceAndEnv, và (5) Đề xuất 2–3 nâng cấp hoặc chỉnh thông số cụ thể ngay trong giới hạn hệ thống.\n\nDữ liệu thực tế:\n${JSON.stringify(contextPayload)}`;
 
     const systemInstruction =
-      'Bạn là Kiến trúc sư trưởng & Quant Lead của SolPulse Radar trên Solana. Bạn nắm toàn bộ cấu trúc 6 tầng (server/hunter.ts, rollingIndex.ts, evaluator.ts, liveFetcher.ts, gmgn.ts, paperTrader.ts, caiEngine.ts, forensics.ts, observer.ts, firebase.ts). Trả lời hoàn toàn bằng tiếng Việt, sắc bén, đối chiếu cả điểm nghẽn kiến trúc lẫn số liệu MFE/MAE & tổ hợp 2D. Tuyệt đối không bịa số liệu.';
+      'Bạn là Kiến trúc sư trưởng & Quant Lead của SolPulse Radar V2 (SV2) trên Solana. Bạn nắm toàn bộ cấu trúc 6 tầng (server/ingest/pipeline.ts, server/hunter.ts, rollingIndex.ts, evaluator.ts, liveFetcher.ts, gmgn.ts, engine/strategyManager.ts, paperTrader.ts, caiEngine.ts, forensics.ts, db/repository.ts, observer.ts). Trả lời hoàn toàn bằng tiếng Việt, sắc bén, đối chiếu cả điểm nghẽn kiến trúc lẫn số liệu MFE/MAE & tổ hợp 2D. Tuyệt đối không bịa số liệu.';
 
-    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
     let lastErrMessage = '';
 
     for (let i = 0; i < candidateModels.length; i += 1) {
@@ -736,7 +763,7 @@ export async function analyzeCaiWithGemini(
     const systemInstruction =
       'Bạn là kiến trúc sư định lượng của Module CAI trong SolPulse Radar. Phân tích cả mô hình CAI (7 chiều 1D + 2D combos), MFE/MAE và ảnh hưởng từ phễu 5 cổng thượng nguồn. Trả lời bằng tiếng Việt sắc nét và bám chặt số liệu JSON.';
 
-    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
     let lastErrMessage = '';
 
     for (let i = 0; i < candidateModels.length; i += 1) {

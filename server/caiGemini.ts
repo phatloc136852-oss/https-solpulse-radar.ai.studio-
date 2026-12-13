@@ -200,12 +200,22 @@ export async function evaluatePreTradeWithGemini(
   token: MonitoredToken,
   evaluation: CaiEvaluation,
   memory: CaiLongTermMemory
-): Promise<{ approved: boolean; note: string; isFallback?: boolean }> {
+): Promise<{
+  approved: boolean;
+  note: string;
+  confidence: number;
+  riskTags: string[];
+  gateSource: 'gemini_free' | 'fallback';
+  isFallback?: boolean;
+}> {
   const ai = getGeminiClient();
   if (!ai) {
     return {
       approved: true,
       note: 'Fallback toán học (chưa có GEMINI_API_KEY)',
+      confidence: Number((evaluation.winProbPct / 100).toFixed(2)),
+      riskTags: evaluation.riskFlags.slice(0, 4),
+      gateSource: 'fallback',
       isFallback: true,
     };
   }
@@ -254,6 +264,8 @@ export async function evaluatePreTradeWithGemini(
 Hãy đọc tweetText, động lượng 5m, thanh khoản LP/MC, Bundler và bài học cũ (pastLessons).
 - Chỉ trả approve=false nếu phát hiện bẫy rõ ràng: tweet rác/bot/shill airdrop lừa đảo, đang xả mạnh (5m < -7%) kèm LP mỏng (< 12% MC) hoặc Bundler cao (> 20%), hoặc trùng cảnh báo rủi ro nặng trong pastLessons.
 - Nếu tweet có ngữ cảnh bình thường/thật và dữ liệu cân đối, hãy trả approve=true để không bỏ lỡ sóng.
+- confidence là độ tự tin từ 0.0 đến 1.0.
+- riskTags là mảng 0-3 nhãn rủi ro ngắn (ví dụ: ["low_lp", "high_bundler", "bot_shill"]).
 - confidenceNote viết bằng tiếng Việt thật ngắn gọn (tối đa 120 ký tự).
 
 Dữ liệu kèo:
@@ -274,6 +286,11 @@ ${JSON.stringify(payload)}`;
             type: Type.OBJECT,
             properties: {
               approve: { type: Type.BOOLEAN },
+              confidence: { type: Type.NUMBER },
+              riskTags: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
               confidenceNote: { type: Type.STRING },
             },
             required: ['approve', 'confidenceNote'],
@@ -283,10 +300,30 @@ ${JSON.stringify(payload)}`;
 
       const raw = (res.text ?? '').trim();
       if (!raw) continue;
-      const parsed = JSON.parse(raw) as { approve?: boolean; confidenceNote?: string };
+      const parsed = JSON.parse(raw) as {
+        approve?: boolean;
+        confidence?: number;
+        riskTags?: string[];
+        confidenceNote?: string;
+      };
+      const conf =
+        typeof parsed.confidence === 'number' && Number.isFinite(parsed.confidence)
+          ? Math.max(0.05, Math.min(0.99, Number(parsed.confidence.toFixed(2))))
+          : Number((evaluation.winProbPct / 100).toFixed(2));
+      const riskTags = Array.isArray(parsed.riskTags)
+        ? parsed.riskTags.slice(0, 4).map((t) => String(t).slice(0, 40))
+        : [];
       return {
         approved: parsed.approve !== false,
-        note: String(parsed.confidenceNote || (parsed.approve !== false ? 'Ngữ cảnh X & dòng tiền ổn' : 'AI phát hiện rủi ro xả/spam')).slice(0, 140),
+        note: String(
+          parsed.confidenceNote ||
+            (parsed.approve !== false
+              ? 'Ngữ cảnh X & dòng tiền ổn'
+              : 'AI phát hiện rủi ro xả/spam')
+        ).slice(0, 140),
+        confidence: conf,
+        riskTags,
+        gateSource: 'gemini_free',
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -297,6 +334,9 @@ ${JSON.stringify(payload)}`;
       return {
         approved: true,
         note: 'Fallback toán học (Gemini tạm bận)',
+        confidence: Number((evaluation.winProbPct / 100).toFixed(2)),
+        riskTags: evaluation.riskFlags.slice(0, 4),
+        gateSource: 'fallback',
         isFallback: true,
       };
     }
@@ -305,6 +345,9 @@ ${JSON.stringify(payload)}`;
   return {
     approved: true,
     note: 'Fallback toán học',
+    confidence: Number((evaluation.winProbPct / 100).toFixed(2)),
+    riskTags: evaluation.riskFlags.slice(0, 4),
+    gateSource: 'fallback',
     isFallback: true,
   };
 }

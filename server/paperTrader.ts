@@ -8,8 +8,12 @@ import type {
   PaperTradeStats,
   PushAlertEvent,
 } from '../src/shared/types.ts';
-import { DEFAULT_PAPER_TRADE_CONFIG } from '../src/shared/types.ts';
+import {
+  DEFAULT_PAPER_TRADE_CONFIG,
+  DEFAULT_STANDARD_PAPER_CONFIG,
+} from '../src/shared/types.ts';
 import type { DexPair, GeckoOhlcvCandle } from './liveFetcher.ts';
+import { estimateEntrySlippagePct } from './engine/slippage.ts';
 
 export interface CaiReentryContext {
   score: number;
@@ -23,13 +27,19 @@ interface PersistedPaperState {
 }
 
 export class PaperTradingEngine {
-  private config: PaperTradeConfig = { ...DEFAULT_PAPER_TRADE_CONFIG };
+  private config: PaperTradeConfig;
   private positions: PaperTradePosition[] = [];
   private readonly persistPath: string;
+  private readonly strategyKind: 'standard' | 'sandbox';
   private lastDiskWriteMs = 0;
 
-  constructor(persistPath: string) {
+  constructor(persistPath: string, strategyKind: 'standard' | 'sandbox' = 'sandbox') {
     this.persistPath = persistPath;
+    this.strategyKind = strategyKind;
+    this.config =
+      strategyKind === 'standard'
+        ? { ...DEFAULT_STANDARD_PAPER_CONFIG }
+        : { ...DEFAULT_PAPER_TRADE_CONFIG };
     this.loadFromDisk();
   }
 
@@ -140,14 +150,37 @@ export class PaperTradingEngine {
   private static readonly EARLY_UNLOCK_MIN_MS = 60 * 60_000;
   private static readonly MAX_SL_PER_24H = 2;
 
+  public getStrategyKind(): 'standard' | 'sandbox' {
+    return this.strategyKind;
+  }
+
+  public getPositions(): PaperTradePosition[] {
+    return this.positions;
+  }
+
   public getConfig(): PaperTradeConfig {
     return { ...this.config };
   }
 
   public updateConfig(patch: Partial<PaperTradeConfig>): PaperTradeSnapshot {
+    if (this.strategyKind === 'standard') {
+      return this.getSnapshot();
+    }
     this.config = this.sanitizeConfig(patch, this.config);
     this.saveToDisk(true);
     return this.getSnapshot();
+  }
+
+  public hydrateFromDb(
+    dbConfig: Partial<PaperTradeConfig> | null | undefined,
+    dbPositions: PaperTradePosition[]
+  ): void {
+    if (this.strategyKind === 'sandbox' && dbConfig && typeof dbConfig === 'object') {
+      this.config = this.sanitizeConfig(dbConfig, this.config);
+    }
+    if (dbPositions.length > 0) {
+      this.mergeFromCloud(null, dbPositions);
+    }
   }
 
   public getOpenMints(): string[] {
@@ -267,8 +300,15 @@ export class PaperTradingEngine {
         ? Number((token.buys24h / token.sells24h).toFixed(2))
         : null;
 
+    const effectiveSlippagePct = estimateEntrySlippagePct({
+      buyAmountSol: this.config.buyAmountSol,
+      lpUsd: token?.liveLp,
+      configuredFeePct: this.config.slippageFeePct,
+    });
+    const prefix = this.strategyKind === 'standard' ? 'std' : 'pt';
+
     const pos: PaperTradePosition = {
-      id: `pt-${alert.mint.slice(0, 6)}-${Date.now()}`,
+      id: `${prefix}-${alert.mint.slice(0, 6)}-${Date.now()}`,
       mint: alert.mint,
       symbol: token?.symbol || alert.symbol,
       name: token?.name || alert.name,
@@ -298,12 +338,14 @@ export class PaperTradingEngine {
       exitPriceUsd: null,
       exitMc: null,
       currentChangePct: 0,
-      netPnlPct: -this.config.slippageFeePct,
-      netPnlSol: Number(((-this.config.slippageFeePct / 100) * this.config.buyAmountSol).toFixed(4)),
+      netPnlPct: -effectiveSlippagePct,
+      netPnlSol: Number(((-effectiveSlippagePct / 100) * this.config.buyAmountSol).toFixed(4)),
       maxPeakPct: 0,
       maxDrawdownPct: 0,
       lastCheckedAt: nowIso,
       closeReason: null,
+      strategyKind: this.strategyKind,
+      entrySlippagePct: effectiveSlippagePct,
     };
 
     this.positions.unshift(pos);
@@ -471,7 +513,8 @@ export class PaperTradingEngine {
 
   private applyExactTpExit(pos: PaperTradePosition, closedAtIso: string, note: string): void {
     const tpPct = this.config.takeProfitPct;
-    const netPct = Number((tpPct - this.config.slippageFeePct).toFixed(2));
+    const slip = pos.entrySlippagePct ?? this.config.slippageFeePct;
+    const netPct = Number((tpPct - slip).toFixed(2));
     const netSol = Number(((netPct / 100) * pos.amountSol).toFixed(4));
     pos.status = 'tp_hit';
     pos.closedAt = closedAtIso;
@@ -484,7 +527,8 @@ export class PaperTradingEngine {
 
   private applyExactSlExit(pos: PaperTradePosition, closedAtIso: string, note: string): void {
     const slPct = this.config.stopLossPct;
-    const netPct = Number((-slPct - this.config.slippageFeePct).toFixed(2));
+    const slip = pos.entrySlippagePct ?? this.config.slippageFeePct;
+    const netPct = Number((-slPct - slip).toFixed(2));
     const netSol = Number(((netPct / 100) * pos.amountSol).toFixed(4));
     pos.status = 'sl_hit';
     pos.closedAt = closedAtIso;
@@ -616,11 +660,13 @@ export class PaperTradingEngine {
           ? ((livePrice - pos.entryPriceUsd) / pos.entryPriceUsd) * 100
           : 0;
       const roundedRawPct = Number(rawPct.toFixed(2));
-      const netPct = Number((rawPct - this.config.slippageFeePct).toFixed(2));
+      const slip = pos.entrySlippagePct ?? this.config.slippageFeePct;
+      const netPct = Number((rawPct - slip).toFixed(2));
       const netSol = Number(((netPct / 100) * pos.amountSol).toFixed(4));
 
       pos.currentPriceUsd = livePrice;
       pos.currentMc = Number.isFinite(liveMc) ? liveMc : pos.currentMc;
+      if (pair?.pairAddress && !pos.poolAddress) pos.poolAddress = pair.pairAddress;
       pos.currentChangePct = roundedRawPct;
       pos.netPnlPct = netPct;
       pos.netPnlSol = netSol;
@@ -816,6 +862,7 @@ export class PaperTradingEngine {
       config: { ...this.config },
       positions: this.positions,
       stats: this.computeStats(),
+      strategyKind: this.strategyKind,
     };
   }
 }

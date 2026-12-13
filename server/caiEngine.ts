@@ -25,6 +25,7 @@ import {
   extractComboTags,
   type LearnedComboStat,
 } from './forensics.ts';
+import { getRecentCaiDecisions } from './db/repository.ts';
 import type { DexPair, GeckoOhlcvCandle } from './liveFetcher.ts';
 
 export interface FeatureVector {
@@ -2077,6 +2078,9 @@ export class CaiLearningEngine {
       liveCandidates: this.liveCandidates,
       forensics: this.forensics,
       memory: this.getLongTermMemory(),
+      trainingSource: 'standard_benchmark',
+      standardTradesCount: this.memory.trainedTradesCount,
+      recentDecisions: getRecentCaiDecisions(25),
     };
   }
 }

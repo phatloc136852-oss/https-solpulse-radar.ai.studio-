@@ -11,6 +11,7 @@ import type {
   PaperTradeSnapshot,
   PipelineStageMetric,
   SourceFlowMetric,
+  SupabaseRuntimeStatus,
   SystemArchitectureSnapshot,
 } from '../src/shared/types.ts';
 import { hasGmgnApiKey } from './gmgn.ts';
@@ -23,6 +24,7 @@ export interface ArchitectureInspectionInput {
   criteria: FilterCriteria;
   paper: PaperTradeSnapshot;
   cai?: CaiSnapshot;
+  supabaseStatus?: SupabaseRuntimeStatus;
   webhookConfigured: boolean;
   dataDir: string;
 }
@@ -74,6 +76,7 @@ export function buildSystemArchitectureSnapshot(
     criteria,
     paper,
     cai,
+    supabaseStatus,
     webhookConfigured,
     dataDir,
   } = input;
@@ -264,7 +267,8 @@ export function buildSystemArchitectureSnapshot(
   );
 
   const trackedFiles = [
-    'paper_trades.json',
+    'paper_trades_standard.json',
+    'paper_trades_sandbox.json',
     'cai_state.json',
     'live_ca_index_state.json',
     'hunter_sources.json',
@@ -334,15 +338,17 @@ export function buildSystemArchitectureSnapshot(
     );
   }
 
-  if (process.env.RENDER) {
+  if (!supabaseStatus?.schemaReady) {
     structuralRisks.push(
-      'Đang chạy trên Render: Paper Trading và Sổ Kèo CAI Đã Gọi đã đồng bộ Firebase Firestore; riêng dữ liệu tạm .data/live_ca_index_state.json lưu cục bộ và mô hình CAI tự học lại tức thời từ lịch sử Paper Trading đã khôi phục.'
+      supabaseStatus?.configured
+        ? `Supabase đang gắn URL (${supabaseStatus.urlHost ?? 'Postgres'}) nhưng chưa đủ bảng: ${supabaseStatus.lastError ?? 'Chạy sql/schema.sql trong Supabase SQL Editor'}. Hiện đang dự phòng lưu cục bộ .data/*.json.`
+        : 'Chưa cấu hình SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY nên SV2 đang chạy chế độ tạm (.data/*.json) và sẽ mất dữ liệu khi container restart.'
     );
   }
 
   if (!geminiApiKeyConfigured) {
     structuralRisks.push(
-      'Chưa cấu hình GEMINI_API_KEY trên máy chủ nên các phân tích định lượng chạy cục bộ 100%, chưa bật lớp tổng hợp ngôn ngữ tự nhiên bằng Gemini.'
+      'Chưa cấu hình GEMINI_API_KEY trên máy chủ nên các phân tích định lượng chạy cục bộ 100%, chưa bật lớp Cổng Duyệt Cuối & Tự Học bằng Google AI Studio Free.'
     );
   }
 
@@ -378,9 +384,9 @@ export function buildSystemArchitectureSnapshot(
       id: 'layer_3_radar_gates',
       order: 3,
       name: 'Hydrate & 5 Cổng lọc Radar',
-      modulePath: 'server.ts · liveFetcher.ts · gmgn.ts',
+      modulePath: 'server/ingest/pipeline.ts · liveFetcher.ts · gmgn.ts',
       cadence: '15 giây / vòng',
-      summary: 'Cập nhật giá/MC DexScreener, xóa CA vượt khung MC, lấy Holders/Risk/GMGN/FxTwitter rồi chấm 5 cổng độc lập.',
+      summary: 'Cập nhật giá/MC DexScreener, xóa CA vượt khung MC, lấy Holders/Risk/GMGN/FxTwitter rồi chấm 5 cổng độc lập & chống trùng alert 30p.',
       inputCount: totalMonitored,
       outputCount: matched,
       health:
@@ -392,38 +398,38 @@ export function buildSystemArchitectureSnapshot(
     {
       id: 'layer_4_paper_trader',
       order: 4,
-      name: 'Kiểm thử Paper Trading & Backfill OHLCV',
-      modulePath: 'server/paperTrader.ts',
-      cadence: '5 giây / vòng',
-      summary: `Mở lệnh theo chế độ ${paper.config.triggerMode === 'five_gates' ? '5/5 Radar' : 'All Alerts'}, Smart Re-entry (1h TP / 6h SL mở khóa sớm sau 60p), check đỉnh/đáy nến GeckoTerminal.`,
+      name: 'Dual-Strategy Engine (Standard + Sandbox)',
+      modulePath: 'server/engine/strategyManager.ts · paperTrader.ts',
+      cadence: '5 giây / vòng + checkpoint 3p',
+      summary: `Chạy song song Standard Benchmark (TP20/SL10 cố định) & Sandbox (${paper.config.triggerMode === 'five_gates' ? '5/5 Radar' : 'All Alerts'}), tính trượt giá LP thực tế.`,
       inputCount: paper.stats.totalTrades,
       outputCount: paper.stats.closedTrades,
       health: paper.config.enabled ? 'active' : 'bottleneck',
-      note: `${paper.stats.openTrades} đang mở · ${paper.stats.closedTrades} đã đóng (${paper.stats.tpHits} TP / ${paper.stats.slHits} SL)`,
+      note: `Sandbox ${paper.stats.openTrades} mở (${paper.stats.tpHits} TP / ${paper.stats.slHits} SL) · Benchmark ${paper.standard?.stats.closedTrades ?? 0} đã đóng`,
     },
     {
       id: 'layer_5_cai_brain',
       order: 5,
-      name: 'Bộ não CAI Tự học 2D & Tinh chọn Kèo',
-      modulePath: 'server/caiEngine.ts · forensics.ts',
-      cadence: 'Real-time + tự học khi đóng lệnh',
-      summary: `Empirical Bayes 7 chiều 1D + Top 2 tổ hợp 2D, lọc hậu 5 cổng ở ngưỡng ≥ ${cai?.config.minScore ?? 52} điểm.`,
+      name: 'Bộ não CAI Tự học 2D & Cổng AI Studio Free',
+      modulePath: 'server/caiEngine.ts · caiGemini.ts',
+      cadence: 'Học từ Standard Benchmark + Pre-Trade Gate',
+      summary: `Empirical Bayes 7 chiều 1D + 2D combos học sạch trên Standard Benchmark, lọc hậu 5 cổng ≥ ${cai?.config.minScore ?? 52} điểm + Gemini Free Gate.`,
       inputCount: matched,
       outputCount: caiPickedLive,
       health: cai?.config.enabled ? 'active' : 'bottleneck',
-      note: `v${cai?.modelVersion ?? 0} (${cai?.trainedTradesCount ?? 0} lệnh học) · ${caiPickedLive}/${matched} kèo 5/5 được CAI chọn`,
+      note: `v${cai?.modelVersion ?? 0} (${cai?.trainedTradesCount ?? 0} lệnh chuẩn) · ${caiPickedLive}/${matched} kèo 5/5 được CAI chọn`,
     },
     {
       id: 'layer_6_observer_storage',
       order: 6,
-      name: 'Cố vấn AI, WebSocket & Lưu trữ Lai',
-      modulePath: 'server/observer.ts · src/utils/firebase.ts',
-      cadence: 'Real-time /ws + Firestore sync',
-      summary: 'Đẩy snapshot qua WebSocket /ws, lưu đĩa .data/*.json và đồng bộ Paper Trading + Criteria lên Firestore.',
+      name: 'WsGateway, Supabase Postgres & Cố vấn SV2',
+      modulePath: 'server/api/wsGateway.ts · db/repository.ts · observer.ts',
+      cadence: 'Real-time /ws?since= + Supabase DB',
+      summary: 'Đẩy delta/catch-up qua WsGateway, lưu bền vững 11 bảng Supabase (hoặc .data/*.json dự phòng) và phát Telegram/Webhook khi tắt màn hình.',
       inputCount: localFiles.filter((f) => f.exists).length,
       outputCount: localFiles.length,
-      health: structuralRisks.length >= 3 ? 'bottleneck' : 'active',
-      note: `${localFiles.filter((f) => f.exists).length}/${localFiles.length} file .data · Gemini ${geminiApiKeyConfigured ? 'Bật' : 'Chưa gắn key'}`,
+      health: !supabaseStatus?.schemaReady ? 'bottleneck' : 'active',
+      note: `${supabaseStatus?.schemaReady ? 'Supabase Postgres OK' : 'Chế độ tạm .data'} · Gemini ${geminiApiKeyConfigured ? 'Bật' : 'Chưa gắn key'}`,
     },
   ];
 
