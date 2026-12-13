@@ -704,39 +704,57 @@ export async function deletePaperTradesByKind(kind: 'standard' | 'sandbox'): Pro
   }
 }
 
-export async function hasRecentPaperTradeInDb(
+export async function findRecentPaperTradesInDb(
   mint: string,
   strategyKind: 'standard' | 'sandbox',
   withinMinutes = 60
-): Promise<boolean> {
+): Promise<{ conflict: boolean; positions: PaperTradePosition[] }> {
   const sb = isDbReady();
-  if (!sb) return false;
+  if (!sb) return { conflict: false, positions: [] };
   try {
     const slSinceIso = new Date(Date.now() - 6 * 3_600_000).toISOString();
     const { data } = await sb
       .from('paper_trades')
-      .select('id, status, entry_at, exit_at')
+      .select('id, status, entry_at, exit_at, payload')
       .eq('mint', mint)
       .eq('strategy_kind', strategyKind)
       .gte('entry_at', slSinceIso)
       .limit(10);
 
-    if (!data || data.length === 0) return false;
+    if (!data || data.length === 0) return { conflict: false, positions: [] };
     const nowMs = Date.now();
     const recentThresholdMs = withinMinutes * 60_000;
-    return data.some((row) => {
-      if (row.status === 'open') return true;
+    const conflictingPositions: PaperTradePosition[] = [];
+    let hasConflict = false;
+
+    for (const row of data) {
       const entryMs = Date.parse(String(row.entry_at || '')) || 0;
-      if (nowMs - entryMs < recentThresholdMs) return true;
-      if (row.status === 'sl_hit') {
-        const closedMs = Date.parse(String(row.exit_at || row.entry_at || '')) || 0;
-        if (nowMs - closedMs < 6 * 3_600_000) return true;
+      const closedMs = Date.parse(String(row.exit_at || row.entry_at || '')) || 0;
+      const rowMatches =
+        row.status === 'open' ||
+        nowMs - entryMs < recentThresholdMs ||
+        (row.status === 'sl_hit' && nowMs - closedMs < 6 * 3_600_000);
+
+      if (rowMatches) {
+        hasConflict = true;
+        if (row.payload && typeof row.payload === 'object') {
+          conflictingPositions.push(row.payload as PaperTradePosition);
+        }
       }
-      return false;
-    });
+    }
+    return { conflict: hasConflict, positions: conflictingPositions };
   } catch {
-    return false;
+    return { conflict: false, positions: [] };
   }
+}
+
+export async function hasRecentPaperTradeInDb(
+  mint: string,
+  strategyKind: 'standard' | 'sandbox',
+  withinMinutes = 60
+): Promise<boolean> {
+  const res = await findRecentPaperTradesInDb(mint, strategyKind, withinMinutes);
+  return res.conflict;
 }
 
 export async function dedupeDeployOverlapTradesInDb(): Promise<number> {

@@ -27,10 +27,19 @@ let currentStatus: SupabaseRuntimeStatus = {
   schemaReady: false,
   urlHost: null,
   storageMode: 'local_fallback',
+  isolatedPreview: false,
   lastError: null,
   missingTables: [],
   checkedAt: new Date().toISOString(),
 };
+
+export function isProductionRuntime(): boolean {
+  return (
+    process.env.RENDER === 'true' ||
+    Boolean(process.env.RENDER_SERVICE_ID) ||
+    process.env.NODE_ENV === 'production'
+  );
+}
 
 function refreshSupabaseEnvFromDotEnv(): void {
   try {
@@ -42,6 +51,15 @@ function refreshSupabaseEnvFromDotEnv(): void {
     }
     if (parsed.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
       process.env.SUPABASE_SERVICE_ROLE_KEY = parsed.SUPABASE_SERVICE_ROLE_KEY.trim();
+    }
+    if (parsed.SUPABASE_DEV_URL?.trim()) {
+      process.env.SUPABASE_DEV_URL = parsed.SUPABASE_DEV_URL.trim();
+    }
+    if (parsed.SUPABASE_DEV_SERVICE_ROLE_KEY?.trim()) {
+      process.env.SUPABASE_DEV_SERVICE_ROLE_KEY = parsed.SUPABASE_DEV_SERVICE_ROLE_KEY.trim();
+    }
+    if (parsed.ALLOW_DEV_SUPABASE?.trim()) {
+      process.env.ALLOW_DEV_SUPABASE = parsed.ALLOW_DEV_SUPABASE.trim();
     }
   } catch {
     // Ignore .env read errors in hosted environments without .env file
@@ -64,13 +82,32 @@ function normalizeEnvValue(raw: string | undefined): string {
   return val;
 }
 
-function getNormalizedSupabaseCreds(): { url: string; key: string } {
+function getNormalizedSupabaseCreds(): {
+  url: string;
+  key: string;
+  isolatedPreview: boolean;
+} {
+  const isProd = isProductionRuntime();
+  const allowDevShared = normalizeEnvValue(process.env.ALLOW_DEV_SUPABASE) === 'true';
+
+  if (!isProd && !allowDevShared) {
+    let devUrl = normalizeEnvValue(process.env.SUPABASE_DEV_URL);
+    const devKey = normalizeEnvValue(process.env.SUPABASE_DEV_SERVICE_ROLE_KEY);
+    if (devUrl && !devUrl.includes('://') && /^[a-z0-9-]+\.supabase\.co/i.test(devUrl)) {
+      devUrl = `https://${devUrl}`;
+    }
+    if (devUrl && devKey && devUrl.startsWith('https://')) {
+      return { url: devUrl, key: devKey, isolatedPreview: false };
+    }
+    return { url: '', key: '', isolatedPreview: true };
+  }
+
   let url = normalizeEnvValue(process.env.SUPABASE_URL);
   const key = normalizeEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
   if (url && !url.includes('://') && /^[a-z0-9-]+\.supabase\.co/i.test(url)) {
     url = `https://${url}`;
   }
-  return { url, key };
+  return { url, key, isolatedPreview: false };
 }
 
 function parseSupabaseHost(url: string): string | null {
@@ -113,8 +150,25 @@ export function getSupabaseStatus(): SupabaseRuntimeStatus {
 
 export async function verifySupabaseConnectionAndSchema(): Promise<SupabaseRuntimeStatus> {
   refreshSupabaseEnvFromDotEnv();
-  const { url, key } = getNormalizedSupabaseCreds();
+  const { url, key, isolatedPreview } = getNormalizedSupabaseCreds();
   const nowIso = new Date().toISOString();
+
+  if (isolatedPreview) {
+    cachedClient = null;
+    cachedEnvSignature = '';
+    currentStatus = {
+      configured: false,
+      connected: false,
+      schemaReady: false,
+      urlHost: null,
+      storageMode: 'local_fallback',
+      isolatedPreview: true,
+      lastError: null,
+      missingTables: [],
+      checkedAt: nowIso,
+    };
+    return getSupabaseStatus();
+  }
 
   if (!url || !key) {
     currentStatus = {
@@ -123,6 +177,7 @@ export async function verifySupabaseConnectionAndSchema(): Promise<SupabaseRunti
       schemaReady: false,
       urlHost: null,
       storageMode: 'local_fallback',
+      isolatedPreview: false,
       lastError: null,
       missingTables: [],
       checkedAt: nowIso,
@@ -141,6 +196,7 @@ export async function verifySupabaseConnectionAndSchema(): Promise<SupabaseRunti
       schemaReady: false,
       urlHost: host,
       storageMode: 'local_fallback',
+      isolatedPreview: false,
       lastError: swapped
         ? 'Anh đang dán ngược 2 biến: SUPABASE_URL phải là link https://...supabase.co, còn SUPABASE_SERVICE_ROLE_KEY là chuỗi sb_secret_...'
         : 'SUPABASE_URL không hợp lệ (phải là link https://....supabase.co, không kèm tên biến hoặc dấu ngoặc).',
@@ -158,6 +214,7 @@ export async function verifySupabaseConnectionAndSchema(): Promise<SupabaseRunti
       schemaReady: false,
       urlHost: host,
       storageMode: 'local_fallback',
+      isolatedPreview: false,
       lastError: 'Không khởi tạo được Supabase client.',
       missingTables: [],
       checkedAt: nowIso,
@@ -202,6 +259,7 @@ export async function verifySupabaseConnectionAndSchema(): Promise<SupabaseRunti
       schemaReady,
       urlHost: host,
       storageMode: schemaReady ? 'supabase' : 'local_fallback',
+      isolatedPreview: false,
       lastError: connectionError
         ? connectionError
         : missingTables.length > 0
@@ -217,6 +275,7 @@ export async function verifySupabaseConnectionAndSchema(): Promise<SupabaseRunti
       schemaReady: false,
       urlHost: host,
       storageMode: 'local_fallback',
+      isolatedPreview: false,
       lastError: err instanceof Error ? err.message : String(err),
       missingTables: [],
       checkedAt: nowIso,

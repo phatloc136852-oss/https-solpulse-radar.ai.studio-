@@ -367,7 +367,8 @@ export class PaperTradingEngine {
   public reconcileActiveSignals(
     tokens: Iterable<MonitoredToken>,
     alerts: PushAlertEvent[],
-    getCaiContext?: (token: MonitoredToken) => CaiReentryContext | null
+    getCaiContext?: (token: MonitoredToken) => CaiReentryContext | null,
+    shouldAllowMint?: (mint: string) => boolean
   ): number {
     if (!this.config.enabled) return 0;
 
@@ -381,6 +382,7 @@ export class PaperTradingEngine {
 
     let opened = 0;
     for (const tok of tokens) {
+      if (shouldAllowMint && !shouldAllowMint(tok.mint)) continue;
       const fiveGatesReady = tok.gates.overallStatus === 'matched';
       const multiCallReady =
         this.config.triggerMode === 'all_alerts' && tok.signal.isMultiCallAlert;

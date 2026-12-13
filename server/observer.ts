@@ -248,18 +248,20 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
           : `${staleOpen.length}/${openPositions.length} lệnh mở bị trễ cập nhật giá > 60s.`,
   });
 
-  // 7. SV2 Persistence backend check (Supabase Postgres vs local_fallback)
+  // 7. SV2 Persistence backend check (Supabase Postgres vs local_fallback / isolatedPreview)
   if (input.supabaseStatus) {
     const sb = input.supabaseStatus;
     auditChecks.push({
       id: 'storage_backend',
       label: 'Cơ sở dữ liệu bền vững SV2 (Supabase)',
-      status: sb.schemaReady ? 'pass' : sb.configured ? 'fail' : 'warn',
-      detail: sb.schemaReady
-        ? `Đã kết nối Supabase (${sb.urlHost ?? 'Postgres'}), đủ 11 bảng, Dual-Strategy & CAI học tách biệt.`
-        : sb.configured
-          ? `Đã gắn SUPABASE_URL nhưng gặp lỗi schema/kết nối: ${sb.lastError ?? 'Chưa chạy sql/schema.sql'}`
-          : 'Đang chạy chế độ tạm cục bộ (.data/*.json). Gắn SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY để lưu vĩnh viễn.',
+      status: sb.schemaReady || sb.isolatedPreview ? 'pass' : sb.configured ? 'fail' : 'warn',
+      detail: sb.isolatedPreview
+        ? 'Preview AI Studio đang chạy độc lập cục bộ (.data/*.json), tách hoàn toàn khỏi Supabase Production trên Render.'
+        : sb.schemaReady
+          ? `Đã kết nối Supabase (${sb.urlHost ?? 'Postgres'}), đủ 11 bảng, Dual-Strategy & CAI học tách biệt.`
+          : sb.configured
+            ? `Đã gắn SUPABASE_URL nhưng gặp lỗi schema/kết nối: ${sb.lastError ?? 'Chưa chạy sql/schema.sql'}`
+            : 'Đang chạy chế độ tạm cục bộ (.data/*.json). Gắn SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY để lưu vĩnh viễn.',
     });
   }
 

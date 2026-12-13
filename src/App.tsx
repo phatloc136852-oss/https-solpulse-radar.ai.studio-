@@ -793,18 +793,24 @@ export default function App() {
                   className={`font-mono-tabular font-semibold ${
                     supabaseStatus?.storageMode === 'supabase'
                       ? 'text-emerald-400'
-                      : 'text-amber-300'
+                      : supabaseStatus?.isolatedPreview
+                        ? 'text-sky-300'
+                        : 'text-amber-300'
                   }`}
                 >
                   {supabaseStatus?.storageMode === 'supabase'
                     ? 'Supabase Postgres (Production)'
-                    : 'Lưu tạm cục bộ (Local Fallback)'}
+                    : supabaseStatus?.isolatedPreview
+                      ? 'Preview Độc Lập (Local .data/)'
+                      : 'Lưu tạm cục bộ (Local Fallback)'}
                 </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-slate-400">Host Supabase</span>
                 <span className="font-mono-tabular text-slate-200">
-                  {supabaseStatus?.urlHost ?? 'Chưa khai báo SUPABASE_URL'}
+                  {supabaseStatus?.isolatedPreview
+                    ? 'Tách riêng khỏi Production Render'
+                    : supabaseStatus?.urlHost ?? 'Chưa khai báo SUPABASE_URL'}
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -815,6 +821,8 @@ export default function App() {
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       Đầy đủ 11/11 bảng
                     </span>
+                  ) : supabaseStatus?.isolatedPreview ? (
+                    <span className="text-sky-300">Không đụng DB Production</span>
                   ) : (
                     <span className="text-amber-300">
                       {supabaseStatus?.missingTables?.length
@@ -824,6 +832,11 @@ export default function App() {
                   )}
                 </span>
               </div>
+              {supabaseStatus?.isolatedPreview && (
+                <div className="rounded border border-sky-500/25 bg-sky-500/5 px-2.5 py-2 text-[11px] text-sky-200">
+                  Môi trường Preview trên AI Studio đang chạy độc lập trong bộ nhớ cục bộ (.data/), không đọc/ghi chung vào Supabase của web Render thật. Nếu muốn test DB riêng trên Preview, chỉ cần gắn thêm SUPABASE_DEV_URL &amp; SUPABASE_DEV_SERVICE_ROLE_KEY.
+                </div>
+              )}
               {supabaseStatus?.lastError && (
                 <div className="rounded border border-amber-500/25 bg-amber-500/5 px-2.5 py-2 text-[11px] text-amber-200">
                   {supabaseStatus.lastError}
@@ -836,7 +849,7 @@ export default function App() {
               )}
             </div>
 
-            {!supabaseStatus?.schemaReady && (
+            {!supabaseStatus?.schemaReady && !supabaseStatus?.isolatedPreview && (
               <div className="rounded-lg border border-white/10 bg-[#0B0F17]/70 p-3.5 space-y-2 text-xs text-slate-300">
                 <div className="font-semibold text-slate-100">2 bước kích hoạt Supabase Free:</div>
                 <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-300 leading-relaxed">

@@ -566,6 +566,9 @@ export function PaperTradingView({
                 { id: 'tp_hit', label: `Chốt lời (${stats.tpHits})` },
                 { id: 'sl_hit', label: `Cắt lỗ (${stats.slHits})` },
                 { id: 'timeout', label: `Hết giờ (${stats.timeouts})` },
+                ...(stats.manualClosed > 0
+                  ? [{ id: 'manual_closed' as StatusFilter, label: `Đóng tay (${stats.manualClosed})` }]
+                  : []),
               ] as Array<{ id: StatusFilter; label: string }>
             ).map((tab) => (
               <button
@@ -677,7 +680,7 @@ export function PaperTradingView({
                         <div className={`inline-flex items-center gap-1.5 font-semibold ${st.className}`}>
                           {pos.status === 'tp_hit' && <CheckCircle2 className="h-3.5 w-3.5" />}
                           {pos.status === 'sl_hit' && <XCircle className="h-3.5 w-3.5" />}
-                          {(pos.status === 'open' || pos.status === 'timeout') && (
+                          {(pos.status === 'open' || pos.status === 'timeout' || pos.status === 'manual_closed') && (
                             <Clock className="h-3.5 w-3.5" />
                           )}
                           <span>{st.label}</span>

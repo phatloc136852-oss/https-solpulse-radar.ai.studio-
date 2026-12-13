@@ -331,6 +331,7 @@ export interface SupabaseRuntimeStatus {
   schemaReady: boolean;
   urlHost: string | null;
   storageMode: 'supabase' | 'local_fallback';
+  isolatedPreview?: boolean;
   lastError: string | null;
   missingTables: string[];
   checkedAt: string;

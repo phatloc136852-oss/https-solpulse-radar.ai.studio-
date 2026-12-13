@@ -10,14 +10,15 @@ import type {
 import {
   bumpSandboxStrategyVersion,
   deletePaperTradesByKind,
+  findRecentPaperTradesInDb,
   getActiveStrategyRecord,
-  hasRecentPaperTradeInDb,
   upsertPaperTradeToDb,
 } from '../db/repository.ts';
 import type { DexPair, GeckoOhlcvCandle } from '../liveFetcher.ts';
 import { PaperTradingEngine, type CaiReentryContext } from '../paperTrader.ts';
 
 const CHECKPOINT_INTERVAL_MS = 180_000; // 3 phút checkpoint vào Supabase (tránh spam DB mỗi 5s)
+const DB_CONFLICT_COOLDOWN_MS = 5 * 60_000;
 
 export class DualStrategyManager {
   public readonly standardTrader: PaperTradingEngine;
@@ -28,6 +29,8 @@ export class DualStrategyManager {
   private sandboxVersion = 1;
   private lastCheckpointWriteMs = new Map<string, number>();
   private inFlightDbGuards = new Set<string>();
+  private dbCooldownUntilMs = new Map<string, number>();
+  private onAsyncReconcile?: () => void;
 
   constructor(dataDir: string) {
     this.standardTrader = new PaperTradingEngine(
@@ -38,6 +41,21 @@ export class DualStrategyManager {
       path.join(dataDir, 'paper_trades_sandbox.json'),
       'sandbox'
     );
+  }
+
+  public setOnAsyncReconcile(cb: () => void): void {
+    this.onAsyncReconcile = cb;
+  }
+
+  private isMintBlockedByDbGuard(kind: 'standard' | 'sandbox', mint: string): boolean {
+    const key = `${kind}:${mint}`;
+    const until = this.dbCooldownUntilMs.get(key);
+    if (!until) return false;
+    if (Date.now() >= until) {
+      this.dbCooldownUntilMs.delete(key);
+      return false;
+    }
+    return true;
   }
 
   public async initFromDb(params: {
@@ -93,10 +111,15 @@ export class DualStrategyManager {
     this.inFlightDbGuards.add(lockKey);
     try {
       if (!forceOpen) {
-        const alreadyInDb = await hasRecentPaperTradeInDb(pos.mint, kind, 45);
-        if (alreadyInDb) {
+        const dbMatch = await findRecentPaperTradesInDb(pos.mint, kind, 45);
+        if (dbMatch.conflict) {
           const trader = kind === 'standard' ? this.standardTrader : this.sandboxTrader;
           trader.removePositionById(pos.id);
+          if (dbMatch.positions.length > 0) {
+            trader.mergeFromCloud(null, dbMatch.positions);
+          }
+          this.dbCooldownUntilMs.set(lockKey, Date.now() + DB_CONFLICT_COOLDOWN_MS);
+          this.onAsyncReconcile?.();
           return;
         }
       }
@@ -118,8 +141,14 @@ export class DualStrategyManager {
     forceOpen = false,
     caiCtx?: CaiReentryContext | null
   ): { sandboxPos: PaperTradePosition | null; standardPos: PaperTradePosition | null } {
-    const standardPos = this.standardTrader.onAlertTriggered(alert, token, forceOpen, caiCtx);
-    const sandboxPos = this.sandboxTrader.onAlertTriggered(alert, token, forceOpen, caiCtx);
+    const standardPos =
+      !forceOpen && this.isMintBlockedByDbGuard('standard', alert.mint)
+        ? null
+        : this.standardTrader.onAlertTriggered(alert, token, forceOpen, caiCtx);
+    const sandboxPos =
+      !forceOpen && this.isMintBlockedByDbGuard('sandbox', alert.mint)
+        ? null
+        : this.sandboxTrader.onAlertTriggered(alert, token, forceOpen, caiCtx);
 
     if (standardPos) {
       void this.persistOpenedPositionGuarded(standardPos, this.standardStrategyId, 'standard', forceOpen);
@@ -136,8 +165,18 @@ export class DualStrategyManager {
     getCaiContext?: (token: MonitoredToken) => CaiReentryContext | null
   ): { sandboxOpened: number; standardOpened: number } {
     const tokensArr = Array.from(tokens);
-    const standardOpened = this.standardTrader.reconcileActiveSignals(tokensArr, alerts, getCaiContext);
-    const sandboxOpened = this.sandboxTrader.reconcileActiveSignals(tokensArr, alerts, getCaiContext);
+    const standardOpened = this.standardTrader.reconcileActiveSignals(
+      tokensArr,
+      alerts,
+      getCaiContext,
+      (mint) => !this.isMintBlockedByDbGuard('standard', mint)
+    );
+    const sandboxOpened = this.sandboxTrader.reconcileActiveSignals(
+      tokensArr,
+      alerts,
+      getCaiContext,
+      (mint) => !this.isMintBlockedByDbGuard('sandbox', mint)
+    );
 
     if (standardOpened > 0) {
       for (const p of this.standardTrader.getPositions().slice(0, standardOpened + 2)) {
@@ -265,6 +304,11 @@ export class DualStrategyManager {
 
   public async resetSandbox(): Promise<PaperTradeSnapshot> {
     this.sandboxTrader.resetAll();
+    for (const key of Array.from(this.dbCooldownUntilMs.keys())) {
+      if (key.startsWith('sandbox:')) {
+        this.dbCooldownUntilMs.delete(key);
+      }
+    }
     await deletePaperTradesByKind('sandbox');
     return this.getSandboxSnapshotWithBenchmark();
   }

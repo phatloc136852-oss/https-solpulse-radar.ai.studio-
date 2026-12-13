@@ -29,6 +29,7 @@ export function TopBar({
 }: TopBarProps) {
   const pushActive = pushPermission === 'granted';
   const dbReady = Boolean(supabaseStatus?.schemaReady && supabaseStatus?.storageMode === 'supabase');
+  const dbIsolatedPreview = Boolean(supabaseStatus?.isolatedPreview);
   const dbConnectedNeedsSchema = Boolean(
     supabaseStatus?.configured && supabaseStatus?.connected && !supabaseStatus?.schemaReady
   );
@@ -85,33 +86,41 @@ export function TopBar({
             type="button"
             onClick={onOpenSupabaseModal}
             title={
-              dbReady
-                ? `Supabase Postgres đang hoạt động (${supabaseStatus?.urlHost ?? 'connected'})`
-                : 'Xem trạng thái kết nối Supabase Postgres SV2'
+              dbIsolatedPreview
+                ? 'Preview AI Studio đang chạy độc lập cục bộ, tách khỏi dữ liệu thật trên Render'
+                : dbReady
+                  ? `Supabase Postgres đang hoạt động (${supabaseStatus?.urlHost ?? 'connected'})`
+                  : 'Xem trạng thái kết nối Supabase Postgres SV2'
             }
             className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
               dbReady
                 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
-                : dbConnectedNeedsSchema
-                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
-                  : 'border-white/10 bg-[#111723] text-slate-300 hover:bg-white/5'
+                : dbIsolatedPreview
+                  ? 'border-sky-500/30 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20'
+                  : dbConnectedNeedsSchema
+                    ? 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                    : 'border-white/10 bg-[#111723] text-slate-300 hover:bg-white/5'
             }`}
           >
             <Database
               className={`h-3.5 w-3.5 ${
                 dbReady
                   ? 'text-emerald-400'
-                  : dbConnectedNeedsSchema
-                    ? 'text-amber-400'
-                    : 'text-slate-400'
+                  : dbIsolatedPreview
+                    ? 'text-sky-400'
+                    : dbConnectedNeedsSchema
+                      ? 'text-amber-400'
+                      : 'text-slate-400'
               }`}
             />
             <span>
               {dbReady
                 ? 'Supabase DB'
-                : dbConnectedNeedsSchema
-                  ? 'Thiếu bảng SQL'
-                  : 'Cài Supabase'}
+                : dbIsolatedPreview
+                  ? 'Preview Độc Lập'
+                  : dbConnectedNeedsSchema
+                    ? 'Thiếu bảng SQL'
+                    : 'Cài Supabase'}
             </span>
           </button>
 

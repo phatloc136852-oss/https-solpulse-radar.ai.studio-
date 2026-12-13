@@ -229,6 +229,13 @@ function broadcast(message: WsServerMessage): void {
   wsGateway?.broadcast(message);
 }
 
+strategyManager.setOnAsyncReconcile(() => {
+  broadcast({
+    type: 'paper:updated',
+    payload: strategyManager.getSandboxSnapshotWithBenchmark(),
+  });
+});
+
 async function processPendingPreTradeApprovals(pending: PendingPreTradeApproval[]): Promise<void> {
   if (pending.length === 0) return;
   const nowMs = Date.now();
