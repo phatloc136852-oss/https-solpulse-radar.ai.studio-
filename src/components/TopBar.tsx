@@ -1,5 +1,6 @@
-import { Bell, BellOff, Database } from 'lucide-react';
+import { Bell, BellOff, Database, Globe } from 'lucide-react';
 import type { SupabaseRuntimeStatus } from '../shared/types';
+import { useLanguage } from '../utils/i18n';
 
 export type NavTab = 'radar' | 'cai' | 'kols' | 'paper' | 'alerts' | 'sources' | 'observer';
 
@@ -27,6 +28,7 @@ export function TopBar({
   onTogglePush,
   onOpenSupabaseModal,
 }: TopBarProps) {
+  const { lang, setLang, t } = useLanguage();
   const pushActive = pushPermission === 'granted';
   const dbReady = Boolean(supabaseStatus?.schemaReady && supabaseStatus?.storageMode === 'supabase');
   const dbIsolatedPreview = Boolean(supabaseStatus?.isolatedPreview);
@@ -35,13 +37,13 @@ export function TopBar({
   );
 
   const navItems: Array<{ id: NavTab; label: string }> = [
-    { id: 'radar', label: 'Radar' },
-    { id: 'cai', label: caiCallCount > 0 ? `Module CAI (${caiCallCount})` : 'Module CAI' },
-    { id: 'kols', label: 'KOL & Anti-Bot' },
-    { id: 'paper', label: paperOpenCount > 0 ? `Kiểm thử (${paperOpenCount})` : 'Kiểm thử 1 SOL' },
-    { id: 'alerts', label: alertCount > 0 ? `Thông báo (${alertCount})` : 'Thông báo' },
-    { id: 'sources', label: 'Nguồn dữ liệu' },
-    { id: 'observer', label: 'Cố vấn AI' },
+    { id: 'radar', label: t('topbar.radar') },
+    { id: 'cai', label: caiCallCount > 0 ? `${t('topbar.cai')} (${caiCallCount})` : t('topbar.cai') },
+    { id: 'kols', label: t('topbar.kols') },
+    { id: 'paper', label: paperOpenCount > 0 ? `Kiểm thử (${paperOpenCount})` : t('topbar.paper') },
+    { id: 'alerts', label: alertCount > 0 ? `${t('topbar.alerts')} (${alertCount})` : t('topbar.alerts') },
+    { id: 'sources', label: t('topbar.sources') },
+    { id: 'observer', label: t('topbar.observer') },
   ];
 
   return (
@@ -80,8 +82,19 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: SV2 Supabase storage status & push CTA */}
+        {/* Zone 3: Language switcher, Supabase storage status & push CTA */}
         <div className="flex items-center gap-2.5 shrink-0">
+          {/* Language Switcher Button */}
+          <button
+            type="button"
+            onClick={() => setLang(lang === 'vi' ? 'en' : 'vi')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#111723] px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            title={lang === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
+          >
+            <Globe className="h-3.5 w-3.5 text-emerald-400" />
+            <span className="uppercase">{lang}</span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenSupabaseModal}
@@ -115,12 +128,12 @@ export function TopBar({
             />
             <span>
               {dbReady
-                ? 'Supabase DB'
+                ? t('topbar.supabase_db')
                 : dbIsolatedPreview
-                  ? 'Preview Độc Lập'
+                  ? t('topbar.supabase_preview')
                   : dbConnectedNeedsSchema
-                    ? 'Thiếu bảng SQL'
-                    : 'Cài Supabase'}
+                    ? t('topbar.supabase_missing')
+                    : t('topbar.supabase_setup')}
             </span>
           </button>
 
@@ -134,7 +147,7 @@ export function TopBar({
             }`}
           >
             {pushActive ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
-            <span>{pushActive ? 'Đã bật thông báo' : 'Bật thông báo đẩy'}</span>
+            <span>{pushActive ? t('topbar.notifications_on') : t('topbar.notifications_off')}</span>
           </button>
         </div>
       </div>
