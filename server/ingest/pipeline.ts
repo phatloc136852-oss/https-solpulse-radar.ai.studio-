@@ -56,6 +56,11 @@ import {
   fetchFxTwitterProfile,
   fetchTokenHoldersAndRisk,
 } from '../liveFetcher.ts';
+import {
+  getMonidBlockStatusMessage,
+  getMonidTelemetryTarget,
+  hasMonidApiKey,
+} from '../monid.ts';
 import type { CaiReentryContext } from '../paperTrader.ts';
 import { parseXCallMarkdown } from '../parser.ts';
 import type { RollingCAIndex } from '../rollingIndex.ts';
@@ -240,17 +245,22 @@ export class IngestPipeline {
   public reevaluateAllAndCheckAlerts(): void {
     this.syncSignalsAndClusters();
     const criteria = this.deps.getCriteria();
+    const gmgnRequired = hasGmgnApiKey();
     let paperUpdated = false;
     const pendingAlerts: Array<{ alert: PushAlertEvent; token: MonitoredToken }> = [];
 
     for (const [mint, token] of this.deps.tokenStore.entries()) {
-      const updated = evaluateTokenGates(token, this.deps.kolStore, criteria);
+      const updated = evaluateTokenGates(token, this.deps.kolStore, criteria, gmgnRequired);
       this.deps.tokenStore.set(mint, updated);
 
       if (updated.gates.overallStatus === 'matched' && !this.deps.alertedMints.has(mint)) {
         this.deps.alertedMints.add(mint);
         const bestCall = updated.calls.find((c) => c.handle === updated.bestCaller) || updated.calls[0];
         const kol = bestCall ? this.deps.kolStore.get(bestCall.handle) : undefined;
+        const gmgnNote =
+          updated.gmgnSmartDegenCount != null || updated.gmgnRenownedCount != null
+            ? ` · SM ${updated.gmgnSmartDegenCount ?? '—'}/gKOL ${updated.gmgnRenownedCount ?? '—'}`
+            : '';
         const alert: PushAlertEvent = {
           id: `${mint}-${Date.now()}`,
           mint,
@@ -270,7 +280,7 @@ export class IngestPipeline {
           tweetUrl: bestCall?.tweetUrl || '',
           debotUrl: updated.debotUrl,
           dexUrl: updated.dexUrl,
-          reason: `MC $${((updated.liveMc ?? 0) / 1000).toFixed(1)}K · Tuổi ${formatShortAge(updated.liveAgeMinutes ?? 0)} · ${updated.holders ?? 0} holders · @${updated.bestCaller} (${bestCall?.totalInteractions ?? 0} tương tác)`,
+          reason: `MC $${((updated.liveMc ?? 0) / 1000).toFixed(1)}K · Tuổi ${formatShortAge(updated.liveAgeMinutes ?? 0)} · ${updated.holders ?? 0} holders${gmgnNote} · @${updated.bestCaller} (${bestCall?.totalInteractions ?? 0} tương tác)`,
         };
         pendingAlerts.push({ alert, token: updated });
       }
@@ -452,8 +462,12 @@ export class IngestPipeline {
     this.syncSignalsAndClusters();
 
     const criteria = this.deps.getCriteria();
+    const gmgnRequired = hasGmgnApiKey();
     for (const [mint, tok] of this.deps.tokenStore.entries()) {
-      this.deps.tokenStore.set(mint, evaluateTokenGates(tok, this.deps.kolStore, criteria));
+      this.deps.tokenStore.set(
+        mint,
+        evaluateTokenGates(tok, this.deps.kolStore, criteria, gmgnRequired)
+      );
     }
 
     return { addedTokens, addedCalls, multiCallAlerts };
@@ -793,6 +807,7 @@ export class IngestPipeline {
     try {
       const gmgnReady = hasGmgnApiKey();
       const monidReady = hasMonidSearchKey();
+      const monidKeyPresent = hasMonidApiKey();
       const apifyReady = hasApifyKey();
       for (const src of hunterSources) {
         if (
@@ -803,10 +818,15 @@ export class IngestPipeline {
           src.enabled = true;
           src.status = 'active';
           src.lastError = null;
-        } else if (src.kind === 'x_search_api' && src.status === 'needs_key' && monidReady) {
-          src.enabled = true;
-          src.status = 'active';
-          src.lastError = null;
+        } else if (src.kind === 'x_search_api') {
+          if (monidKeyPresent) {
+            src.target = getMonidTelemetryTarget();
+          }
+          if (src.status === 'needs_key' && monidReady) {
+            src.enabled = true;
+            src.status = 'active';
+            src.lastError = null;
+          }
         } else if (src.kind === 'apify_x_sniper') {
           src.target = getApifyTelemetryTarget();
           if (src.status === 'needs_key' && apifyReady) {
@@ -894,6 +914,9 @@ export class IngestPipeline {
               forceXSearch,
               gate5SniperTargets
             );
+            if (monidKeyPresent) {
+              src.target = getMonidTelemetryTarget();
+            }
           } else if (src.kind === 'apify_x_sniper') {
             result = await runApifySniperSource(src.id, forceXSearch, gate5SniperTargets);
             src.target = getApifyTelemetryTarget();
@@ -914,6 +937,12 @@ export class IngestPipeline {
             src.lastError = result.error;
             src.consecutiveErrors = cb.consecutiveErrors;
             src.circuitOpenUntil = cb.circuitOpenUntil;
+          } else if (result.skipped && src.kind === 'x_search_api' && monidKeyPresent) {
+            const blockMsg = getMonidBlockStatusMessage();
+            if (blockMsg) {
+              src.status = 'idle';
+              src.lastError = blockMsg;
+            }
           } else if (!result.skipped) {
             await markSourceSuccess(breakerName);
             src.status = 'active';
@@ -1024,19 +1053,39 @@ export class IngestPipeline {
       }
 
       const tokensArr = Array.from(this.deps.tokenStore.values());
-      const priorityTokens = tokensArr.filter((t) => {
-        if (t.liveMc === null || t.liveMc < 85_000) return false;
-        const needsHydration =
-          t.holders === null ||
-          t.calls.some((c) => /^\d+$/.test(c.tweetId) && !c.engagementLoaded);
-        const ageOk =
-          t.liveAgeMinutes !== null &&
-          t.liveAgeMinutes >= criteria.ageMinMinutes * 0.5 &&
-          t.liveAgeMinutes <= criteria.ageMaxMinutes;
-        const isMultiCall =
-          t.signal.tier === 'independent_confirmation' || t.signal.tier === 'borderline';
-        return needsHydration || ageOk || isMultiCall || t.source === 'manual';
-      });
+      const priorityTokens = tokensArr
+        .filter((t) => {
+          if (t.liveMc === null || t.liveMc < 85_000) return false;
+          const needsHydration =
+            t.holders === null ||
+            t.gmgnSmartDegenCount == null ||
+            t.gmgnRenownedCount == null ||
+            t.calls.some((c) => /^\d+$/.test(c.tweetId) && !c.engagementLoaded);
+          const ageOk =
+            t.liveAgeMinutes !== null &&
+            t.liveAgeMinutes >= criteria.ageMinMinutes * 0.5 &&
+            t.liveAgeMinutes <= criteria.ageMaxMinutes;
+          const isMultiCall =
+            t.signal.tier === 'independent_confirmation' || t.signal.tier === 'borderline';
+          return needsHydration || ageOk || isMultiCall || t.source === 'manual';
+        })
+        .sort((a, b) => {
+          const score = (t: MonitoredToken): number => {
+            let s = 0;
+            if (t.liveMc !== null && t.liveMc >= criteria.mcMin && t.liveMc <= criteria.mcMax) s += 4;
+            if (
+              t.liveAgeMinutes !== null &&
+              t.liveAgeMinutes >= criteria.ageMinMinutes &&
+              t.liveAgeMinutes <= criteria.ageMaxMinutes
+            ) {
+              s += 3;
+            }
+            if (t.holders !== null && t.holders >= criteria.minHolders) s += 2;
+            if (t.gmgnSmartDegenCount == null || t.gmgnRenownedCount == null) s += 2;
+            return s;
+          };
+          return score(b) - score(a);
+        });
 
       const bgBatch: MonitoredToken[] = [];
       if (tokensArr.length > 0) {
@@ -1051,7 +1100,7 @@ export class IngestPipeline {
         hydrateSet.set(t.mint, t);
       }
 
-      let gmgnInfoLookupsLeft = hasGmgnApiKey() && !isGmgnInCooldown() ? 1 : 0;
+      let gmgnInfoLookupsLeft = hasGmgnApiKey() && !isGmgnInCooldown() ? 2 : 0;
       const toHydrate = Array.from(hydrateSet.values());
       for (let i = 0; i < toHydrate.length; i += 5) {
         const slice = toHydrate.slice(i, i + 5);
@@ -1065,7 +1114,9 @@ export class IngestPipeline {
               isPriority &&
               gmgnInfoLookupsLeft > 0 &&
               !isGmgnInCooldown() &&
-              (tok.holders === null || tok.gmgnSmartDegenCount == null)
+              (tok.holders === null ||
+                tok.gmgnSmartDegenCount == null ||
+                tok.gmgnRenownedCount == null)
             ) {
               gmgnInfoLookupsLeft -= 1;
               const gmgnInfo = await fetchGmgnTokenInfoCached(tok.mint);

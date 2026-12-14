@@ -1,16 +1,130 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { FxAuthorData } from './liveFetcher.ts';
 
 const MONID_API_BASE = 'https://api.monid.ai';
 const TINYFISH_DIRECT_API_BASE = 'https://agent.tinyfish.ai/v1';
 const TIMEOUT_MS = 35_000;
-export const MONID_SEARCH_MIN_INTERVAL_MS = 90_000; // 90 seconds between background X searches (~40/hr max)
+export const MONID_SEARCH_MIN_INTERVAL_MS = 120_000; // 2 minutes between background X searches (~30/hr max, leaving headroom for profile fallback)
+export const MONID_DAILY_SFT_BUDGET = Math.max(
+  20,
+  Number(process.env.MONID_DAILY_SFT_BUDGET) || 200
+);
+export const MONID_HOURLY_SFT_BUDGET = Math.max(
+  5,
+  Number(process.env.MONID_HOURLY_SFT_BUDGET) || 50
+);
+const MONID_BUDGET_PATH = path.resolve(process.cwd(), '.data', 'monid_budget.json');
 const PROFILE_CACHE_TTL_MS = 60 * 60_000; // 1 hour profile cache
 const SEARCH_CACHE_TTL_MS = 4 * 60_000; // 4 minutes search cache
 
-// Monid rate limit tracking per provider
-let sftCooldownUntilMs = 0; // Set dynamically on HTTP 429 (SFT 50/hr & 200/day limit)
+interface MonidBudgetState {
+  dayKey: string;
+  sftCallsToday: number;
+  sftSearchCallsToday: number;
+  sftProfileCallsToday: number;
+  sft429CountToday: number;
+  sftRecentHourCallsMs: number[];
+  sftCooldownUntilMs: number;
+  lastCallAtMs: number;
+  last429AtMs: number;
+  last429Reason: string | null;
+}
+
+function getUtcDayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function pruneHourCalls(list: unknown, nowMs: number): number[] {
+  if (!Array.isArray(list)) return [];
+  const cutoff = nowMs - 3_600_000;
+  return list.filter((ts): ts is number => typeof ts === 'number' && Number.isFinite(ts) && ts > cutoff && ts <= nowMs + 60_000);
+}
+
+function loadMonidBudgetState(): MonidBudgetState {
+  const today = getUtcDayKey();
+  const nowMs = Date.now();
+  try {
+    if (fs.existsSync(MONID_BUDGET_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(MONID_BUDGET_PATH, 'utf8')) as Partial<MonidBudgetState>;
+      const sameDay = parsed.dayKey === today;
+      return {
+        dayKey: today,
+        sftCallsToday: sameDay && typeof parsed.sftCallsToday === 'number' ? parsed.sftCallsToday : 0,
+        sftSearchCallsToday:
+          sameDay && typeof parsed.sftSearchCallsToday === 'number' ? parsed.sftSearchCallsToday : 0,
+        sftProfileCallsToday:
+          sameDay && typeof parsed.sftProfileCallsToday === 'number' ? parsed.sftProfileCallsToday : 0,
+        sft429CountToday:
+          sameDay && typeof parsed.sft429CountToday === 'number' ? parsed.sft429CountToday : 0,
+        sftRecentHourCallsMs: pruneHourCalls(parsed.sftRecentHourCallsMs, nowMs),
+        sftCooldownUntilMs:
+          typeof parsed.sftCooldownUntilMs === 'number' && parsed.sftCooldownUntilMs > nowMs
+            ? parsed.sftCooldownUntilMs
+            : 0,
+        lastCallAtMs: typeof parsed.lastCallAtMs === 'number' ? parsed.lastCallAtMs : 0,
+        last429AtMs: sameDay && typeof parsed.last429AtMs === 'number' ? parsed.last429AtMs : 0,
+        last429Reason: sameDay && typeof parsed.last429Reason === 'string' ? parsed.last429Reason : null,
+      };
+    }
+  } catch {
+    // fallback below
+  }
+  return {
+    dayKey: today,
+    sftCallsToday: 0,
+    sftSearchCallsToday: 0,
+    sftProfileCallsToday: 0,
+    sft429CountToday: 0,
+    sftRecentHourCallsMs: [],
+    sftCooldownUntilMs: 0,
+    lastCallAtMs: 0,
+    last429AtMs: 0,
+    last429Reason: null,
+  };
+}
+
+function saveMonidBudgetState(state: MonidBudgetState): void {
+  try {
+    const dir = path.dirname(MONID_BUDGET_PATH);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    state.sftRecentHourCallsMs = pruneHourCalls(state.sftRecentHourCallsMs, Date.now());
+    const tmp = `${MONID_BUDGET_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
+    fs.renameSync(tmp, MONID_BUDGET_PATH);
+  } catch {
+    // Non-fatal persistence error
+  }
+}
+
+let monidBudgetState: MonidBudgetState = loadMonidBudgetState();
 let tinyfishCooldownUntilMs = 0; // TinyFish 500/hr limit
 let lastMonidSearchAtMs = 0;
+
+function refreshAndGetBudgetState(): MonidBudgetState {
+  const nowMs = Date.now();
+  const today = getUtcDayKey();
+  if (monidBudgetState.dayKey !== today) {
+    monidBudgetState = {
+      ...monidBudgetState,
+      dayKey: today,
+      sftCallsToday: 0,
+      sftSearchCallsToday: 0,
+      sftProfileCallsToday: 0,
+      sft429CountToday: 0,
+      last429AtMs: 0,
+      last429Reason: null,
+    };
+  }
+  monidBudgetState.sftRecentHourCallsMs = pruneHourCalls(
+    monidBudgetState.sftRecentHourCallsMs,
+    nowMs
+  );
+  if (monidBudgetState.sftCooldownUntilMs > 0 && nowMs >= monidBudgetState.sftCooldownUntilMs) {
+    monidBudgetState.sftCooldownUntilMs = 0;
+  }
+  return monidBudgetState;
+}
 
 interface ProfileCacheItem {
   data: MonidProfileResult;
@@ -45,15 +159,99 @@ export function hasAnyTinyFishCapability(): boolean {
 }
 
 export function isMonidInCooldown(): boolean {
-  return Date.now() < sftCooldownUntilMs;
+  const state = refreshAndGetBudgetState();
+  return Date.now() < state.sftCooldownUntilMs;
 }
 
 export function getMonidCooldownRemainingSec(): number {
-  return Math.max(0, Math.ceil((sftCooldownUntilMs - Date.now()) / 1000));
+  const state = refreshAndGetBudgetState();
+  return Math.max(0, Math.ceil((state.sftCooldownUntilMs - Date.now()) / 1000));
 }
 
 export function setMonidCooldown(seconds: number): void {
-  sftCooldownUntilMs = Date.now() + Math.max(10, seconds + 5) * 1000;
+  const state = refreshAndGetBudgetState();
+  state.sftCooldownUntilMs = Date.now() + Math.max(10, seconds + 5) * 1000;
+  saveMonidBudgetState(state);
+}
+
+export interface MonidQuotaStats {
+  hasKey: boolean;
+  callsToday: number;
+  dailyBudget: number;
+  callsInHour: number;
+  hourlyBudget: number;
+  searchCallsToday: number;
+  profileCallsToday: number;
+  error429Today: number;
+  inCooldown: boolean;
+  cooldownRemainingSec: number;
+  dailyExhausted: boolean;
+  hourlyExhausted: boolean;
+  lastCallAtMs: number;
+  last429AtMs: number;
+  last429Reason: string | null;
+}
+
+export function getMonidQuotaStats(): MonidQuotaStats {
+  const state = refreshAndGetBudgetState();
+  const callsInHour = state.sftRecentHourCallsMs.length;
+  const cooldownRemainingSec = Math.max(0, Math.ceil((state.sftCooldownUntilMs - Date.now()) / 1000));
+  const inCooldown = cooldownRemainingSec > 0;
+  const dailyExhausted = state.sftCallsToday >= MONID_DAILY_SFT_BUDGET;
+  const hourlyExhausted = callsInHour >= MONID_HOURLY_SFT_BUDGET;
+  return {
+    hasKey: hasMonidApiKey(),
+    callsToday: state.sftCallsToday,
+    dailyBudget: MONID_DAILY_SFT_BUDGET,
+    callsInHour,
+    hourlyBudget: MONID_HOURLY_SFT_BUDGET,
+    searchCallsToday: state.sftSearchCallsToday,
+    profileCallsToday: state.sftProfileCallsToday,
+    error429Today: state.sft429CountToday,
+    inCooldown,
+    cooldownRemainingSec,
+    dailyExhausted,
+    hourlyExhausted,
+    lastCallAtMs: state.lastCallAtMs,
+    last429AtMs: state.last429AtMs,
+    last429Reason: state.last429Reason,
+  };
+}
+
+export function isMonidQuotaBlocked(): boolean {
+  const q = getMonidQuotaStats();
+  return q.inCooldown || q.dailyExhausted || q.hourlyExhausted;
+}
+
+export function getMonidBlockStatusMessage(): string | null {
+  const q = getMonidQuotaStats();
+  if (!q.hasKey) return null;
+  if (q.dailyExhausted) {
+    return `Đã chạm giới hạn ngày Monid SFT (${q.callsToday}/${q.dailyBudget} lượt). Tự mở lại khi sang ngày UTC mới.`;
+  }
+  if (q.inCooldown) {
+    const waitLabel =
+      q.cooldownRemainingSec >= 60
+        ? `${Math.ceil(q.cooldownRemainingSec / 60)}p`
+        : `${q.cooldownRemainingSec}s`;
+    return `Monid SFT đang tạm nghỉ ${waitLabel} do HTTP 429 (${q.callsToday}/${q.dailyBudget} hôm nay · ${q.error429Today} lần 429).`;
+  }
+  if (q.hourlyExhausted) {
+    return `Đã chạm ngưỡng ${q.callsInHour}/${q.hourlyBudget} lượt/giờ để giữ quota ngày Monid.`;
+  }
+  return null;
+}
+
+export function getMonidTelemetryTarget(): string {
+  const q = getMonidQuotaStats();
+  const statusTag = q.dailyExhausted
+    ? 'Hết quota ngày'
+    : q.inCooldown
+      ? `Cooldown ${q.cooldownRemainingSec >= 60 ? `${Math.ceil(q.cooldownRemainingSec / 60)}p` : `${q.cooldownRemainingSec}s`}`
+      : q.hourlyExhausted
+        ? 'Chờ reset giờ'
+        : 'Sẵn sàng';
+  return `SFT ${q.callsToday}/${q.dailyBudget}/ngày · ${q.callsInHour}/${q.hourlyBudget}/h · 429:${q.error429Today} · ${statusTag}`;
 }
 
 export interface MonidTweetItem {
@@ -158,8 +356,24 @@ async function callMonidRun<T>(
   const key = getMonidApiKey();
   if (!key) return null;
 
-  if (provider === 'sft' && Date.now() < sftCooldownUntilMs) {
-    return null;
+  if (provider === 'sft') {
+    const state = refreshAndGetBudgetState();
+    if (Date.now() < state.sftCooldownUntilMs) {
+      return null;
+    }
+    if (state.sftCallsToday >= MONID_DAILY_SFT_BUDGET) {
+      return null;
+    }
+    if (state.sftRecentHourCallsMs.length >= MONID_HOURLY_SFT_BUDGET) {
+      return null;
+    }
+    const nowMs = Date.now();
+    state.sftCallsToday += 1;
+    if (endpoint === '/free/x/search') state.sftSearchCallsToday += 1;
+    else if (endpoint === '/free/x/profile') state.sftProfileCallsToday += 1;
+    state.sftRecentHourCallsMs.push(nowMs);
+    state.lastCallAtMs = nowMs;
+    saveMonidBudgetState(state);
   }
   if (provider === 'tinyfish' && Date.now() < tinyfishCooldownUntilMs) {
     return null;
@@ -204,6 +418,14 @@ async function callMonidRun<T>(
       }
       if (provider === 'sft') {
         setMonidCooldown(cooldownSec);
+        const state = refreshAndGetBudgetState();
+        state.sft429CountToday += 1;
+        state.last429AtMs = Date.now();
+        state.last429Reason = errText.slice(0, 140) || `HTTP 429 (chờ ${cooldownSec}s)`;
+        saveMonidBudgetState(state);
+        console.warn(
+          `[Monid] HTTP 429 on ${endpoint} -> cooldown ${cooldownSec}s (hôm nay: ${state.sftCallsToday}/${MONID_DAILY_SFT_BUDGET}, 1h: ${state.sftRecentHourCallsMs.length}/${MONID_HOURLY_SFT_BUDGET}, 429#: ${state.sft429CountToday})${errText ? `: ${errText.slice(0, 120)}` : ''}`
+        );
       } else if (provider === 'tinyfish') {
         tinyfishCooldownUntilMs = Date.now() + Math.max(10, cooldownSec + 5) * 1000;
       }
@@ -258,7 +480,7 @@ export async function searchXWithMonid(
     return cached.tweets;
   }
 
-  if (isMonidInCooldown()) {
+  if (isMonidQuotaBlocked()) {
     return cached?.tweets ?? [];
   }
 
@@ -344,7 +566,7 @@ export async function fetchProfileWithMonid(
     return cached.data;
   }
 
-  if (isMonidInCooldown()) {
+  if (isMonidQuotaBlocked()) {
     return cached?.data ?? null;
   }
 

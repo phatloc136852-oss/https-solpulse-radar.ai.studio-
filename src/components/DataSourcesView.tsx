@@ -249,6 +249,8 @@ export function DataSourcesView({
                     <span className="text-amber-400">Chờ biến môi trường</span>
                   ) : src.status === 'error' ? (
                     <span className="text-rose-400">Lỗi kết nối</span>
+                  ) : src.enabled ? (
+                    <span className="text-amber-300">Đang chờ / Cooldown</span>
                   ) : (
                     <span className="text-slate-500">Đang tắt</span>
                   )}

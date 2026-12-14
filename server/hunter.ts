@@ -8,9 +8,9 @@ import {
 } from './gmgn.ts';
 import { fetchDexScreenerBatch } from './liveFetcher.ts';
 import {
-  getMonidCooldownRemainingSec,
+  getMonidTelemetryTarget,
   hasMonidApiKey,
-  isMonidInCooldown,
+  isMonidQuotaBlocked,
   searchWebWithTinyFish,
   searchXWithMonid,
 } from './monid.ts';
@@ -257,7 +257,7 @@ export function getDefaultHunterSources(): KolHunterSource[] {
       id: 'builtin-x-search-api',
       kind: 'x_search_api',
       label: 'Monid Free X Search (Quét & Snipe nhẹ)',
-      target: '("pump" OR "dexscreener.com/solana")',
+      target: hasMonidApiKey() ? getMonidTelemetryTarget() : '("pump" OR "dexscreener.com/solana")',
       builtIn: true,
       enabled: hasMonidOrX,
       status: hasMonidOrX ? 'active' : 'needs_key',
@@ -333,6 +333,7 @@ export function loadHunterSources(persistPath: string): KolHunterSource[] {
         byId.set(item.id, {
           ...item,
           label: 'Monid Free X Search (Quét & Snipe nhẹ)',
+          target: hasMonidApiKey() ? getMonidTelemetryTarget() : item.target,
           enabled: shouldAutoEnable,
           status: hasMonidOrX ? (shouldAutoEnable ? 'active' : 'idle') : 'needs_key',
           lastError: hasMonidOrX
@@ -1315,7 +1316,9 @@ function pickMonidSearchPlan(
 
   const trimmed = rawQuery.trim();
   const isDefaultCombined =
-    !trimmed || trimmed === '("pump" OR "dexscreener.com/solana")';
+    !trimmed ||
+    trimmed === '("pump" OR "dexscreener.com/solana")' ||
+    trimmed.startsWith('SFT ');
 
   const customTerms: string[] = [];
   if (!isDefaultCombined) {
@@ -1611,7 +1614,7 @@ export async function runXSearchApiSource(
   const seenKeys = new Set<string>();
 
   if (hasMonid) {
-    if (isMonidInCooldown()) {
+    if (isMonidQuotaBlocked()) {
       if (!twitterIoKey && !xBearer) {
         return { candidates: [], error: null, skipped: true };
       }
@@ -1680,7 +1683,7 @@ export async function runXSearchApiSource(
         // Non-fatal fallback
       }
       if (candidates.length > 0 || (!twitterIoKey && !xBearer)) {
-        if (candidates.length === 0 && isMonidInCooldown()) {
+        if (candidates.length === 0 && isMonidQuotaBlocked()) {
           return { candidates: [], error: null, skipped: true };
         }
         return { candidates, error: null };

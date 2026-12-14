@@ -1429,10 +1429,16 @@ export class CaiLearningEngine {
 
     // Apply explicit Gemini AI trap combo penalty from long-term memory + structural toxic trap guard
     const blockedMatch = matchedCombos.find((c) => this.memory.aiBlockedCombos.includes(c.key));
+    const isToxicGmgnTrap =
+      fv.gmgnKolBucket === 'KOL GMGN < 3' ||
+      (fv.gmgnKolBucket === 'KOL GMGN 3–7' &&
+        (fv.smartMoneyBucket === 'Smart Money < 15' ||
+          fv.smartMoneyBucket === 'Smart Money 15–49'));
     const isLowMcLowKolTrap =
       fv.mcBucket === 'MC < $60K' ||
       (fv.mcBucket === 'MC $60K–$100K' &&
-        (fv.gmgnKolBucket === 'KOL GMGN < 3' || fv.gmgnKolBucket === 'KOL GMGN 3–7'));
+        (fv.gmgnKolBucket === 'KOL GMGN < 3' || fv.gmgnKolBucket === 'KOL GMGN 3–7')) ||
+      isToxicGmgnTrap;
 
     if (blockedMatch) {
       const trapPenalty = -0.55;

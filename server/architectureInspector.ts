@@ -15,6 +15,7 @@ import type {
   SystemArchitectureSnapshot,
 } from '../src/shared/types.ts';
 import { hasGmgnApiKey } from './gmgn.ts';
+import { getMonidQuotaStats } from './monid.ts';
 
 export interface ArchitectureInspectionInput {
   tokens: MonitoredToken[];
@@ -187,8 +188,8 @@ export function buildSystemArchitectureSnapshot(
     },
     {
       gateKey: 'holders',
-      label: 'Cổng 3 · Holders',
-      ruleText: `≥ ${criteria.minHolders.toLocaleString('en-US')}`,
+      label: 'Cổng 3 · Holders & GMGN',
+      ruleText: `≥ ${criteria.minHolders.toLocaleString('en-US')} H · SM ≥ ${criteria.minSmartMoney ?? 0} · gKOL ≥ ${criteria.minGmgnKol ?? 0}`,
       passCount: holdersPass,
       failCount: holdersFail,
       pendingCount: holdersPending,
@@ -272,6 +273,7 @@ export function buildSystemArchitectureSnapshot(
     'cai_state.json',
     'live_ca_index_state.json',
     'hunter_sources.json',
+    'monid_budget.json',
   ];
   const localFiles = trackedFiles.map((name) => {
     const p = path.join(dataDir, name);
@@ -328,7 +330,19 @@ export function buildSystemArchitectureSnapshot(
 
   if (totalMonitored >= 5 && holdersPending >= Math.ceil(totalMonitored * 0.35)) {
     structuralRisks.push(
-      `Cổng 3 (Holders) đang có ${holdersPending}/${totalMonitored} CA chờ dữ liệu on-chain (GeckoTerminal / RugCheck / GMGN).`
+      `Cổng 3 (Holders & GMGN) đang có ${holdersPending}/${totalMonitored} CA chờ dữ liệu on-chain (GeckoTerminal / RugCheck / GMGN).`
+    );
+  }
+
+  const monidQuota = getMonidQuotaStats();
+  if (monidQuota.hasKey && (monidQuota.dailyExhausted || monidQuota.inCooldown || monidQuota.error429Today > 0)) {
+    const monidStateNote = monidQuota.dailyExhausted
+      ? 'đã chạm trần ngày, tự mở lại khi sang ngày UTC mới'
+      : monidQuota.inCooldown
+        ? `đang tạm nghỉ ${monidQuota.cooldownRemainingSec}s do HTTP 429`
+        : `đã ghi nhận ${monidQuota.error429Today} lần 429 hôm nay`;
+    structuralRisks.push(
+      `Monid SFT X Search (${monidQuota.callsToday}/${monidQuota.dailyBudget}/ngày · ${monidQuota.callsInHour}/${monidQuota.hourlyBudget}/h · 429: ${monidQuota.error429Today}) ${monidStateNote}.`
     );
   }
 

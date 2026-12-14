@@ -80,6 +80,7 @@ export function ObserverView({
   onApplyCriteriaPatch,
   onApplyPaperConfigPatch,
 }: ObserverViewProps) {
+  const [analysisSource, setAnalysisSource] = useState<'standard' | 'sandbox'>('standard');
   const [report, setReport] = useState<ObserverReport | null>(null);
   const [loadingReport, setLoadingReport] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -93,27 +94,33 @@ export function ObserverView({
   const [analyzingAi, setAnalyzingAi] = useState(false);
   const [aiAnalysis, setAiAnalysis] = useState<ObserverAiAnalysis | null>(null);
 
-  const fetchReport = useCallback(async () => {
-    setLoadingReport(true);
-    setLoadError(null);
-    try {
-      const res = await fetch('/api/observer');
-      if (!res.ok) {
-        setLoadError('Không tải được báo cáo kiểm toán từ máy chủ.');
-        return;
+  const fetchReport = useCallback(
+    async (scopeOverride?: 'standard' | 'sandbox') => {
+      const targetScope = scopeOverride ?? analysisSource;
+      setLoadingReport(true);
+      setLoadError(null);
+      try {
+        const res = await fetch(`/api/observer?scope=${targetScope}`);
+        if (!res.ok) {
+          setLoadError('Không tải được báo cáo kiểm toán từ máy chủ.');
+          return;
+        }
+        const data = (await res.json()) as ObserverReport;
+        setReport(data);
+      } catch {
+        setLoadError('Lỗi kết nối tới API kiểm toán /api/observer.');
+      } finally {
+        setLoadingReport(false);
       }
-      const data = (await res.json()) as ObserverReport;
-      setReport(data);
-    } catch {
-      setLoadError('Lỗi kết nối tới API kiểm toán /api/observer.');
-    } finally {
-      setLoadingReport(false);
-    }
-  }, []);
+    },
+    [analysisSource]
+  );
 
   useEffect(() => {
     void fetchReport();
   }, [fetchReport]);
+
+  const activePaperConfig = report?.analyzedPaperConfig ?? paperConfig;
 
   const activeCohort = useMemo(() => {
     if (!report || report.cohorts.length === 0) return null;
@@ -144,7 +151,7 @@ export function ObserverView({
       const res = await fetch('/api/observer/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: q || undefined }),
+        body: JSON.stringify({ question: q || undefined, scope: analysisSource }),
       });
       const data = (await res.json()) as {
         report?: ObserverReport;
@@ -170,10 +177,11 @@ export function ObserverView({
     if (!report) return;
     const lines: string[] = [
       `=== BÁO CÁO QUAN SÁT SOLPULSE RADAR (${new Date(report.generatedAt).toLocaleString('vi-VN')}) ===`,
+      `Nguồn phân tích: ${report.analysisSourceLabel ?? (analysisSource === 'standard' ? 'Standard Benchmark' : 'Sandbox')}`,
       `Trạng thái: ${report.overallHealth.toUpperCase()} | Điểm tuân thủ: ${report.complianceScore}% | Uptime: ${formatDuration(report.uptimeSec)}`,
       `Mẫu kiểm thử: ${report.sampleReadiness.closedTrades}/${report.sampleReadiness.targetMin} lệnh đã đóng`,
-      `Bộ lọc: MC ${formatUsd(criteria.mcMin)}-${formatUsd(criteria.mcMax)} | Holders >= ${criteria.minHolders} | Tương tác X >= ${criteria.minInteractions}`,
-      `TP/SL: +${paperConfig.takeProfitPct}% / -${paperConfig.stopLossPct}% | Trượt giá: ${paperConfig.slippageFeePct}%`,
+      `Bộ lọc: MC ${formatUsd(criteria.mcMin)}-${formatUsd(criteria.mcMax)} | H >= ${criteria.minHolders} | SM >= ${criteria.minSmartMoney} | gKOL >= ${criteria.minGmgnKol} | X >= ${criteria.minInteractions}`,
+      `TP/SL (${analysisSource}): +${activePaperConfig.takeProfitPct}% / -${activePaperConfig.stopLossPct}% | Trượt giá: ${activePaperConfig.slippageFeePct}%`,
       '',
       '--- KIỂM TOÁN HỆ THỐNG ---',
       ...report.auditChecks.map((c) => `[${c.status.toUpperCase()}] ${c.label}: ${c.detail}`),
@@ -275,6 +283,31 @@ export function ObserverView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="inline-flex rounded-lg border border-white/10 bg-[#111723] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setAnalysisSource('standard')}
+              className={`rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+                analysisSource === 'standard'
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Standard Benchmark ({report?.standardClosedCount ?? '—'})
+            </button>
+            <button
+              type="button"
+              onClick={() => setAnalysisSource('sandbox')}
+              className={`rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+                analysisSource === 'sandbox'
+                  ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Sandbox ({report?.sandboxClosedCount ?? '—'})
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => void handleCopySummary()}
@@ -351,13 +384,14 @@ export function ObserverView({
         </div>
 
         <div className="rounded-lg border border-white/10 bg-[#111723] p-4">
-          <div className="text-xs font-medium text-slate-400">Cấu hình đang kiểm soát</div>
+          <div className="text-xs font-medium text-slate-400">
+            Cấu hình đang kiểm soát ({analysisSource === 'standard' ? 'Standard' : 'Sandbox'})
+          </div>
           <div className="mt-1.5 font-mono-tabular text-base font-bold text-slate-50">
             MC {formatUsd(criteria.mcMin)}–{formatUsd(criteria.mcMax)}
           </div>
           <div className="mt-1 text-xs font-mono-tabular text-slate-400">
-            TP +{paperConfig.takeProfitPct}% · SL -{paperConfig.stopLossPct}% · Phí{' '}
-            {paperConfig.slippageFeePct}%
+            TP +{activePaperConfig.takeProfitPct}% · SL -{activePaperConfig.stopLossPct}% · SM≥{criteria.minSmartMoney} · gKOL≥{criteria.minGmgnKol}
           </div>
         </div>
       </div>
@@ -439,7 +473,7 @@ export function ObserverView({
         <div className="space-y-3">
           {(report?.recommendations ?? []).map((rec) => {
             const hasPatch = Boolean(rec.criteriaPatch || rec.paperConfigPatch);
-            const applied = isPatchAlreadyApplied(rec, criteria, paperConfig);
+            const applied = isPatchAlreadyApplied(rec, criteria, activePaperConfig);
             const priorityStyle =
               rec.priority === 'high'
                 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
@@ -736,7 +770,7 @@ export function ObserverView({
             {/* TP Sensitivity Matrix */}
             <div className="rounded-lg border border-white/10 bg-[#0B0F17]/70 p-4 space-y-2.5">
               <h3 className="text-xs font-semibold text-slate-200">
-                Mô phỏng độ nhạy Chốt lời (TP vs SL -{paperConfig.stopLossPct}%)
+                Mô phỏng độ nhạy Chốt lời (TP vs SL -{activePaperConfig.stopLossPct}%)
               </h3>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs font-mono-tabular">
@@ -750,7 +784,7 @@ export function ObserverView({
                   </thead>
                   <tbody className="divide-y divide-white/5">
                     {report.forensics.tpSensitivity.map((row) => {
-                      const isCurrent = Math.round(row.tpPct) === Math.round(paperConfig.takeProfitPct);
+                      const isCurrent = Math.round(row.tpPct) === Math.round(activePaperConfig.takeProfitPct);
                       const pnlCls =
                         row.estPnlSol > 0
                           ? 'text-emerald-400'

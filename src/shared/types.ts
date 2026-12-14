@@ -4,6 +4,8 @@ export interface FilterCriteria {
   ageMinMinutes: number;
   ageMaxMinutes: number;
   minHolders: number;
+  minSmartMoney: number;
+  minGmgnKol: number;
   minInteractions: number;
   minViews: number;
   minFollowers: number;
@@ -16,6 +18,8 @@ export const DEFAULT_FILTER_CRITERIA: FilterCriteria = {
   ageMinMinutes: 360, // 6 hours
   ageMaxMinutes: 10080, // 7 days
   minHolders: 420,
+  minSmartMoney: 25,
+  minGmgnKol: 5,
   minInteractions: 3, // likes + retweets + replies
   minViews: 50,
   minFollowers: 1000,
@@ -584,6 +588,11 @@ export interface ObserverReport {
   generatedAt: string;
   uptimeSec: number;
   aiConfigured: boolean;
+  analysisSource?: 'standard' | 'sandbox';
+  analysisSourceLabel?: string;
+  analyzedPaperConfig?: PaperTradeConfig;
+  standardClosedCount?: number;
+  sandboxClosedCount?: number;
   overallHealth: 'healthy' | 'attention' | 'degraded';
   complianceScore: number;
   sampleReadiness: {

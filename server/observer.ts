@@ -21,6 +21,7 @@ import type {
 } from '../src/shared/types.ts';
 import { buildSystemArchitectureSnapshot } from './architectureInspector.ts';
 import { buildDeepForensics } from './forensics.ts';
+import { hasGmgnApiKey } from './gmgn.ts';
 
 export interface ObserverRuntimeInput {
   uptimeSec: number;
@@ -33,6 +34,8 @@ export interface ObserverRuntimeInput {
   criteria: FilterCriteria;
   paper: PaperTradeSnapshot;
   standardSummary?: StrategySummarySnapshot;
+  standardPositions?: PaperTradePosition[];
+  analysisScope?: 'standard' | 'sandbox';
   cai?: CaiSnapshot;
   supabaseStatus?: SupabaseRuntimeStatus;
   webhookConfigured?: boolean;
@@ -96,7 +99,17 @@ function buildCohortDimension(
 export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport {
   const nowMs = Date.now();
   const { uptimeSec, lastScanAt, lastHuntAt, tokens, hunterSources, criteria, paper } = input;
-  const positions = paper.positions;
+  const scope: 'standard' | 'sandbox' = input.analysisScope === 'sandbox' ? 'sandbox' : 'standard';
+  const isStandard = scope === 'standard';
+  const analyzedPaperConfig = isStandard
+    ? (input.standardSummary?.config ?? paper.config)
+    : paper.config;
+  const analyzedPaperStats = isStandard
+    ? (input.standardSummary?.stats ?? paper.stats)
+    : paper.stats;
+  const positions = isStandard
+    ? (input.standardPositions ?? input.standardSummary?.recentPositions ?? [])
+    : paper.positions;
   const auditChecks: ObserverAuditCheck[] = [];
 
   // 1. Scan loop cadence check (15s)
@@ -156,29 +169,29 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
     const dynFeePct =
       typeof p.entrySlippagePct === 'number' && Number.isFinite(p.entrySlippagePct)
         ? p.entrySlippagePct
-        : paper.config.slippageFeePct;
-    const cfgFeePct = paper.config.slippageFeePct;
+        : analyzedPaperConfig.slippageFeePct;
+    const cfgFeePct = analyzedPaperConfig.slippageFeePct;
     if (p.status === 'tp_hit') {
-      const okDyn = Math.abs(p.netPnlPct - (paper.config.takeProfitPct - dynFeePct)) <= 0.35;
-      const okCfg = Math.abs(p.netPnlPct - (paper.config.takeProfitPct - cfgFeePct)) <= 0.35;
-      const okLegacyZero = Math.abs(p.netPnlPct - paper.config.takeProfitPct) <= 0.35;
+      const okDyn = Math.abs(p.netPnlPct - (analyzedPaperConfig.takeProfitPct - dynFeePct)) <= 0.35;
+      const okCfg = Math.abs(p.netPnlPct - (analyzedPaperConfig.takeProfitPct - cfgFeePct)) <= 0.35;
+      const okLegacyZero = Math.abs(p.netPnlPct - analyzedPaperConfig.takeProfitPct) <= 0.35;
       return !okDyn && !okCfg && !okLegacyZero;
     }
     if (p.status === 'sl_hit') {
-      const okDyn = Math.abs(p.netPnlPct - (-paper.config.stopLossPct - dynFeePct)) <= 0.35;
-      const okCfg = Math.abs(p.netPnlPct - (-paper.config.stopLossPct - cfgFeePct)) <= 0.35;
-      const okLegacyZero = Math.abs(p.netPnlPct - -paper.config.stopLossPct) <= 0.35;
+      const okDyn = Math.abs(p.netPnlPct - (-analyzedPaperConfig.stopLossPct - dynFeePct)) <= 0.35;
+      const okCfg = Math.abs(p.netPnlPct - (-analyzedPaperConfig.stopLossPct - cfgFeePct)) <= 0.35;
+      const okLegacyZero = Math.abs(p.netPnlPct - -analyzedPaperConfig.stopLossPct) <= 0.35;
       return !okDyn && !okCfg && !okLegacyZero;
     }
     return false;
   });
   auditChecks.push({
     id: 'tp_sl_compliance',
-    label: 'Tuân thủ chốt lời / cắt lỗ (+TP / -SL)',
+    label: `Tuân thủ chốt lời / cắt lỗ (${isStandard ? 'Standard' : 'Sandbox'})`,
     status: deviatedTrades.length === 0 ? 'pass' : 'fail',
     detail:
       deviatedTrades.length === 0
-        ? `100% lệnh đã đóng chốt đúng ngưỡng (+${paper.config.takeProfitPct}% / -${paper.config.stopLossPct}%).`
+        ? `100% lệnh đã đóng chốt đúng ngưỡng (+${analyzedPaperConfig.takeProfitPct}% / -${analyzedPaperConfig.stopLossPct}%).`
         : `${deviatedTrades.length} lệnh lệch ngưỡng chốt: ${deviatedTrades.map((t) => `$${t.symbol}`).join(', ')}.`,
   });
 
@@ -202,17 +215,28 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
 
   // 5. 5-Gate Radar filter integrity
   const matchedTokens = tokens.filter((t) => t.gates.overallStatus === 'matched');
+  const gmgnRequired = hasGmgnApiKey();
+  const minSm = Math.max(0, criteria.minSmartMoney ?? 0);
+  const minGKol = Math.max(0, criteria.minGmgnKol ?? 0);
   const invalidMatched = matchedTokens.filter((t) => {
     const mc = t.liveMc ?? 0;
     const age = t.liveAgeMinutes ?? 0;
     const holders = t.holders ?? 0;
+    const sm = t.gmgnSmartDegenCount ?? null;
+    const gKol = t.gmgnRenownedCount ?? null;
     const g = t.gates;
+    const smInvalid =
+      minSm > 0 && ((gmgnRequired && sm === null) || (sm !== null && sm < minSm));
+    const gKolInvalid =
+      minGKol > 0 && ((gmgnRequired && gKol === null) || (gKol !== null && gKol < minGKol));
     return (
       mc < criteria.mcMin ||
       mc > criteria.mcMax ||
       age < criteria.ageMinMinutes ||
       age > criteria.ageMaxMinutes ||
       holders < criteria.minHolders ||
+      smInvalid ||
+      gKolInvalid ||
       g.mcPass !== true ||
       g.agePass !== true ||
       g.holdersPass !== true ||
@@ -342,12 +366,12 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
 
   const forensics = buildDeepForensics(
     positions,
-    paper.config.stopLossPct,
-    paper.config.takeProfitPct
+    analyzedPaperConfig.stopLossPct,
+    analyzedPaperConfig.takeProfitPct
   );
 
   // Quantitative Rule-Based Strategy Recommendations
-  const closedTrades = paper.stats.closedTrades;
+  const closedTrades = analyzedPaperStats.closedTrades;
   const targetMin = 30;
   const ready = closedTrades >= targetMin;
   const recommendations: ObserverRecommendation[] = [];
@@ -356,8 +380,8 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
     recommendations.push({
       id: 'sample_size',
       priority: 'info',
-      title: `Cần thêm ${targetMin - closedTrades} lệnh đã đóng để đủ mẫu thống kê tin cậy`,
-      evidence: `Hiện mới có ${closedTrades}/${targetMin} lệnh đã chốt. Các phân tích phân khúc bên dưới mang tính tham khảo sớm và sẽ tự sắc nét hơn khi đạt 30–50 lệnh.`,
+      title: `Cần thêm ${targetMin - closedTrades} lệnh đã đóng (${isStandard ? 'Standard' : 'Sandbox'}) để đủ mẫu thống kê tin cậy`,
+      evidence: `Hiện nguồn ${isStandard ? 'Standard Benchmark' : 'Sandbox'} có ${closedTrades}/${targetMin} lệnh đã chốt. Các phân tích phân khúc bên dưới sẽ tự sắc nét hơn khi đạt 30–50 lệnh.`,
     });
   }
 
@@ -396,11 +420,55 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
     }
   }
 
+  // Check GMGN KOL & Smart Money edge
+  const gmgnDim = cohorts.find((c) => c.key === 'gmgn');
+  if (gmgnDim) {
+    const highKol = gmgnDim.rows.find((r) => r.label === 'KOL GMGN ≥ 8');
+    const lowKol = gmgnDim.rows.find((r) => r.label === 'KOL GMGN < 8');
+    if (
+      highKol &&
+      lowKol &&
+      highKol.tpCount + highKol.slCount >= 3 &&
+      lowKol.tpCount + lowKol.slCount >= 3 &&
+      (highKol.winRatePct ?? 0) - (lowKol.winRatePct ?? 0) >= 15 &&
+      (criteria.minGmgnKol ?? 0) < 8
+    ) {
+      recommendations.push({
+        id: 'raise_min_gmgn_kol',
+        priority: 'high',
+        title: 'Nâng chốt chặn KOL GMGN tối thiểu lên 8',
+        evidence: `Nhóm KOL GMGN ≥ 8 đạt Win-Rate ${highKol.winRatePct}% (${highKol.tpCount} TP / ${highKol.slCount} SL · ${highKol.realizedPnlSol >= 0 ? '+' : ''}${highKol.realizedPnlSol.toFixed(3)} SOL), vượt xa nhóm < 8 (${lowKol.winRatePct ?? 0}% · ${lowKol.tpCount} TP / ${lowKol.slCount} SL).`,
+        actionLabel: 'Áp dụng KOL GMGN ≥ 8',
+        criteriaPatch: { minGmgnKol: 8 },
+      });
+    }
+
+    const highSm = gmgnDim.rows.find((r) => r.label === 'Smart Money ≥ 50');
+    const lowSm = gmgnDim.rows.find((r) => r.label === 'Smart Money < 50');
+    if (
+      highSm &&
+      lowSm &&
+      highSm.tpCount + highSm.slCount >= 3 &&
+      lowSm.tpCount + lowSm.slCount >= 3 &&
+      (highSm.winRatePct ?? 0) - (lowSm.winRatePct ?? 0) >= 12 &&
+      (criteria.minSmartMoney ?? 0) < 50
+    ) {
+      recommendations.push({
+        id: 'raise_min_smart_money',
+        priority: ready ? 'high' : 'medium',
+        title: 'Nâng chốt chặn Smart Money GMGN lên 50',
+        evidence: `Nhóm Smart Money ≥ 50 đạt Win-Rate ${highSm.winRatePct}% (${highSm.tpCount} TP / ${highSm.slCount} SL), tốt hơn nhóm < 50 (${lowSm.winRatePct ?? 0}% · ${lowSm.tpCount} TP / ${lowSm.slCount} SL).`,
+        actionLabel: 'Áp dụng Smart Money ≥ 50',
+        criteriaPatch: { minSmartMoney: 50 },
+      });
+    }
+  }
+
   // Check TP Sensitivity edge & MFE peak-before-SL leak
   const slTrades = positions.filter((p) => p.status === 'sl_hit');
-  const nearMissSl = slTrades.filter((p) => p.maxPeakPct >= paper.config.takeProfitPct * 0.5);
+  const nearMissSl = slTrades.filter((p) => p.maxPeakPct >= analyzedPaperConfig.takeProfitPct * 0.5);
   const currentTpRow = forensics.tpSensitivity.find(
-    (r) => Math.round(r.tpPct) === Math.round(paper.config.takeProfitPct)
+    (r) => Math.round(r.tpPct) === Math.round(analyzedPaperConfig.takeProfitPct)
   );
   const bestTpRow = [...forensics.tpSensitivity].sort((a, b) => b.estPnlSol - a.estPnlSol)[0];
 
@@ -408,26 +476,34 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
     closedTrades >= 20 &&
     bestTpRow &&
     currentTpRow &&
-    bestTpRow.tpPct < paper.config.takeProfitPct &&
+    bestTpRow.tpPct < analyzedPaperConfig.takeProfitPct &&
     bestTpRow.estPnlSol - currentTpRow.estPnlSol >= 0.15
   ) {
     recommendations.push({
       id: 'optimize_tp_sensitivity',
       priority: ready ? 'high' : 'medium',
-      title: `Hạ mục tiêu chốt lời (TP) từ +${paper.config.takeProfitPct}% xuống +${bestTpRow.tpPct}%`,
-      evidence: `Mô phỏng MFE trên ${closedTrades} lệnh cho thấy TP +${bestTpRow.tpPct}% đạt ${bestTpRow.estWinRatePct}% WR (${bestTpRow.estPnlSol > 0 ? '+' : ''}${bestTpRow.estPnlSol.toFixed(2)} SOL), tốt hơn mức hiện tại +${paper.config.takeProfitPct}% (${currentTpRow.estWinRatePct}% WR · ${currentTpRow.estPnlSol > 0 ? '+' : ''}${currentTpRow.estPnlSol.toFixed(2)} SOL).`,
-      actionLabel: `Đặt TP = +${bestTpRow.tpPct}%`,
-      paperConfigPatch: { takeProfitPct: bestTpRow.tpPct },
+      title: `Hạ mục tiêu chốt lời (TP) từ +${analyzedPaperConfig.takeProfitPct}% xuống +${bestTpRow.tpPct}%`,
+      evidence: `Mô phỏng MFE trên ${closedTrades} lệnh cho thấy TP +${bestTpRow.tpPct}% đạt ${bestTpRow.estWinRatePct}% WR (${bestTpRow.estPnlSol > 0 ? '+' : ''}${bestTpRow.estPnlSol.toFixed(2)} SOL), tốt hơn mức hiện tại +${analyzedPaperConfig.takeProfitPct}% (${currentTpRow.estWinRatePct}% WR · ${currentTpRow.estPnlSol > 0 ? '+' : ''}${currentTpRow.estPnlSol.toFixed(2)} SOL).${isStandard ? ' (Standard Benchmark giữ cố định TP20/SL10 để CAI học chuẩn; nếu muốn thử TP này, chỉnh ở Sandbox)' : ''}`,
+      ...(isStandard
+        ? {}
+        : {
+            actionLabel: `Đặt Sandbox TP = +${bestTpRow.tpPct}%`,
+            paperConfigPatch: { takeProfitPct: bestTpRow.tpPct },
+          }),
     });
   } else if (slTrades.length >= 2 && nearMissSl.length >= Math.ceil(slTrades.length * 0.5)) {
-    const suggestedTp = Math.max(10, Math.round(paper.config.takeProfitPct * 0.75));
+    const suggestedTp = Math.max(10, Math.round(analyzedPaperConfig.takeProfitPct * 0.75));
     recommendations.push({
       id: 'lower_tp_near_miss',
       priority: ready ? 'high' : 'medium',
-      title: `Cân nhắc hạ chốt lời (TP) từ +${paper.config.takeProfitPct}% xuống +${suggestedTp}%`,
-      evidence: `Có ${nearMissSl.length}/${slTrades.length} lệnh cắt lỗ từng kéo đỉnh lên từ +${(paper.config.takeProfitPct * 0.5).toFixed(0)}% trở lên trước khi quay đầu chạm SL.`,
-      actionLabel: `Thử TP = +${suggestedTp}%`,
-      paperConfigPatch: { takeProfitPct: suggestedTp },
+      title: `Cân nhắc hạ chốt lời (TP) từ +${analyzedPaperConfig.takeProfitPct}% xuống +${suggestedTp}%`,
+      evidence: `Có ${nearMissSl.length}/${slTrades.length} lệnh cắt lỗ từng kéo đỉnh lên từ +${(analyzedPaperConfig.takeProfitPct * 0.5).toFixed(0)}% trở lên trước khi quay đầu chạm SL.${isStandard ? ' (Standard Benchmark cố định TP20/SL10; thử nghiệm trên Sandbox)' : ''}`,
+      ...(isStandard
+        ? {}
+        : {
+            actionLabel: `Thử Sandbox TP = +${suggestedTp}%`,
+            paperConfigPatch: { takeProfitPct: suggestedTp },
+          }),
     });
   }
 
@@ -452,13 +528,13 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
   }
 
   // Check slippage realism
-  if (paper.config.slippageFeePct === 0 && closedTrades >= 3) {
+  if (!isStandard && analyzedPaperConfig.slippageFeePct === 0 && closedTrades >= 3) {
     recommendations.push({
       id: 'slippage_realism',
       priority: 'info',
       title: 'Bật giả lập phí & trượt giá 3% để sát thực tế on-chain',
       evidence:
-        'Hiện phí trượt giá đang để 0%. Khi đánh memecoin Solana thật, chi phí mua/bán + Priority Fee thường tiêu tốn khoảng 2%–4%/vòng.',
+        'Hiện phí trượt giá Sandbox đang để 0%. Khi đánh memecoin Solana thật, chi phí mua/bán + Priority Fee thường tiêu tốn khoảng 2%–4%/vòng.',
       actionLabel: 'Đặt phí giả lập = 3%',
       paperConfigPatch: { slippageFeePct: 3 },
     });
@@ -493,10 +569,22 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
     }
   }
 
+  const standardClosedCount =
+    input.standardSummary?.stats.closedTrades ??
+    (input.standardPositions?.filter((p) => p.status !== 'open').length ?? 0);
+  const sandboxClosedCount = paper.stats.closedTrades;
+
   return {
     generatedAt: new Date().toISOString(),
     uptimeSec: Math.round(uptimeSec),
     aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    analysisSource: scope,
+    analysisSourceLabel: isStandard
+      ? 'Standard Benchmark (TP20/SL10 · Dữ liệu chuẩn)'
+      : 'Sandbox (Kiểm thử tùy biến)',
+    analyzedPaperConfig,
+    standardClosedCount,
+    sandboxClosedCount,
     overallHealth,
     complianceScore,
     sampleReadiness: {
@@ -504,8 +592,8 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
       targetMin,
       ready,
       message: ready
-        ? `Đã đạt ${closedTrades} lệnh đã đóng — đủ độ tin cậy để tối ưu bộ lọc.`
-        : `Đang thu thập ${closedTrades}/${targetMin} lệnh đã đóng.`,
+        ? `Đã đạt ${closedTrades} lệnh đã đóng (${isStandard ? 'Standard' : 'Sandbox'}) — đủ độ tin cậy để tối ưu bộ lọc.`
+        : `Đang thu thập ${closedTrades}/${targetMin} lệnh đã đóng (${isStandard ? 'Standard' : 'Sandbox'}).`,
     },
     auditChecks,
     cohorts,
@@ -544,7 +632,24 @@ export async function analyzeObserverWithGemini(
       },
     });
 
+    const scope: 'standard' | 'sandbox' =
+      report.analysisSource ?? (input.analysisScope === 'sandbox' ? 'sandbox' : 'standard');
+    const isStandard = scope === 'standard';
+    const analyzedConfig = isStandard
+      ? (input.standardSummary?.config ?? input.paper.config)
+      : input.paper.config;
+    const analyzedStats = isStandard
+      ? (input.standardSummary?.stats ?? input.paper.stats)
+      : input.paper.stats;
+    const analyzedPositions = isStandard
+      ? (input.standardPositions ?? input.standardSummary?.recentPositions ?? [])
+      : input.paper.positions;
+
     const contextPayload = {
+      activeAnalysisSource: scope,
+      analysisSourceRule: isStandard
+        ? 'Các bảng cohorts, forensics và recentClosedTrades dưới đây lấy 100% từ Standard Benchmark (TP20/SL10 cố định), tách rời hoàn toàn khỏi Sandbox.'
+        : 'Các bảng cohorts, forensics và recentClosedTrades dưới đây lấy 100% từ Sandbox, tách rời hoàn toàn khỏi Standard Benchmark.',
       systemArchitectureBlueprint: {
         stack: 'SV2 Modular Express + WebSocket (/ws?since=) + React/Vite + Supabase Postgres (Dual-Strategy) + AI Studio Free (@google/genai)',
         storageMode: input.supabaseStatus?.storageMode ?? 'local_fallback',
@@ -557,6 +662,10 @@ export async function analyzeObserverWithGemini(
             stats: input.standardSummary.stats,
           }
         : undefined,
+      sandboxBenchmark: {
+        config: input.paper.config,
+        stats: input.paper.stats,
+      },
       livePipelineTelemetry: {
         tokenFunnel: report.architecture?.tokenFunnel,
         kolAndClusterGraph: report.architecture?.kolAndClusterGraph,
@@ -570,8 +679,8 @@ export async function analyzeObserverWithGemini(
         auditChecks: report.auditChecks,
       },
       criteria: input.criteria,
-      paperConfig: input.paper.config,
-      paperStats: input.paper.stats,
+      paperConfig: analyzedConfig,
+      paperStats: analyzedStats,
       sampleReadiness: report.sampleReadiness,
       forensics: report.forensics,
       cohorts: report.cohorts,
@@ -583,7 +692,7 @@ export async function analyzeObserverWithGemini(
             livePickedCount: input.cai.calls.length,
           }
         : undefined,
-      recentClosedTrades: input.paper.positions
+      recentClosedTrades: analyzedPositions
         .filter((p) => p.status !== 'open')
         .slice(0, 30)
         .map((p) => ({
@@ -604,11 +713,11 @@ export async function analyzeObserverWithGemini(
     };
 
     const promptText = question?.trim()
-      ? `Câu hỏi của người vận hành: "${question.trim()}"\n\nDữ liệu toàn bộ cấu trúc 6 tầng & định lượng SolPulse Radar:\n${JSON.stringify(contextPayload)}`
-      : `Hãy đọc sâu toàn bộ cấu trúc 6 tầng của SolPulse Radar và phân tích toàn diện: (1) Đánh giá đường ống dữ liệu từ Nguồn săn -> Anti-Bot/Union-Find -> Phễu 5 cổng Radar (chỉ rõ điểm nghẽn cổng nào rớt/pending nhiều nhất & độ phủ GMGN/FxTwitter), (2) Chẩn đoán gốc rễ lệnh cắt lỗ (slBreakdown) & độ nhạy TP/SL, (3) Đọc tổ hợp 2D thắng mạnh / bẫy thua, (4) Chỉ ra rủi ro kiến trúc/hạ tầng trong persistenceAndEnv, và (5) Đề xuất 2–3 nâng cấp hoặc chỉnh thông số cụ thể ngay trong giới hạn hệ thống.\n\nDữ liệu thực tế:\n${JSON.stringify(contextPayload)}`;
+      ? `Câu hỏi của người vận hành (nguồn đang phân tích: ${scope}): "${question.trim()}"\n\nDữ liệu toàn bộ cấu trúc 6 tầng & định lượng SolPulse Radar:\n${JSON.stringify(contextPayload)}`
+      : `Hãy đọc sâu toàn bộ cấu trúc 6 tầng của SolPulse Radar trên nguồn dữ liệu sạch "${scope}" và phân tích toàn diện: (1) Đánh giá đường ống dữ liệu từ Nguồn săn -> Anti-Bot/Union-Find -> Phễu 5 cổng Radar (chỉ rõ điểm nghẽn cổng nào rớt/pending nhiều nhất & độ phủ GMGN/FxTwitter), (2) Chẩn đoán gốc rễ lệnh cắt lỗ (slBreakdown) & độ nhạy TP/SL, (3) Đọc tổ hợp 2D thắng mạnh / bẫy thua, (4) Chỉ ra rủi ro kiến trúc/hạ tầng trong persistenceAndEnv, và (5) Đề xuất 2–3 nâng cấp hoặc chỉnh thông số cụ thể ngay trong giới hạn hệ thống.\n\nDữ liệu thực tế:\n${JSON.stringify(contextPayload)}`;
 
     const systemInstruction =
-      'Bạn là Kiến trúc sư trưởng & Quant Lead của SolPulse Radar V2 (SV2) trên Solana. Bạn nắm toàn bộ cấu trúc 6 tầng (server/ingest/pipeline.ts, server/hunter.ts, rollingIndex.ts, evaluator.ts, liveFetcher.ts, gmgn.ts, engine/strategyManager.ts, paperTrader.ts, caiEngine.ts, forensics.ts, db/repository.ts, observer.ts). Trả lời hoàn toàn bằng tiếng Việt, sắc bén, đối chiếu cả điểm nghẽn kiến trúc lẫn số liệu MFE/MAE & tổ hợp 2D. Tuyệt đối không bịa số liệu.';
+      'Bạn là Kiến trúc sư trưởng & Quant Lead của SolPulse Radar V2 (SV2) trên Solana. Bạn nắm toàn bộ cấu trúc 6 tầng (server/ingest/pipeline.ts, server/hunter.ts, rollingIndex.ts, evaluator.ts, liveFetcher.ts, gmgn.ts, engine/strategyManager.ts, paperTrader.ts, caiEngine.ts, forensics.ts, db/repository.ts, observer.ts). Trả lời hoàn toàn bằng tiếng Việt, sắc bén, đối chiếu cả điểm nghẽn kiến trúc lẫn số liệu MFE/MAE & tổ hợp 2D. Phân biệt rạch ròi Standard Benchmark và Sandbox theo activeAnalysisSource. Tuyệt đối không bịa số liệu.';
 
     const candidateModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
     let lastErrMessage = '';

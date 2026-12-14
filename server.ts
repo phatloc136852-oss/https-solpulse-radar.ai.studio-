@@ -466,11 +466,22 @@ async function bootHydrateState(): Promise<void> {
       const bundle = await hydrateBootStateFromDb();
       if (bundle) {
         if (bundle.criteria) {
-          criteria = { ...DEFAULT_FILTER_CRITERIA, ...bundle.criteria };
+          const rawCloudCriteria = bundle.criteria as Partial<FilterCriteria>;
+          criteria = { ...DEFAULT_FILTER_CRITERIA, ...rawCloudCriteria };
+          let upgradedCriteria = false;
           const cloudCutoffMs = Date.parse(bundle.caiMemory?.regimeCutoffIso || '') || 0;
           const cleanUpgradeFloorMs = Date.parse('2026-12-14T09:30:00.000Z');
           if (cloudCutoffMs < cleanUpgradeFloorMs && criteria.mcMin < 100_000) {
             criteria.mcMin = 100_000;
+            upgradedCriteria = true;
+          }
+          if (
+            typeof rawCloudCriteria.minSmartMoney !== 'number' ||
+            typeof rawCloudCriteria.minGmgnKol !== 'number'
+          ) {
+            upgradedCriteria = true;
+          }
+          if (upgradedCriteria) {
             void saveCriteriaToDb(criteria);
           }
         }
@@ -604,6 +615,14 @@ async function startServer() {
         typeof body.minHolders === 'number' && body.minHolders >= 0
           ? Math.floor(body.minHolders)
           : criteria.minHolders,
+      minSmartMoney:
+        typeof body.minSmartMoney === 'number' && body.minSmartMoney >= 0
+          ? Math.floor(body.minSmartMoney)
+          : criteria.minSmartMoney,
+      minGmgnKol:
+        typeof body.minGmgnKol === 'number' && body.minGmgnKol >= 0
+          ? Math.floor(body.minGmgnKol)
+          : criteria.minGmgnKol,
       minInteractions:
         typeof body.minInteractions === 'number' && body.minInteractions >= 0
           ? Math.floor(body.minInteractions)
@@ -1470,7 +1489,7 @@ async function startServer() {
     res.json({ ok: true, cai: caiEngine.getSnapshot() });
   });
 
-  const getObserverInput = () => ({
+  const getObserverInput = (scope: 'standard' | 'sandbox' = 'standard') => ({
     uptimeSec: process.uptime(),
     lastScanAt: pipeline.lastScanAt,
     lastHuntAt: pipeline.lastHuntAt,
@@ -1481,6 +1500,8 @@ async function startServer() {
     criteria,
     paper: strategyManager.getSandboxSnapshotWithBenchmark(),
     standardSummary: strategyManager.getStandardSummary(),
+    standardPositions: strategyManager.standardTrader.getPositions(),
+    analysisScope: scope,
     cai: caiEngine.getSnapshot(),
     supabaseStatus: getSupabaseStatus(),
     webhookConfigured: Boolean(webhookUrl || process.env.TELEGRAM_BOT_TOKEN?.trim()),
@@ -1493,7 +1514,7 @@ async function startServer() {
     retrainCaiFromStandardBenchmark();
     syncCaiAndBroadcast(false);
     const caiSnap = caiEngine.getSnapshot();
-    const obsReport = buildObserverReport(getObserverInput());
+    const obsReport = buildObserverReport(getObserverInput('standard'));
     const analysis = await analyzeCaiWithGemini(
       caiSnap,
       strategyManager.standardTrader.getPositions(),
@@ -1503,15 +1524,17 @@ async function startServer() {
     res.json({ cai: caiSnap, analysis });
   });
 
-  app.get('/api/observer', (_req, res) => {
+  app.get('/api/observer', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json(buildObserverReport(getObserverInput()));
+    const scope = req.query.scope === 'sandbox' ? 'sandbox' : 'standard';
+    res.json(buildObserverReport(getObserverInput(scope)));
   });
 
   app.post('/api/observer/analyze', async (req, res) => {
     const question =
       typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 500) : '';
-    const input = getObserverInput();
+    const scope = req.body?.scope === 'sandbox' ? 'sandbox' : 'standard';
+    const input = getObserverInput(scope);
     const report = buildObserverReport(input);
     const analysis = await analyzeObserverWithGemini(report, input, question);
     res.json({ report, analysis });

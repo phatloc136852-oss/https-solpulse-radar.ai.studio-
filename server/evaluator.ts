@@ -234,7 +234,8 @@ export function computeKolPerformance(
 export function evaluateTokenGates(
   token: MonitoredToken,
   kolMap: Map<string, KolProfile>,
-  criteria: FilterCriteria
+  criteria: FilterCriteria,
+  requireGmgnOnChain = false
 ): MonitoredToken {
   const failReasons: string[] = [];
 
@@ -244,7 +245,7 @@ export function evaluateTokenGates(
     liveAgeMinutes = Math.max(0, (Date.now() - token.pairCreatedAt) / 60_000);
   }
 
-  // Gate 1: Market Cap ($35K - $250K)
+  // Gate 1: Market Cap ($100K - $170K)
   let mcPass: boolean | null = null;
   if (token.liveMc !== null) {
     mcPass = token.liveMc >= criteria.mcMin && token.liveMc <= criteria.mcMax;
@@ -270,13 +271,36 @@ export function evaluateTokenGates(
     }
   }
 
-  // Gate 3: Holders >= 420
+  // Gate 3: Holders + GMGN Smart Money & KOL counts
   let holdersPass: boolean | null = null;
-  if (token.holders !== null) {
-    holdersPass = token.holders >= criteria.minHolders;
-    if (!holdersPass) {
-      failReasons.push(`Holders ${token.holders} < ${criteria.minHolders}`);
-    }
+  const minSm = Math.max(0, criteria.minSmartMoney ?? 0);
+  const minGKol = Math.max(0, criteria.minGmgnKol ?? 0);
+  const smCount = token.gmgnSmartDegenCount ?? null;
+  const gKolCount = token.gmgnRenownedCount ?? null;
+  const gate3Fails: string[] = [];
+
+  if (token.holders !== null && token.holders < criteria.minHolders) {
+    gate3Fails.push(`Holders ${token.holders} < ${criteria.minHolders}`);
+  }
+  if (minSm > 0 && smCount !== null && smCount < minSm) {
+    gate3Fails.push(`Smart Money ${smCount} < ${minSm}`);
+  }
+  if (minGKol > 0 && gKolCount !== null && gKolCount < minGKol) {
+    gate3Fails.push(`KOL GMGN ${gKolCount} < ${minGKol}`);
+  }
+
+  if (gate3Fails.length > 0) {
+    holdersPass = false;
+    failReasons.push(...gate3Fails);
+  } else if (token.holders === null) {
+    holdersPass = null;
+  } else if (
+    requireGmgnOnChain &&
+    ((minSm > 0 && smCount === null) || (minGKol > 0 && gKolCount === null))
+  ) {
+    holdersPass = null;
+  } else {
+    holdersPass = true;
   }
 
   // Gate 4: Non-Bot X Caller (and meets minFollowers if profile loaded)

@@ -169,7 +169,7 @@ export function RadarTable({
             {counts.matched}
           </p>
           <p className="mt-0.5 text-xs text-slate-500">
-            MC ${(criteria.mcMin / 1000).toFixed(0)}K–${(criteria.mcMax / 1000).toFixed(0)}K · Holders ≥ {criteria.minHolders}
+            MC ${(criteria.mcMin / 1000).toFixed(0)}K–${(criteria.mcMax / 1000).toFixed(0)}K · H ≥ {criteria.minHolders} · SM ≥ {criteria.minSmartMoney} · gKOL ≥ {criteria.minGmgnKol}
           </p>
         </div>
 

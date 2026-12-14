@@ -90,7 +90,9 @@ export function CriteriaBar({
               Tuổi {(criteria.ageMinMinutes / 60).toFixed(0)}h–{(criteria.ageMaxMinutes / 1440).toFixed(0)}d
             </span>
             <span className="text-slate-600" aria-hidden="true">·</span>
-            <span className="font-mono-tabular">Holders ≥ {criteria.minHolders}</span>
+            <span className="font-mono-tabular">
+              Holders ≥ {criteria.minHolders} · SM ≥ {criteria.minSmartMoney} · gKOL ≥ {criteria.minGmgnKol}
+            </span>
             <span className="text-slate-600" aria-hidden="true">·</span>
             <span className="font-mono-tabular">Tương tác X ≥ {criteria.minInteractions}</span>
             <span className="text-slate-600" aria-hidden="true">·</span>
@@ -185,6 +187,26 @@ export function CriteriaBar({
                 type="number"
                 value={draft.minHolders}
                 onChange={(e) => setDraft({ ...draft, minHolders: Math.max(0, Number(e.target.value)) })}
+                className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </label>
+
+            <label className="block">
+              <span className="block text-xs text-slate-400 mb-1">{t('criteria.min_smart_money')}</span>
+              <input
+                type="number"
+                value={draft.minSmartMoney}
+                onChange={(e) => setDraft({ ...draft, minSmartMoney: Math.max(0, Number(e.target.value)) })}
+                className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </label>
+
+            <label className="block">
+              <span className="block text-xs text-slate-400 mb-1">{t('criteria.min_gmgn_kol')}</span>
+              <input
+                type="number"
+                value={draft.minGmgnKol}
+                onChange={(e) => setDraft({ ...draft, minGmgnKol: Math.max(0, Number(e.target.value)) })}
                 className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </label>
