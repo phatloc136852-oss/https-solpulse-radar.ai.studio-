@@ -11,7 +11,7 @@ export interface FilterCriteria {
 }
 
 export const DEFAULT_FILTER_CRITERIA: FilterCriteria = {
-  mcMin: 70000,
+  mcMin: 100000,
   mcMax: 170000,
   ageMinMinutes: 360, // 6 hours
   ageMaxMinutes: 10080, // 7 days
@@ -62,7 +62,8 @@ export type HunterSourceKind =
   | 'gmgn_kol_feed'
   | 'gmgn_smart_rank'
   | 'telegram_channel'
-  | 'x_search_api';
+  | 'x_search_api'
+  | 'apify_x_sniper';
 
 export interface KolHunterSource {
   id: string;

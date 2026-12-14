@@ -61,7 +61,7 @@ function matchTokenSourceToHunterKind(
     return kind === 'dex_x_feed' || kind === 'dex_keyword_search' || kind === 'gecko_solana_feed';
   }
   if (source === 'hunter_tg') return kind === 'telegram_channel';
-  if (source === 'hunter_x') return kind === 'x_search_api';
+  if (source === 'hunter_x') return kind === 'x_search_api' || kind === 'apify_x_sniper';
   return false;
 }
 

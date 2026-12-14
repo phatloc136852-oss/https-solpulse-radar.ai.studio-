@@ -82,19 +82,21 @@ const SMOOTHING_ALPHA = 6;
 const RELIABILITY_K = 6;
 const TIME_DECAY_HALF_LIFE_DAYS = 10;
 const MIN_TIME_WEIGHT = 0.1;
-const LEGACY_REGIME_WEIGHT = 0.35;
+const LEGACY_REGIME_WEIGHT = 0.12;
 const OUT_OF_BAND_MC_WEIGHT = 0.5;
 const CAI_SELF_FEEDBACK_WEIGHT = 0.65;
 const NB_CORRELATION_DAMPING = 0.45;
 const SCORE_LOGIT_SCALE = 32;
 const MIN_TRAIN_TRADES = 3;
 const MIN_SHADOW_WARMUP_TRADES = 20;
+const MIN_LIVE_SCORE_FLOOR = 58;
+const CLEAN_REGIME_CUTOFF_ISO = '2026-12-14T09:30:00.000Z';
+const CLEAN_REGIME_CUTOFF_MS = Date.parse(CLEAN_REGIME_CUTOFF_ISO);
 const PRIOR_PSEUDO_COUNT = 6;
 const PRIOR_WIN_RATE = 0.35;
-const TP_REENTRY_COOLDOWN_MS = 60 * 60_000;
-const SL_REENTRY_COOLDOWN_MS = 6 * 60 * 60_000;
-const EARLY_UNLOCK_MIN_MS = 60 * 60_000;
-const MAX_SL_PER_24H = 2;
+const TP_REENTRY_COOLDOWN_MS = 2 * 60 * 60_000;
+const SL_REENTRY_COOLDOWN_MS = 24 * 60 * 60_000;
+const MAX_SL_PER_24H = 1;
 
 export interface PendingPreTradeApproval {
   token: MonitoredToken;
@@ -324,7 +326,7 @@ function extractFeatureVector(input: {
 }
 
 export class CaiLearningEngine {
-  private config: CaiConfig = { ...DEFAULT_CAI_CONFIG, minScore: 52 };
+  private config: CaiConfig = { ...DEFAULT_CAI_CONFIG, minScore: MIN_LIVE_SCORE_FLOOR };
   private calls: CaiCallEvent[] = [];
   private memory: CaiLongTermMemory = createDefaultMemory();
   private hasPersistedMemory = false;
@@ -367,6 +369,44 @@ export class CaiLearningEngine {
   constructor(persistPath: string) {
     this.persistPath = persistPath;
     this.loadFromDisk();
+    this.ensureCleanRegimeUpgrade();
+  }
+
+  private ensureCleanRegimeUpgrade(): void {
+    const currentCutoffMs = Date.parse(this.memory.regimeCutoffIso) || 0;
+    if (currentCutoffMs < CLEAN_REGIME_CUTOFF_MS) {
+      this.memory.regimeCutoffIso = CLEAN_REGIME_CUTOFF_ISO;
+      if (this.config.autoCalibrateOnRetrain !== false && this.config.minScore < MIN_LIVE_SCORE_FLOOR) {
+        this.config.minScore = MIN_LIVE_SCORE_FLOOR;
+      }
+      if (this.memory.lastAutoCalibratedMinScore !== null && this.memory.lastAutoCalibratedMinScore < MIN_LIVE_SCORE_FLOOR) {
+        this.memory.lastAutoCalibratedMinScore = MIN_LIVE_SCORE_FLOOR;
+      }
+      const upgradeLessonId = 'lesson-v2-clean-regime-20261214';
+      if (!this.memory.aiLessons.some((l) => l.id === upgradeLessonId)) {
+        const defaultBlocked = [
+          'gkol_lt_8__mc_60_100',
+          'gkol_lt_8__x_le_250',
+          'mc_60_100__sm_lt_50',
+          'gkol_lt_8__sm_lt_50',
+        ];
+        this.memory.aiBlockedCombos = Array.from(
+          new Set([...defaultBlocked, ...this.memory.aiBlockedCombos])
+        ).slice(0, 10);
+        this.memory.aiLessons = [
+          {
+            id: upgradeLessonId,
+            createdAt: CLEAN_REGIME_CUTOFF_ISO,
+            modelVersion: this.memory.modelVersion,
+            summary:
+              'Bài học sau 69 ca: Repeat sau SL thua 16% WR (-1.87 SOL), MC <$100K + KOL GMGN <8 thua 5% WR. Khóa sàn 58đ, chặn repeat 24h, siết MC >=$100K.',
+            adjustmentNote: `Sàn ${MIN_LIVE_SCORE_FLOOR}đ · Khóa repeat 24h · MC ≥$100K · Cutoff sạch mới`,
+          },
+          ...this.memory.aiLessons,
+        ].slice(0, 12);
+      }
+      this.saveToDisk();
+    }
   }
 
   private sanitizeMemory(input: Partial<CaiLongTermMemory>, base: CaiLongTermMemory): CaiLongTermMemory {
@@ -629,7 +669,7 @@ export class CaiLearningEngine {
 
   private checkCallReentry(
     tok: MonitoredToken,
-    evalScore: number,
+    _evalScore: number,
     nowMs: number
   ): { allowed: boolean; earlyUnlocked: boolean } {
     if (this.calls.some((c) => c.mint === tok.mint && c.outcomeStatus === 'open')) {
@@ -677,22 +717,11 @@ export class CaiLearningEngine {
       };
     }
 
-    if (elapsedMs >= SL_REENTRY_COOLDOWN_MS) {
-      return { allowed: true, earlyUnlocked: false };
-    }
-
-    if (elapsedMs >= EARLY_UNLOCK_MIN_MS) {
-      const highThreshold = Math.min(85, this.config.minScore + 6);
-      const momentumOk = (tok.priceChange5m ?? 0) > 0;
-      const hasFreshSignal =
-        tok.calls.some((c) => (Date.parse(c.calledAt) || 0) > closedAtMs) ||
-        (tok.priceChange5m ?? 0) >= 2;
-      if (evalScore >= highThreshold && momentumOk && hasFreshSignal) {
-        return { allowed: true, earlyUnlocked: true };
-      }
-    }
-
-    return { allowed: false, earlyUnlocked: false };
+    // Strict 24h lock after SL (early SL unlock disabled after 25 repeat trades lost 1.872 SOL at 16% WR)
+    return {
+      allowed: elapsedMs >= SL_REENTRY_COOLDOWN_MS,
+      earlyUnlocked: false,
+    };
   }
 
   private computeAutoCalibratedMinScore(positions: PaperTradePosition[]): number | null {
@@ -702,7 +731,7 @@ export class CaiLearningEngine {
     const nowMs = Date.now();
     const minSample = Math.max(4, Math.floor(decided.length * 0.12));
     const cutoffMs = Date.parse(this.memory.regimeCutoffIso) || nowMs;
-    const candidates = [48, 50, 52, 54, 56, 58, 60, 62, 64, 66];
+    const candidates = [58, 60, 62, 64, 66, 68];
 
     // Precompute LOO scores for every decided trade once
     const sortedChrono = [...decided].sort(
@@ -838,15 +867,26 @@ export class CaiLearningEngine {
         ? options.bumpVersion
         : decided.length !== prevTradesCount || this.memory.modelVersion === 0;
 
+    const cutoffMs = Date.parse(this.memory.regimeCutoffIso) || nowMs;
+    const postCutoffDecided = decided.filter(
+      (p) => (Date.parse(p.closedAt || p.openedAt) || 0) >= cutoffMs
+    );
+    const postCutoffTp = postCutoffDecided.filter((p) => p.status === 'tp_hit').length;
+
     this.memory.trainedTradesCount = decided.length;
-    this.baselineWinRate = decided.length > 0 ? tpTotal / decided.length : 0.35;
+    this.baselineWinRate =
+      postCutoffDecided.length >= 10
+        ? postCutoffTp / postCutoffDecided.length
+        : decided.length > 0
+          ? clampProb(((tpTotal / decided.length) + PRIOR_WIN_RATE) / 2)
+          : 0.35;
     if (shouldBump) {
       this.memory.modelVersion += 1;
     }
     this.memory.trainedAt = nowIso;
     this.memory.lastBreakEvenWinPct = Math.round(this.getBreakEvenWinProb() * 100);
     if (decided.length < MIN_SHADOW_WARMUP_TRADES && this.config.autoCalibrateOnRetrain !== false) {
-      this.config.minScore = Math.min(this.config.minScore, 50);
+      this.config.minScore = Math.max(MIN_LIVE_SCORE_FLOOR, Math.min(this.config.minScore, MIN_LIVE_SCORE_FLOOR));
     }
 
     const nextDimStats = new Map<string, Map<string, BucketStats>>();
@@ -868,7 +908,6 @@ export class CaiLearningEngine {
       (a, b) => (Date.parse(a.openedAt) || 0) - (Date.parse(b.openedAt) || 0)
     );
     const mintSeenCount = new Map<string, number>();
-    const cutoffMs = Date.parse(this.memory.regimeCutoffIso) || nowMs;
 
     for (const pos of sortedChrono) {
       const occ = mintSeenCount.get(pos.mint) ?? 0;
@@ -1107,15 +1146,20 @@ export class CaiLearningEngine {
       .slice(0, 6);
     this.learnedPatterns = [...winDrivers, ...lossTraps];
 
-    // Auto-calibrate minScore from LOO backtest when enabled
+    // Auto-calibrate minScore from LOO backtest when enabled (never drop below MIN_LIVE_SCORE_FLOOR)
     if (!options?.skipAutoCalibrate) {
       const calibrated = this.computeAutoCalibratedMinScore(positions);
       if (calibrated !== null) {
-        this.memory.lastAutoCalibratedMinScore = calibrated;
+        const floored = Math.max(MIN_LIVE_SCORE_FLOOR, calibrated);
+        this.memory.lastAutoCalibratedMinScore = floored;
         if (this.config.autoCalibrateOnRetrain !== false) {
-          this.config.minScore = calibrated;
+          this.config.minScore = Math.max(MIN_LIVE_SCORE_FLOOR, floored);
         }
+      } else if (this.config.autoCalibrateOnRetrain !== false && this.config.minScore < MIN_LIVE_SCORE_FLOOR) {
+        this.config.minScore = MIN_LIVE_SCORE_FLOOR;
       }
+    } else if (this.config.autoCalibrateOnRetrain !== false && this.config.minScore < MIN_LIVE_SCORE_FLOOR) {
+      this.config.minScore = MIN_LIVE_SCORE_FLOOR;
     }
 
     this.recomputeBacktest(positions, slTotal, tpTotal);
@@ -1185,10 +1229,13 @@ export class CaiLearningEngine {
       typeof patch.recommendedMinScore === 'number' &&
       Number.isFinite(patch.recommendedMinScore)
     ) {
-      const gemScore = Math.min(72, Math.max(48, Math.round(patch.recommendedMinScore)));
-      const looScore = this.memory.lastAutoCalibratedMinScore ?? this.config.minScore;
-      const blended = Math.round((looScore * 2 + gemScore) / 3);
-      this.config.minScore = Math.min(75, Math.max(46, blended));
+      const gemScore = Math.min(72, Math.max(MIN_LIVE_SCORE_FLOOR, Math.round(patch.recommendedMinScore)));
+      const looScore = Math.max(
+        MIN_LIVE_SCORE_FLOOR,
+        this.memory.lastAutoCalibratedMinScore ?? this.config.minScore
+      );
+      const blended = Math.round((looScore + gemScore * 2) / 3);
+      this.config.minScore = Math.min(75, Math.max(MIN_LIVE_SCORE_FLOOR, blended));
       this.memory.lastAutoCalibratedMinScore = this.config.minScore;
       appliedNotes.push(`Ngưỡng ${this.config.minScore}đ`);
       this.recomputeBacktest(positions);
@@ -1380,10 +1427,15 @@ export class CaiLearningEngine {
       });
     }
 
-    // Apply explicit Gemini AI trap combo penalty from long-term memory
+    // Apply explicit Gemini AI trap combo penalty from long-term memory + structural toxic trap guard
     const blockedMatch = matchedCombos.find((c) => this.memory.aiBlockedCombos.includes(c.key));
+    const isLowMcLowKolTrap =
+      fv.mcBucket === 'MC < $60K' ||
+      (fv.mcBucket === 'MC $60K–$100K' &&
+        (fv.gmgnKolBucket === 'KOL GMGN < 3' || fv.gmgnKolBucket === 'KOL GMGN 3–7'));
+
     if (blockedMatch) {
-      const trapPenalty = -0.35;
+      const trapPenalty = -0.55;
       rawLogitSum += trapPenalty;
       factors.push({
         feature: 'Cảnh báo não AI',
@@ -1408,10 +1460,16 @@ export class CaiLearningEngine {
           ? Math.min(3, Math.round((breakEvenProb - estWinProb) * 10))
           : Math.min(8, Math.round((breakEvenProb - estWinProb) * 28))
         : 0;
-    const score = Math.max(
+    let score = Math.max(
       0,
       Math.min(100, Math.round(50 + dampedLogitShift * SCORE_LOGIT_SCALE - bePenalty))
     );
+    if (
+      (blockedMatch && blockedMatch.winRatePct <= 20 && blockedMatch.tp + blockedMatch.sl >= 6) ||
+      isLowMcLowKolTrap
+    ) {
+      score = Math.min(score, MIN_LIVE_SCORE_FLOOR - 3);
+    }
 
     const sortedPos = [...factors]
       .filter((f) => f.impact >= 0.8)
@@ -1947,17 +2005,14 @@ export class CaiLearningEngine {
         .sort((a, b) => (Date.parse(b.decidedAt) || 0) - (Date.parse(a.decidedAt) || 0))
         .slice(0, 15);
 
+      const cloudCutoffMs = Date.parse(sanitizedCloudMem.regimeCutoffIso) || 0;
+      const localCutoffMs = Date.parse(this.memory.regimeCutoffIso) || 0;
+      const newestCutoffMs = Math.max(cloudCutoffMs, localCutoffMs, CLEAN_REGIME_CUTOFF_MS);
       const useCloudWeights = cloudVer > localVer || cloudAiTs > localAiTs;
       this.memory = {
         ...(useCloudWeights ? sanitizedCloudMem : this.memory),
         modelVersion: Math.max(localVer, cloudVer),
-        regimeCutoffIso:
-          (Date.parse(sanitizedCloudMem.regimeCutoffIso) || 0) > 0 &&
-          ((Date.parse(sanitizedCloudMem.regimeCutoffIso) || 0) <
-            (Date.parse(this.memory.regimeCutoffIso) || Infinity) ||
-            !this.hasPersistedMemory)
-            ? sanitizedCloudMem.regimeCutoffIso
-            : this.memory.regimeCutoffIso,
+        regimeCutoffIso: new Date(newestCutoffMs).toISOString(),
         aiLessons: mergedLessons,
         aiBlockedCombos: Array.from(
           new Set([...this.memory.aiBlockedCombos, ...sanitizedCloudMem.aiBlockedCombos])
@@ -1983,6 +2038,7 @@ export class CaiLearningEngine {
         },
       };
       this.hasPersistedMemory = true;
+      this.ensureCleanRegimeUpgrade();
     }
 
     const byId = new Map<string, CaiCallEvent>();

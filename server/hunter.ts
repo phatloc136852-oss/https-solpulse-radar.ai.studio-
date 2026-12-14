@@ -16,25 +16,27 @@ import {
 } from './monid.ts';
 
 let monidQueryCursor = 0;
+let monidSniperCursor = 0;
 const MONID_SNIPER_COOLDOWN_MS = 12 * 60_000;
 const monidSnipedAtMs = new Map<string, number>();
 
 const REQUEST_TIMEOUT_MS = 8000;
 const APIFY_TIMEOUT_MS = 45000;
 const APIFY_MIN_INTERVAL_MS = Math.max(
-  5 * 60_000,
-  (Number(process.env.APIFY_INTERVAL_MINUTES) || 30) * 60_000
+  10 * 60_000,
+  (Number(process.env.APIFY_INTERVAL_MINUTES) || 18) * 60_000
 );
 const APIFY_MAX_ITEMS = Math.min(
-  50,
-  Math.max(5, Number(process.env.APIFY_MAX_ITEMS) || 18)
+  25,
+  Math.max(5, Number(process.env.APIFY_MAX_ITEMS) || 10)
 );
 const APIFY_DAILY_TWEET_BUDGET = Math.max(
-  100,
-  Number(process.env.APIFY_DAILY_TWEET_BUDGET) || 950
+  50,
+  Number(process.env.APIFY_DAILY_TWEET_BUDGET) || 280
 );
 const APIFY_MANUAL_GUARD_MS = 90_000;
-const APIFY_SNIPER_COOLDOWN_MS = 6 * 60 * 60_000;
+const APIFY_SNIPER_HIT_COOLDOWN_MS = 24 * 60 * 60_000;
+const APIFY_SNIPER_FAIL_COOLDOWN_MS = 90 * 60_000;
 const APIFY_BUDGET_PATH = path.resolve(process.cwd(), '.data', 'apify_budget.json');
 
 interface ApifyBudgetState {
@@ -42,7 +44,7 @@ interface ApifyBudgetState {
   tweetsUsed: number;
   lastRunMs: number;
   queryCursor: number;
-  snipedMints: Record<string, number>;
+  snipedMints: Record<string, number>; // Stores eligibleUntilMs (or legacy timestamp)
 }
 
 export interface Gate5SniperTarget {
@@ -58,9 +60,13 @@ function getUtcDayKey(): string {
 function pruneSnipedMints(raw: Record<string, number> | undefined, nowMs: number): Record<string, number> {
   const out: Record<string, number> = {};
   if (!raw || typeof raw !== 'object') return out;
-  for (const [mint, ts] of Object.entries(raw)) {
-    if (typeof ts === 'number' && nowMs - ts < APIFY_SNIPER_COOLDOWN_MS) {
-      out[mint] = ts;
+  const maxFutureMs = nowMs + 48 * 60 * 60_000;
+  for (const [mint, val] of Object.entries(raw)) {
+    if (typeof val !== 'number' || !Number.isFinite(val)) continue;
+    // Legacy entries stored attempt timestamp; new entries store unlock timestamp
+    const unlockAtMs = val <= nowMs ? val + APIFY_SNIPER_FAIL_COOLDOWN_MS : val;
+    if (unlockAtMs > nowMs && unlockAtMs <= maxFutureMs) {
+      out[mint] = unlockAtMs;
     }
   }
   return out;
@@ -102,13 +108,36 @@ function saveApifyBudgetState(state: ApifyBudgetState): void {
 
 let apifyBudgetState: ApifyBudgetState = loadApifyBudgetState();
 
-export function hasXSearchKey(): boolean {
+export function hasMonidSearchKey(): boolean {
   return Boolean(
     hasMonidApiKey() ||
-      process.env.APIFY_API_TOKEN?.trim() ||
       process.env.TWITTERAPI_IO_KEY?.trim() ||
       process.env.X_BEARER_TOKEN?.trim()
   );
+}
+
+export function hasApifyKey(): boolean {
+  return Boolean(process.env.APIFY_API_TOKEN?.trim());
+}
+
+export function hasXSearchKey(): boolean {
+  return Boolean(hasMonidSearchKey() || hasApifyKey());
+}
+
+export function getApifyTelemetryTarget(): string {
+  const nowMs = Date.now();
+  const today = getUtcDayKey();
+  const used = apifyBudgetState.dayKey === today ? apifyBudgetState.tweetsUsed : 0;
+  const elapsedMs = apifyBudgetState.lastRunMs > 0 ? nowMs - apifyBudgetState.lastRunMs : APIFY_MIN_INTERVAL_MS;
+  const waitMin = Math.max(0, Math.ceil((APIFY_MIN_INTERVAL_MS - elapsedMs) / 60_000));
+  const quotaStatus =
+    used >= APIFY_DAILY_TWEET_BUDGET
+      ? 'Đủ hạn mức ngày'
+      : waitMin > 0
+        ? `Chờ ${waitMin}p`
+        : 'Sẵn sàng bắn Gate 5';
+  const intervalMin = Math.round(APIFY_MIN_INTERVAL_MS / 60_000);
+  return `Gate 5 On-Demand · ${used}/${APIFY_DAILY_TWEET_BUDGET} tweets · ${APIFY_MAX_ITEMS} items/${intervalMin}p · ${quotaStatus}`;
 }
 
 const RESERVED_X_HANDLES = new Set([
@@ -152,7 +181,8 @@ export interface HuntedSignalCandidate {
 }
 
 export function getDefaultHunterSources(): KolHunterSource[] {
-  const hasXKey = hasXSearchKey();
+  const hasMonidOrX = hasMonidSearchKey();
+  const hasApify = hasApifyKey();
   const hasGmgn = hasGmgnApiKey();
   const gmgnMissingMsg =
     'Chưa có GMGN_API_KEY trong file .env (thư mục gốc) hoặc biến môi trường server';
@@ -226,15 +256,30 @@ export function getDefaultHunterSources(): KolHunterSource[] {
     {
       id: 'builtin-x-search-api',
       kind: 'x_search_api',
-      label: 'X Search API (Monid Free X / Apify)',
+      label: 'Monid Free X Search (Quét & Snipe nhẹ)',
       target: '("pump" OR "dexscreener.com/solana")',
       builtIn: true,
-      enabled: hasXKey,
-      status: hasXKey ? 'active' : 'needs_key',
+      enabled: hasMonidOrX,
+      status: hasMonidOrX ? 'active' : 'needs_key',
       lastRunAt: null,
-      lastError: hasXKey
+      lastError: hasMonidOrX
         ? null
-        : 'Chưa cấu hình MONID_API_KEY hoặc APIFY_API_TOKEN trong .env trên server',
+        : 'Chưa cấu hình MONID_API_KEY, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trên server',
+      discoveredKolsCount: 0,
+      discoveredCasCount: 0,
+    },
+    {
+      id: 'builtin-apify-x',
+      kind: 'apify_x_sniper',
+      label: 'Apify Free Sniper (Chuyên Gate 5)',
+      target: getApifyTelemetryTarget(),
+      builtIn: true,
+      enabled: hasApify,
+      status: hasApify ? 'active' : 'needs_key',
+      lastRunAt: null,
+      lastError: hasApify
+        ? null
+        : 'Chưa cấu hình APIFY_API_TOKEN trong .env trên server',
       discoveredKolsCount: 0,
       discoveredCasCount: 0,
     },
@@ -249,12 +294,15 @@ export function loadHunterSources(persistPath: string): KolHunterSource[] {
     const parsed = JSON.parse(raw) as KolHunterSource[];
     if (!Array.isArray(parsed) || parsed.length === 0) return defaults;
 
-    const hasXKey = hasXSearchKey();
+    const hasMonidOrX = hasMonidSearchKey();
+    const hasApify = hasApifyKey();
     const hasGmgn = hasGmgnApiKey();
     const gmgnMissingMsg =
       'Chưa có GMGN_API_KEY trong file .env (thư mục gốc) hoặc biến môi trường server';
-    const xMissingMsg =
-      'Chưa cấu hình MONID_API_KEY, APIFY_API_TOKEN hoặc TWITTERAPI_IO_KEY trên server';
+    const monidMissingMsg =
+      'Chưa cấu hình MONID_API_KEY, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trên server';
+    const apifyMissingMsg =
+      'Chưa cấu hình APIFY_API_TOKEN trong .env trên server';
 
     const byId = new Map<string, KolHunterSource>();
     for (const d of defaults) byId.set(d.id, d);
@@ -281,17 +329,33 @@ export function loadHunterSources(persistPath: string): KolHunterSource[] {
         });
       } else if (item.id === 'builtin-x-search-api') {
         const shouldAutoEnable =
-          hasXKey && (item.status === 'needs_key' ? true : item.enabled);
+          hasMonidOrX && (item.status === 'needs_key' ? true : item.enabled);
         byId.set(item.id, {
           ...item,
-          label: 'X Search API (Monid Free X / Apify)',
+          label: 'Monid Free X Search (Quét & Snipe nhẹ)',
           enabled: shouldAutoEnable,
-          status: hasXKey ? (shouldAutoEnable ? 'active' : 'idle') : 'needs_key',
-          lastError: hasXKey
+          status: hasMonidOrX ? (shouldAutoEnable ? 'active' : 'idle') : 'needs_key',
+          lastError: hasMonidOrX
             ? item.status === 'needs_key'
               ? null
               : item.lastError
-            : xMissingMsg,
+            : monidMissingMsg,
+        });
+      } else if (item.id === 'builtin-apify-x') {
+        const shouldAutoEnable =
+          hasApify && (item.status === 'needs_key' ? true : item.enabled);
+        byId.set(item.id, {
+          ...item,
+          kind: 'apify_x_sniper',
+          label: 'Apify Free Sniper (Chuyên Gate 5)',
+          target: getApifyTelemetryTarget(),
+          enabled: shouldAutoEnable,
+          status: hasApify ? (shouldAutoEnable ? 'active' : 'idle') : 'needs_key',
+          lastError: hasApify
+            ? item.status === 'needs_key'
+              ? null
+              : item.lastError
+            : apifyMissingMsg,
         });
       } else {
         byId.set(item.id, item);
@@ -1155,7 +1219,7 @@ async function extractSolanaMintsWithLinkResolution(texts: string[]): Promise<st
   const combinedInitial = texts.filter(Boolean).join(' ');
   const tcoLinks = Array.from(
     new Set(combinedInitial.match(/https?:\/\/t\.co\/[A-Za-z0-9]+/gi) ?? [])
-  ).slice(0, 8);
+  ).slice(0, 12);
 
   const expandedUrls =
     tcoLinks.length > 0 ? await Promise.all(tcoLinks.map((u) => expandTcoUrl(u))) : [];
@@ -1182,6 +1246,40 @@ async function extractSolanaMintsWithLinkResolution(texts: string[]): Promise<st
   return Array.from(found);
 }
 
+function matchTweetToSniperTargets(
+  combinedText: string,
+  handle: string,
+  targets: Gate5SniperTarget[],
+  isRecentTweet: boolean
+): string[] {
+  if (!isRecentTweet || targets.length === 0) return [];
+  const out: string[] = [];
+  const lowerHandle = handle.toLowerCase();
+  const hasSolContext = /\b(?:solana|sol|pump\.fun|dexscreener|gmgn)\b/i.test(combinedText);
+
+  for (const target of targets) {
+    const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '');
+    if (cleanSym.length < 2) continue;
+    const escaped = cleanSym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const handleMatches = target.handles.some((h) => h.toLowerCase() === lowerHandle);
+    if (handleMatches) {
+      const symRegex = new RegExp(`(?:\\$|\\b)${escaped}\\b`, 'i');
+      if (symRegex.test(combinedText)) {
+        out.push(target.mint);
+      }
+      continue;
+    }
+    // Require explicit $TICKER + Solana context + length >= 4 when handle isn't pre-matched to avoid ticker collisions
+    if (cleanSym.length >= 4 && hasSolContext) {
+      const cashtagRegex = new RegExp(`\\$${escaped}\\b`, 'i');
+      if (cashtagRegex.test(combinedText)) {
+        out.push(target.mint);
+      }
+    }
+  }
+  return out;
+}
+
 function pickMonidSearchPlan(
   rawQuery: string,
   sniperTargets: Gate5SniperTarget[],
@@ -1191,7 +1289,20 @@ function pickMonidSearchPlan(
     (t) => nowMs - (monidSnipedAtMs.get(t.mint) ?? 0) >= MONID_SNIPER_COOLDOWN_MS
   );
   if (eligibleSniper.length > 0) {
-    const target = eligibleSniper[0];
+    const idx = monidSniperCursor % eligibleSniper.length;
+    const modeCursor = Math.floor(monidSniperCursor / eligibleSniper.length);
+    monidSniperCursor = (monidSniperCursor + 1) % 1000;
+
+    const target = eligibleSniper[idx];
+    const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
+    const primaryHandle = target.handles.find((h) => /^[A-Za-z0-9_]{1,30}$/.test(h));
+    // Alternate between exact CA and handle + $SYMBOL so Google-backed X Search catches symbol-only KOL tweets
+    if (primaryHandle && cleanSym.length >= 2 && modeCursor % 2 === 1) {
+      return { query: `${primaryHandle} ${cleanSym}`, sniperTarget: target };
+    }
+    if (cleanSym.length >= 3 && modeCursor % 3 === 2) {
+      return { query: `$${cleanSym} solana`, sniperTarget: target };
+    }
     return { query: target.mint, sniperTarget: target };
   }
 
@@ -1224,6 +1335,255 @@ function pickMonidSearchPlan(
   return { query: chosen, sniperTarget: null };
 }
 
+export async function runApifySniperSource(
+  sourceId: string,
+  force = false,
+  sniperTargets: Gate5SniperTarget[] = []
+): Promise<{
+  candidates: HuntedSignalCandidate[];
+  error: string | null;
+  needsKey?: boolean;
+  skipped?: boolean;
+}> {
+  const apifyToken = process.env.APIFY_API_TOKEN?.trim();
+  if (!apifyToken) {
+    return {
+      candidates: [],
+      needsKey: true,
+      error: 'Chưa cấu hình APIFY_API_TOKEN trong .env trên server',
+    };
+  }
+
+  const nowMs = Date.now();
+  const today = getUtcDayKey();
+  if (apifyBudgetState.dayKey !== today) {
+    apifyBudgetState = {
+      dayKey: today,
+      tweetsUsed: 0,
+      lastRunMs: apifyBudgetState.lastRunMs,
+      queryCursor: apifyBudgetState.queryCursor,
+      snipedMints: pruneSnipedMints(apifyBudgetState.snipedMints, nowMs),
+    };
+    saveApifyBudgetState(apifyBudgetState);
+  }
+
+  const elapsedMs = nowMs - apifyBudgetState.lastRunMs;
+  if (!force && apifyBudgetState.lastRunMs > 0 && elapsedMs < APIFY_MIN_INTERVAL_MS) {
+    return { candidates: [], error: null, skipped: true };
+  }
+  if (force && apifyBudgetState.lastRunMs > 0 && elapsedMs < APIFY_MANUAL_GUARD_MS) {
+    return { candidates: [], error: null, skipped: true };
+  }
+  if (!force && apifyBudgetState.tweetsUsed >= APIFY_DAILY_TWEET_BUDGET) {
+    return { candidates: [], error: null, skipped: true };
+  }
+
+  const eligibleSniper = sniperTargets.filter((t) => {
+    const unlockAt = apifyBudgetState.snipedMints[t.mint] || 0;
+    return nowMs >= unlockAt;
+  });
+
+  // Pure On-Demand Gate 5 Sniper: do NOT burn free credits on generic queries when 0 tokens need Gate 5
+  const sniperBatch =
+    eligibleSniper.length > 0 ? eligibleSniper.slice(0, 2) : force ? sniperTargets.slice(0, 2) : [];
+  if (sniperBatch.length === 0) {
+    return { candidates: [], error: null, skipped: true };
+  }
+
+  const sniperTerms: string[] = [];
+  for (const target of sniperBatch) {
+    sniperTerms.push(target.mint);
+    const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
+    const primaryHandle = target.handles.find((h) => /^[A-Za-z0-9_]{1,30}$/.test(h));
+    if (primaryHandle && cleanSym.length >= 2) {
+      sniperTerms.push(`(from:${primaryHandle} (${cleanSym} OR solana OR pump))`);
+    } else if (cleanSym.length >= 3) {
+      sniperTerms.push(`($${cleanSym} (solana OR pump.fun OR dexscreener))`);
+    }
+    // Tentatively mark short fail cooldown (90m); promoted to 24h below if tweets are found
+    apifyBudgetState.snipedMints[target.mint] = nowMs + APIFY_SNIPER_FAIL_COOLDOWN_MS;
+  }
+
+  const joined = sniperTerms.join(' OR ');
+  const chosenQuery =
+    joined.length <= 420
+      ? `(${joined}) -filter:retweets`
+      : `(${sniperBatch.map((t) => t.mint).join(' OR ')}) -filter:retweets`;
+
+  apifyBudgetState.lastRunMs = nowMs;
+  apifyBudgetState.queryCursor = (apifyBudgetState.queryCursor + 1) % 1000;
+  saveApifyBudgetState(apifyBudgetState);
+
+  const rawActorId =
+    process.env.APIFY_TWITTER_ACTOR_ID?.trim() ||
+    'kaitoeasyapi~twitter-x-data-tweet-scraper-pay-per-result-cheapest';
+  const actorId = rawActorId.replace(/\//g, '~');
+  const url = `https://api.apify.com/v2/actors/${encodeURIComponent(actorId)}/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}`;
+
+  const requestBody = actorId.includes('apidojo')
+    ? {
+        searchTerms: [chosenQuery],
+        sort: 'Latest',
+        maxItems: APIFY_MAX_ITEMS,
+      }
+    : {
+        searchTerms: [chosenQuery],
+        queryType: 'Latest',
+        maxItems: APIFY_MAX_ITEMS,
+      };
+
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(requestBody),
+    },
+    APIFY_TIMEOUT_MS
+  );
+
+  if (res && res.ok) {
+    let items: ApifyTweetItem[] = [];
+    try {
+      const parsed = (await res.json()) as unknown;
+      if (Array.isArray(parsed)) {
+        items = parsed as ApifyTweetItem[];
+      }
+    } catch {
+      items = [];
+    }
+
+    let demoFlag = false;
+    let itemErrorMsg: string | null = null;
+    let validTweetCount = 0;
+    const candidates: HuntedSignalCandidate[] = [];
+    const seenKeys = new Set<string>();
+    const matchedMints = new Set<string>();
+
+    for (const tw of items) {
+      if (tw.demo) demoFlag = true;
+      if (!itemErrorMsg && (tw.error || tw.message)) {
+        itemErrorMsg =
+          typeof tw.error === 'string'
+            ? tw.error
+            : tw.error?.message || tw.message || null;
+      }
+
+      const text = tw.text || tw.fullText || '';
+      const rawUrl = tw.url || tw.twitterUrl || '';
+      const parsedFromUrl = rawUrl ? extractXHandleOrStatus(rawUrl) : null;
+      const handle =
+        tw.author?.userName ||
+        tw.author?.username ||
+        tw.username ||
+        tw.userName ||
+        parsedFromUrl?.handle;
+      const tweetId = tw.id || tw.id_str || parsedFromUrl?.tweetId;
+      if (!handle || !tweetId || RESERVED_X_HANDLES.has(handle.toLowerCase())) continue;
+
+      validTweetCount += 1;
+
+      const entityUrls = [
+        ...(tw.entities?.urls ?? []),
+        ...(tw.extendedEntities?.urls ?? []),
+        ...(tw.quoted_tweet?.entities?.urls ?? []),
+      ]
+        .flatMap((u) => [u.expanded_url, u.url, u.display_url])
+        .filter((v): v is string => Boolean(v));
+
+      const combinedText = [
+        text,
+        rawUrl,
+        tw.quoted_tweet?.text ?? '',
+        ...entityUrls,
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      const tweetCreatedMs =
+        tw.createdAt && Number.isFinite(Date.parse(tw.createdAt))
+          ? Date.parse(tw.createdAt)
+          : nowMs;
+      const isRecentTweet = nowMs - tweetCreatedMs <= 48 * 60 * 60_000;
+
+      const mintSet = new Set(await extractSolanaMintsWithLinkResolution([combinedText]));
+      for (const m of matchTweetToSniperTargets(combinedText, handle, sniperBatch, isRecentTweet)) {
+        mintSet.add(m);
+      }
+
+      for (const mint of mintSet) {
+        matchedMints.add(mint);
+        const key = `${mint}:${handle.toLowerCase()}:${tweetId}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+
+        candidates.push({
+          mint,
+          handle,
+          tweetId,
+          tweetUrl: `https://x.com/${handle}/status/${tweetId}`,
+          calledAt: new Date(tweetCreatedMs).toISOString(),
+          text,
+          discoveredVia: 'x_search_api',
+          sourceId,
+          likes: typeof tw.likeCount === 'number' ? tw.likeCount : 0,
+          retweets: typeof tw.retweetCount === 'number' ? tw.retweetCount : 0,
+          replies: typeof tw.replyCount === 'number' ? tw.replyCount : 0,
+          views: typeof tw.viewCount === 'number' ? tw.viewCount : null,
+          authorFollowers:
+            typeof tw.author?.followers === 'number' ? tw.author.followers : null,
+          authorFollowing:
+            typeof tw.author?.following === 'number' ? tw.author.following : null,
+          authorName: tw.author?.name ?? null,
+          authorAvatar: tw.author?.profilePicture ?? null,
+          authorVerified: Boolean(tw.author?.isBlueVerified ?? tw.author?.isVerified),
+          authorBio: tw.author?.biography ?? tw.author?.description ?? null,
+          authorJoined: tw.author?.joined ?? tw.author?.createdAt ?? null,
+        });
+      }
+    }
+
+    // Mints that got a real /status/ hit hand off to free FxTwitter for 24h; dry ones retry in 90m
+    for (const mint of matchedMints) {
+      apifyBudgetState.snipedMints[mint] = nowMs + APIFY_SNIPER_HIT_COOLDOWN_MS;
+    }
+    if (validTweetCount > 0) {
+      apifyBudgetState.tweetsUsed += validTweetCount;
+    }
+    saveApifyBudgetState(apifyBudgetState);
+
+    if (validTweetCount === 0 && (demoFlag || itemErrorMsg)) {
+      const reason = demoFlag
+        ? `Apify actor (${actorId}) chỉ chạy Demo hoặc hết credit Free.`
+        : `Apify actor báo lỗi: ${String(itemErrorMsg).slice(0, 180)}`;
+      console.warn(`[Hunter] Apify warning: ${reason}`);
+      return { candidates: [], error: reason };
+    }
+
+    return { candidates, error: null };
+  }
+
+  let apifyErrDetail = '';
+  if (res) {
+    try {
+      const errBody = (await res.json()) as { error?: { message?: string } };
+      if (errBody?.error?.message) {
+        apifyErrDetail = ` (${errBody.error.message.slice(0, 160)})`;
+      }
+    } catch {
+      // ignore JSON parse failure
+    }
+  }
+  console.warn(`[Hunter] Apify HTTP ${res?.status ?? 'timeout'} on actor ${actorId}${apifyErrDetail}`);
+  return {
+    candidates: [],
+    error: `Apify Free Sniper lỗi HTTP ${res?.status ?? 'timeout'}${apifyErrDetail}.`,
+  };
+}
+
 export async function runXSearchApiSource(
   sourceId: string,
   query: string,
@@ -1236,25 +1596,23 @@ export async function runXSearchApiSource(
   skipped?: boolean;
 }> {
   const hasMonid = hasMonidApiKey();
-  const apifyToken = process.env.APIFY_API_TOKEN?.trim();
   const twitterIoKey = process.env.TWITTERAPI_IO_KEY?.trim();
   const xBearer = process.env.X_BEARER_TOKEN?.trim();
 
-  if (!hasMonid && !apifyToken && !twitterIoKey && !xBearer) {
+  if (!hasMonid && !twitterIoKey && !xBearer) {
     return {
       candidates: [],
       needsKey: true,
-      error: 'Chưa cấu hình MONID_API_KEY hoặc APIFY_API_TOKEN trên server',
+      error: 'Chưa cấu hình MONID_API_KEY, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trên server',
     };
   }
 
   const candidates: HuntedSignalCandidate[] = [];
   const seenKeys = new Set<string>();
-  let monidAttempted = false;
 
   if (hasMonid) {
     if (isMonidInCooldown()) {
-      if (!apifyToken && !twitterIoKey && !xBearer) {
+      if (!twitterIoKey && !xBearer) {
         return { candidates: [], error: null, skipped: true };
       }
     } else {
@@ -1269,7 +1627,6 @@ export async function runXSearchApiSource(
           }
         }
 
-        monidAttempted = true;
         const tweets = await searchXWithMonid(plan.query, 10, force);
         const resolvedTweets = await Promise.all(
           tweets.map(async (tw) => {
@@ -1278,21 +1635,10 @@ export async function runXSearchApiSource(
             if (!handle || RESERVED_X_HANDLES.has(handle.toLowerCase())) {
               return { tw, handle: '', mints: [] as string[] };
             }
+            const combinedText = [text, tw.url || ''].filter(Boolean).join(' ');
             const mintSet = new Set(await extractSolanaMintsWithLinkResolution([text, tw.url || '']));
-            if (sniperTargets.length > 0) {
-              const lowerHandle = handle.toLowerCase();
-              for (const target of sniperTargets) {
-                const handleMatches = target.handles.some((h) => h.toLowerCase() === lowerHandle);
-                if (!handleMatches) continue;
-                const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '');
-                if (cleanSym.length >= 2) {
-                  const escaped = cleanSym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                  const symRegex = new RegExp(`(?:\\$|\\b)${escaped}\\b`, 'i');
-                  if (symRegex.test(text)) {
-                    mintSet.add(target.mint);
-                  }
-                }
-              }
+            for (const m of matchTweetToSniperTargets(combinedText, handle, sniperTargets, true)) {
+              mintSet.add(m);
             }
             return { tw, handle, mints: Array.from(mintSet) };
           })
@@ -1331,279 +1677,14 @@ export async function runXSearchApiSource(
           }
         }
       } catch {
-        // Non-fatal, fallback to other providers
+        // Non-fatal fallback
       }
-      if (candidates.length > 0 || (!apifyToken && !twitterIoKey && !xBearer)) {
+      if (candidates.length > 0 || (!twitterIoKey && !xBearer)) {
         if (candidates.length === 0 && isMonidInCooldown()) {
           return { candidates: [], error: null, skipped: true };
         }
         return { candidates, error: null };
       }
-    }
-  }
-
-  if (apifyToken) {
-    const nowMs = Date.now();
-    const today = getUtcDayKey();
-    if (apifyBudgetState.dayKey !== today) {
-      apifyBudgetState = {
-        dayKey: today,
-        tweetsUsed: 0,
-        lastRunMs: apifyBudgetState.lastRunMs,
-        queryCursor: apifyBudgetState.queryCursor,
-        snipedMints: pruneSnipedMints(apifyBudgetState.snipedMints, nowMs),
-      };
-      saveApifyBudgetState(apifyBudgetState);
-    }
-
-    const elapsedMs = nowMs - apifyBudgetState.lastRunMs;
-    if (!force && apifyBudgetState.lastRunMs > 0 && elapsedMs < APIFY_MIN_INTERVAL_MS) {
-      return { candidates: [], error: null, skipped: !monidAttempted };
-    }
-    if (force && apifyBudgetState.lastRunMs > 0 && elapsedMs < APIFY_MANUAL_GUARD_MS) {
-      return { candidates: [], error: null, skipped: !monidAttempted };
-    }
-    if (!force && apifyBudgetState.tweetsUsed >= APIFY_DAILY_TWEET_BUDGET) {
-      return {
-        candidates: [],
-        error: null,
-        skipped: !monidAttempted,
-      };
-    }
-
-    const rawActorId =
-      process.env.APIFY_TWITTER_ACTOR_ID?.trim() ||
-      'kaitoeasyapi~twitter-x-data-tweet-scraper-pay-per-result-cheapest';
-    const actorId = rawActorId.replace(/\//g, '~');
-    const url = `https://api.apify.com/v2/actors/${encodeURIComponent(actorId)}/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}`;
-
-    const normalizedQuery = query
-      .replace(/-is:retweet\b/gi, '-filter:retweets')
-      .trim();
-
-    const eligibleSniper = sniperTargets.filter(
-      (t) => nowMs - (apifyBudgetState.snipedMints[t.mint] || 0) >= APIFY_SNIPER_COOLDOWN_MS
-    );
-    const sniperBatch = eligibleSniper.slice(0, 3);
-    const useSniperMode =
-      sniperBatch.length > 0 &&
-      (apifyBudgetState.queryCursor % 2 === 0 || sniperBatch.length >= 2);
-
-    let chosenQuery = '';
-    if (useSniperMode) {
-      const sniperTerms: string[] = [];
-      for (const target of sniperBatch) {
-        apifyBudgetState.snipedMints[target.mint] = nowMs;
-        sniperTerms.push(target.mint);
-        const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
-        const primaryHandle = target.handles.find((h) => /^[A-Za-z0-9_]{1,30}$/.test(h));
-        if (primaryHandle && cleanSym.length >= 2) {
-          sniperTerms.push(`(from:${primaryHandle} (${cleanSym} OR solana OR pump))`);
-        }
-      }
-      const joined = sniperTerms.join(' OR ');
-      chosenQuery =
-        joined.length <= 420
-          ? `(${joined}) -filter:retweets`
-          : `(${sniperBatch.map((t) => t.mint).join(' OR ')}) -filter:retweets`;
-    } else {
-      const rotatingQueries = [
-        '"dexscreener.com/solana" -filter:retweets',
-        '"pump.fun" solana -filter:retweets',
-        '"gmgn.ai/sol" OR "birdeye.so/token" OR ("pump" "solana" "CA:") -filter:retweets',
-      ];
-      if (
-        normalizedQuery &&
-        normalizedQuery !== '("pump" OR "dexscreener.com/solana")'
-      ) {
-        rotatingQueries.unshift(
-          normalizedQuery.includes('-filter:retweets')
-            ? normalizedQuery
-            : `${normalizedQuery} -filter:retweets`
-        );
-      }
-      chosenQuery =
-        rotatingQueries[apifyBudgetState.queryCursor % rotatingQueries.length];
-    }
-
-    apifyBudgetState.lastRunMs = nowMs;
-    apifyBudgetState.queryCursor = (apifyBudgetState.queryCursor + 1) % 1000;
-    saveApifyBudgetState(apifyBudgetState);
-
-    const searchTerms = [chosenQuery];
-
-    const requestBody = actorId.includes('apidojo')
-      ? {
-          searchTerms,
-          sort: 'Latest',
-          maxItems: APIFY_MAX_ITEMS,
-        }
-      : {
-          searchTerms,
-          queryType: 'Latest',
-          maxItems: APIFY_MAX_ITEMS,
-        };
-
-    const res = await fetchWithTimeout(
-      url,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify(requestBody),
-      },
-      APIFY_TIMEOUT_MS
-    );
-
-    if (res && res.ok) {
-      let items: ApifyTweetItem[] = [];
-      try {
-        const parsed = (await res.json()) as unknown;
-        if (Array.isArray(parsed)) {
-          items = parsed as ApifyTweetItem[];
-        }
-      } catch {
-        items = [];
-      }
-
-      let demoFlag = false;
-      let noResultsFlag = false;
-      let itemErrorMsg: string | null = null;
-      let validTweetCount = 0;
-
-      for (const tw of items) {
-        if (tw.demo) demoFlag = true;
-        if (tw.noResults) noResultsFlag = true;
-        if (!itemErrorMsg && (tw.error || tw.message)) {
-          itemErrorMsg =
-            typeof tw.error === 'string'
-              ? tw.error
-              : tw.error?.message || tw.message || null;
-        }
-
-        const text = tw.text || tw.fullText || '';
-        const rawUrl = tw.url || tw.twitterUrl || '';
-        const parsedFromUrl = rawUrl ? extractXHandleOrStatus(rawUrl) : null;
-        const handle =
-          tw.author?.userName ||
-          tw.author?.username ||
-          tw.username ||
-          tw.userName ||
-          parsedFromUrl?.handle;
-        const tweetId = tw.id || tw.id_str || parsedFromUrl?.tweetId;
-        if (!handle || !tweetId || RESERVED_X_HANDLES.has(handle.toLowerCase())) continue;
-
-        validTweetCount += 1;
-
-        const entityUrls = [
-          ...(tw.entities?.urls ?? []),
-          ...(tw.extendedEntities?.urls ?? []),
-          ...(tw.quoted_tweet?.entities?.urls ?? []),
-        ]
-          .flatMap((u) => [u.expanded_url, u.url, u.display_url])
-          .filter((v): v is string => Boolean(v));
-
-        const combinedText = [
-          text,
-          rawUrl,
-          tw.quoted_tweet?.text ?? '',
-          ...entityUrls,
-        ]
-          .filter(Boolean)
-          .join(' ');
-
-        const tweetCreatedMs =
-          tw.createdAt && Number.isFinite(Date.parse(tw.createdAt))
-            ? Date.parse(tw.createdAt)
-            : nowMs;
-        const isRecentTweet = nowMs - tweetCreatedMs <= 48 * 60 * 60_000;
-
-        const mintSet = new Set(extractSolanaMintsFromText(combinedText));
-        if (isRecentTweet && sniperBatch.length > 0) {
-          const lowerHandle = handle.toLowerCase();
-          for (const target of sniperBatch) {
-            const handleMatches = target.handles.some((h) => h.toLowerCase() === lowerHandle);
-            if (!handleMatches) continue;
-            const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '');
-            if (cleanSym.length >= 2) {
-              const escaped = cleanSym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-              const symRegex = new RegExp(`(?:\\$|\\b)${escaped}\\b`, 'i');
-              if (symRegex.test(combinedText)) {
-                mintSet.add(target.mint);
-              }
-            }
-          }
-        }
-
-        for (const mint of mintSet) {
-          const key = `${mint}:${handle.toLowerCase()}:${tweetId}`;
-          if (seenKeys.has(key)) continue;
-          seenKeys.add(key);
-
-          candidates.push({
-            mint,
-            handle,
-            tweetId,
-            tweetUrl: `https://x.com/${handle}/status/${tweetId}`,
-            calledAt: new Date(tweetCreatedMs).toISOString(),
-            text,
-            discoveredVia: 'x_search_api',
-            sourceId,
-            likes: typeof tw.likeCount === 'number' ? tw.likeCount : 0,
-            retweets: typeof tw.retweetCount === 'number' ? tw.retweetCount : 0,
-            replies: typeof tw.replyCount === 'number' ? tw.replyCount : 0,
-            views: typeof tw.viewCount === 'number' ? tw.viewCount : null,
-            authorFollowers:
-              typeof tw.author?.followers === 'number' ? tw.author.followers : null,
-            authorFollowing:
-              typeof tw.author?.following === 'number' ? tw.author.following : null,
-            authorName: tw.author?.name ?? null,
-            authorAvatar: tw.author?.profilePicture ?? null,
-            authorVerified: Boolean(tw.author?.isBlueVerified ?? tw.author?.isVerified),
-            authorBio: tw.author?.biography ?? tw.author?.description ?? null,
-            authorJoined: tw.author?.joined ?? tw.author?.createdAt ?? null,
-          });
-        }
-      }
-
-      if (validTweetCount > 0) {
-        apifyBudgetState.tweetsUsed += validTweetCount;
-        saveApifyBudgetState(apifyBudgetState);
-      }
-
-      if (validTweetCount === 0 && (demoFlag || itemErrorMsg || noResultsFlag)) {
-        const reason = demoFlag
-          ? `Apify actor (${actorId}) chỉ chạy chế độ Demo hoặc bị giới hạn Free tier.`
-          : itemErrorMsg
-            ? `Apify actor trả về thông báo: ${itemErrorMsg.slice(0, 180)}`
-            : `Apify actor (${actorId}) trả về 0 tweet khớp query.`;
-        console.warn(`[Hunter] Apify returned 0 tweets: ${reason}`);
-        return { candidates: [], error: reason };
-      }
-
-      return { candidates, error: null };
-    }
-
-    let apifyErrDetail = '';
-    if (res) {
-      try {
-        const errBody = (await res.json()) as { error?: { message?: string } };
-        if (errBody?.error?.message) {
-          apifyErrDetail = ` (${errBody.error.message.slice(0, 160)})`;
-        }
-      } catch {
-        // ignore JSON parse failure
-      }
-    }
-    console.warn(`[Hunter] Apify HTTP ${res?.status ?? 'timeout'} on actor ${actorId}${apifyErrDetail}`);
-
-    if (!twitterIoKey && !xBearer) {
-      return {
-        candidates: [],
-        error: `Apify X Search trả về mã ${res?.status ?? 'timeout'}${apifyErrDetail}. Kiểm tra APIFY_API_TOKEN hoặc actor.`,
-      };
     }
   }
 

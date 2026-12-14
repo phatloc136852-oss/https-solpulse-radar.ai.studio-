@@ -2,6 +2,7 @@ import { RefreshCw, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react';
 import type { FilterCriteria } from '../shared/types';
 import { DEFAULT_FILTER_CRITERIA } from '../shared/types';
+import { useLanguage } from '../utils/i18n';
 
 interface CriteriaBarProps {
   criteria: FilterCriteria;
@@ -25,6 +26,7 @@ export function CriteriaBar({
   onTriggerScan,
   onDiscoverTrending,
 }: CriteriaBarProps) {
+  const { t } = useLanguage();
   const [draft, setDraft] = useState<FilterCriteria>(criteria);
   const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -77,7 +79,7 @@ export function CriteriaBar({
                 }`}
                 aria-hidden="true"
               />
-              <span>{wsConnected ? 'Săn chủ động Realtime' : 'Đang kết nối lại...'}</span>
+              <span>{wsConnected ? t('criteria.realtime_active') : t('criteria.reconnecting')}</span>
             </div>
             <span className="text-slate-600" aria-hidden="true">·</span>
             <span className="font-mono-tabular">
@@ -103,7 +105,7 @@ export function CriteriaBar({
               className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
-              <span>Điều chỉnh bộ lọc</span>
+              <span>{t('criteria.adjust_filters')}</span>
             </button>
 
             <button
@@ -113,7 +115,7 @@ export function CriteriaBar({
               className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
             >
               <Sparkles className={`h-3.5 w-3.5 text-amber-400 ${discovering || isHunting ? 'animate-pulse' : ''}`} />
-              <span>{discovering || isHunting ? 'Đang săn KOL...' : 'Săn KOL & CA mới'}</span>
+              <span>{discovering || isHunting ? t('criteria.hunting_kols') : t('criteria.hunt_kols')}</span>
             </button>
 
             <button
@@ -124,7 +126,7 @@ export function CriteriaBar({
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
               <span className="font-mono-tabular">
-                {isScanning ? 'Đang đồng bộ...' : `Quét ngay (${secondsToNext}s)`}
+                {isScanning ? t('criteria.syncing') : `${t('criteria.scan_now')} (${secondsToNext}s)`}
               </span>
             </button>
           </div>
@@ -134,7 +136,7 @@ export function CriteriaBar({
         {expanded && (
           <div className="mt-4 pt-4 border-t border-white/10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 items-end">
             <label className="block">
-              <span className="block text-xs text-slate-400 mb-1">MC tối thiểu (USD)</span>
+              <span className="block text-xs text-slate-400 mb-1">{t('criteria.mc_min')}</span>
               <input
                 type="number"
                 value={draft.mcMin}
@@ -144,7 +146,7 @@ export function CriteriaBar({
             </label>
 
             <label className="block">
-              <span className="block text-xs text-slate-400 mb-1">MC tối đa (USD)</span>
+              <span className="block text-xs text-slate-400 mb-1">{t('criteria.mc_max')}</span>
               <input
                 type="number"
                 value={draft.mcMax}
@@ -154,7 +156,7 @@ export function CriteriaBar({
             </label>
 
             <label className="block">
-              <span className="block text-xs text-slate-400 mb-1">Tuổi tối thiểu (giờ)</span>
+              <span className="block text-xs text-slate-400 mb-1">{t('criteria.age_min')}</span>
               <input
                 type="number"
                 value={Number((draft.ageMinMinutes / 60).toFixed(1))}
@@ -166,7 +168,7 @@ export function CriteriaBar({
             </label>
 
             <label className="block">
-              <span className="block text-xs text-slate-400 mb-1">Tuổi tối đa (ngày)</span>
+              <span className="block text-xs text-slate-400 mb-1">{t('criteria.age_max')}</span>
               <input
                 type="number"
                 value={Number((draft.ageMaxMinutes / 1440).toFixed(1))}
@@ -178,7 +180,7 @@ export function CriteriaBar({
             </label>
 
             <label className="block">
-              <span className="block text-xs text-slate-400 mb-1">Holders tối thiểu</span>
+              <span className="block text-xs text-slate-400 mb-1">{t('criteria.min_holders')}</span>
               <input
                 type="number"
                 value={draft.minHolders}
@@ -188,7 +190,7 @@ export function CriteriaBar({
             </label>
 
             <label className="block">
-              <span className="block text-xs text-slate-400 mb-1">Tương tác X tối thiểu</span>
+              <span className="block text-xs text-slate-400 mb-1">{t('criteria.min_interactions')}</span>
               <input
                 type="number"
                 value={draft.minInteractions}
@@ -200,7 +202,7 @@ export function CriteriaBar({
             </label>
 
             <label className="block">
-              <span className="block text-xs text-slate-400 mb-1">Follower KOL tối thiểu</span>
+              <span className="block text-xs text-slate-400 mb-1">{t('criteria.min_followers')}</span>
               <input
                 type="number"
                 value={draft.minFollowers}
@@ -212,7 +214,7 @@ export function CriteriaBar({
             </label>
 
             <label className="block">
-              <span className="block text-xs text-slate-400 mb-1">Lượt xem bài X tối thiểu</span>
+              <span className="block text-xs text-slate-400 mb-1">{t('criteria.min_views')}</span>
               <input
                 type="number"
                 value={draft.minViews}
@@ -230,7 +232,7 @@ export function CriteriaBar({
                 onChange={(e) => setDraft({ ...draft, excludeBots: e.target.checked })}
                 className="h-4 w-4 rounded border-white/20 bg-[#0B0F17] text-emerald-500 focus:ring-emerald-500"
               />
-              <span className="text-xs text-slate-200">Loại tài khoản Bot X</span>
+              <span className="text-xs text-slate-200">{t('criteria.exclude_bots')}</span>
             </label>
 
             <div className="col-span-2 sm:col-span-3 flex items-center justify-end gap-2">
@@ -241,7 +243,7 @@ export function CriteriaBar({
                 className="inline-flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/5 transition-colors"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>Mặc định ($35K-$250K · 6h-7d · 420+)</span>
+                <span>{t('criteria.reset_default')}</span>
               </button>
               <button
                 type="button"
@@ -249,7 +251,7 @@ export function CriteriaBar({
                 disabled={saving || !isDirty}
                 className="rounded-md bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 transition-colors"
               >
-                {saving ? 'Đang áp dụng...' : 'Áp dụng bộ lọc'}
+                {saving ? t('criteria.applying') : t('criteria.apply_filters')}
               </button>
             </div>
           </div>

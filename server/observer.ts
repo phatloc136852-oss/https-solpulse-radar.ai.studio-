@@ -275,9 +275,9 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
   // Cohort breakdowns
   const cohorts: ObserverCohortDimension[] = [
     buildCohortDimension('mc', 'Hiệu suất theo Vốn hóa (MC lúc vào)', positions, [
-      { label: '< $60K', match: (p) => p.entryMc < 60_000 },
-      { label: '$60K – $70K', match: (p) => p.entryMc >= 60_000 && p.entryMc < 70_000 },
-      { label: '$70K – $170K', match: (p) => p.entryMc >= 70_000 && p.entryMc <= 170_000 },
+      { label: '< $70K', match: (p) => p.entryMc < 70_000 },
+      { label: '$70K – $100K', match: (p) => p.entryMc >= 70_000 && p.entryMc < 100_000 },
+      { label: '$100K – $170K', match: (p) => p.entryMc >= 100_000 && p.entryMc <= 170_000 },
       { label: '> $170K', match: (p) => p.entryMc > 170_000 },
     ]),
     buildCohortDimension('age', 'Hiệu suất theo Tuổi coin lúc vào', positions, [
@@ -380,16 +380,16 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
             criteriaPatch: { mcMax: 170_000 },
           });
         } else if (
-          (worst.label === '< $60K' || worst.label === '$60K – $70K') &&
-          criteria.mcMin < 70_000
+          (worst.label === '< $70K' || worst.label === '$70K – $100K') &&
+          criteria.mcMin < 100_000
         ) {
           recommendations.push({
             id: 'raise_mc_min',
             priority: ready ? 'high' : 'medium',
-            title: 'Nâng sàn vốn hóa (MC Min) lên $70K để tránh nhiễu sớm',
+            title: 'Nâng sàn vốn hóa (MC Min) lên $100K để tránh bẫy MC nhỏ',
             evidence: `Nhóm ${worst.label} có Win-Rate ${worst.winRatePct}% (${worst.tpCount} TP / ${worst.slCount} SL), thấp hơn đáng kể so với nhóm ${best.label} (${best.winRatePct}%).`,
-            actionLabel: 'Áp dụng MC Min = $70K',
-            criteriaPatch: { mcMin: 70_000 },
+            actionLabel: 'Áp dụng MC Min = $100K',
+            criteriaPatch: { mcMin: 100_000 },
           });
         }
       }

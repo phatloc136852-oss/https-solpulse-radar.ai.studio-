@@ -37,12 +37,14 @@ import {
   type ArchivedCallRoi,
 } from './server/evaluator.ts';
 import {
+  hasApifyKey,
+  hasMonidSearchKey,
   loadHunterSources,
   normalizeTelegramSlug,
   saveHunterSources,
 } from './server/hunter.ts';
 import { hasGmgnApiKey } from './server/gmgn.ts';
-import { hasXSearchKey, type HuntedSignalCandidate } from './server/hunter.ts';
+import { type HuntedSignalCandidate } from './server/hunter.ts';
 import {
   HUNTER_INTERVAL_MS,
   IngestPipeline,
@@ -465,6 +467,12 @@ async function bootHydrateState(): Promise<void> {
       if (bundle) {
         if (bundle.criteria) {
           criteria = { ...DEFAULT_FILTER_CRITERIA, ...bundle.criteria };
+          const cloudCutoffMs = Date.parse(bundle.caiMemory?.regimeCutoffIso || '') || 0;
+          const cleanUpgradeFloorMs = Date.parse('2026-12-14T09:30:00.000Z');
+          if (cloudCutoffMs < cleanUpgradeFloorMs && criteria.mcMin < 100_000) {
+            criteria.mcMin = 100_000;
+            void saveCriteriaToDb(criteria);
+          }
         }
         await strategyManager.initFromDb({
           standardStrategyId: bundle.standardStrategy?.id ?? null,
@@ -1079,9 +1087,15 @@ async function startServer() {
       res.status(404).json({ error: 'Không tìm thấy nguồn săn.' });
       return;
     }
-    if (src.kind === 'x_search_api' && !hasXSearchKey()) {
+    if (src.kind === 'x_search_api' && !hasMonidSearchKey()) {
       res.status(400).json({
-        error: 'Cần cấu hình MONID_API_KEY, APIFY_API_TOKEN, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trong biến môi trường server.',
+        error: 'Cần cấu hình MONID_API_KEY, TWITTERAPI_IO_KEY hoặc X_BEARER_TOKEN trong biến môi trường server.',
+      });
+      return;
+    }
+    if (src.kind === 'apify_x_sniper' && !hasApifyKey()) {
+      res.status(400).json({
+        error: 'Cần cấu hình APIFY_API_TOKEN trong biến môi trường server.',
       });
       return;
     }

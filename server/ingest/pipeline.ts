@@ -35,7 +35,10 @@ import {
   isGmgnInCooldown,
 } from '../gmgn.ts';
 import {
-  hasXSearchKey,
+  getApifyTelemetryTarget,
+  hasApifyKey,
+  hasMonidSearchKey,
+  runApifySniperSource,
   runDexKeywordSource,
   runDexXFeedSource,
   runGeckoSolanaFeedSource,
@@ -97,6 +100,12 @@ export class IngestPipeline {
     return mc !== null && Number.isFinite(mc) && mc >= c.mcMin && mc <= c.mcMax;
   }
 
+  private isWithinPruneBuffer(mc: number | null): boolean {
+    const c = this.deps.getCriteria();
+    const pruneMcMin = c.mcMin >= 100_000 ? 85_000 : c.mcMin;
+    return mc !== null && Number.isFinite(mc) && mc >= pruneMcMin && mc <= c.mcMax;
+  }
+
   public getSortedTokens(): MonitoredToken[] {
     const rankOrder: Record<MonitoredToken['gates']['overallStatus'], number> = {
       matched: 0,
@@ -135,7 +144,7 @@ export class IngestPipeline {
   public archiveAndPruneOutOfRangeTokens(): number {
     let pruned = 0;
     for (const [mint, tok] of this.deps.tokenStore.entries()) {
-      if (this.isMcQualified(tok.liveMc)) continue;
+      if (this.isWithinPruneBuffer(tok.liveMc)) continue;
 
       if (tok.liveMc !== null && tok.liveMc > 0) {
         for (const c of tok.calls) {
@@ -783,7 +792,8 @@ export class IngestPipeline {
 
     try {
       const gmgnReady = hasGmgnApiKey();
-      const xSearchReady = hasXSearchKey();
+      const monidReady = hasMonidSearchKey();
+      const apifyReady = hasApifyKey();
       for (const src of hunterSources) {
         if (
           (src.kind === 'gmgn_smart_rank' || src.kind === 'gmgn_kol_feed') &&
@@ -793,10 +803,17 @@ export class IngestPipeline {
           src.enabled = true;
           src.status = 'active';
           src.lastError = null;
-        } else if (src.kind === 'x_search_api' && src.status === 'needs_key' && xSearchReady) {
+        } else if (src.kind === 'x_search_api' && src.status === 'needs_key' && monidReady) {
           src.enabled = true;
           src.status = 'active';
           src.lastError = null;
+        } else if (src.kind === 'apify_x_sniper') {
+          src.target = getApifyTelemetryTarget();
+          if (src.status === 'needs_key' && apifyReady) {
+            src.enabled = true;
+            src.status = 'active';
+            src.lastError = null;
+          }
         }
       }
 
@@ -805,11 +822,11 @@ export class IngestPipeline {
       const nowIso = new Date().toISOString();
       const criteria = this.deps.getCriteria();
 
-      // Quota-first Gate 5 Sniper: only run X search for tokens that already passed Gates 1-4!
+      // Quota-first Gate 5 Sniper: only run X search for tokens that already passed Gates 1-4 (>= criteria.mcMin)!
       const gate5SniperTargets: Gate5SniperTarget[] = Array.from(this.deps.tokenStore.values())
         .filter(
           (t) =>
-            (t.liveMc ?? 0) >= 60_000 &&
+            (t.liveMc ?? 0) >= criteria.mcMin &&
             t.gates.mcPass === true &&
             t.gates.agePass === true &&
             t.gates.holdersPass === true &&
@@ -844,7 +861,7 @@ export class IngestPipeline {
 
       await Promise.all(
         enabledSources.map(async (src) => {
-          const breakerName = src.kind;
+          const breakerName = src.builtIn ? src.id : src.kind;
           if (!forceXSearch && isSourceCircuitOpen(breakerName)) {
             src.status = 'error';
             src.lastError = `Circuit Breaker đang mở tạm (tự thử lại sau)`;
@@ -877,6 +894,9 @@ export class IngestPipeline {
               forceXSearch,
               gate5SniperTargets
             );
+          } else if (src.kind === 'apify_x_sniper') {
+            result = await runApifySniperSource(src.id, forceXSearch, gate5SniperTargets);
+            src.target = getApifyTelemetryTarget();
           }
 
           if (!result.skipped) {
@@ -1005,7 +1025,7 @@ export class IngestPipeline {
 
       const tokensArr = Array.from(this.deps.tokenStore.values());
       const priorityTokens = tokensArr.filter((t) => {
-        if (t.liveMc === null || t.liveMc < 60_000) return false;
+        if (t.liveMc === null || t.liveMc < 85_000) return false;
         const needsHydration =
           t.holders === null ||
           t.calls.some((c) => /^\d+$/.test(c.tweetId) && !c.engagementLoaded);

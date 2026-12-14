@@ -14,6 +14,7 @@ import {
 import { useMemo, useState } from 'react';
 import type { FilterCriteria, KolProfile, MonitoredToken, OverallStatus } from '../shared/types';
 import { formatAge, formatUsd, getDebotAppUrl, getDebotLinkProps, shortenMint } from '../utils/format';
+import { useLanguage } from '../utils/i18n';
 
 interface RadarTableProps {
   tokens: MonitoredToken[];
@@ -73,6 +74,7 @@ export function RadarTable({
   selectedMint,
   onSelectToken,
 }: RadarTableProps) {
+  const { t } = useLanguage();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [onlyMultiCall, setOnlyMultiCall] = useState(false);
   const [search, setSearch] = useState('');
@@ -150,11 +152,11 @@ export function RadarTable({
   };
 
   const tabs: Array<{ id: StatusFilter; label: string; count: number }> = [
-    { id: 'all', label: 'Tất cả', count: counts.total },
-    { id: 'matched', label: 'Đạt 5/5 điều kiện', count: counts.matched },
-    { id: 'partial', label: 'Gần đạt (3–4/5)', count: counts.partial },
-    { id: 'pending', label: 'Đang kiểm tra', count: counts.pending },
-    { id: 'rejected', label: 'Không đạt', count: counts.rejected },
+    { id: 'all', label: t('radar.tab_all'), count: counts.total },
+    { id: 'matched', label: t('radar.tab_matched'), count: counts.matched },
+    { id: 'partial', label: t('radar.tab_partial'), count: counts.partial },
+    { id: 'pending', label: t('radar.tab_pending'), count: counts.pending },
+    { id: 'rejected', label: t('radar.tab_rejected'), count: counts.rejected },
   ];
 
   return (
@@ -162,7 +164,7 @@ export function RadarTable({
       {/* 4-column Summary KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-lg border border-white/10 bg-[#111723] px-4 py-3.5">
-          <p className="text-xs text-slate-400">Ca đạt đủ 5 điều kiện</p>
+          <p className="text-xs text-slate-400">{t('radar.summary_matched')}</p>
           <p className="mt-1 font-display text-2xl font-bold text-emerald-400 font-mono-tabular">
             {counts.matched}
           </p>
@@ -172,7 +174,7 @@ export function RadarTable({
         </div>
 
         <div className="rounded-lg border border-white/10 bg-[#111723] px-4 py-3.5">
-          <p className="text-xs text-slate-400">Ca gần đạt (Theo dõi sát)</p>
+          <p className="text-xs text-slate-400">{t('radar.summary_partial')}</p>
           <p className="mt-1 font-display text-2xl font-bold text-amber-400 font-mono-tabular">
             {counts.partial}
           </p>
@@ -182,7 +184,7 @@ export function RadarTable({
         </div>
 
         <div className="rounded-lg border border-white/10 bg-[#111723] px-4 py-3.5">
-          <p className="text-xs text-slate-400">Tín hiệu Multi-Call độc lập</p>
+          <p className="text-xs text-slate-400">{t('radar.summary_multicall')}</p>
           <p className="mt-1 font-display text-2xl font-bold text-sky-400 font-mono-tabular">
             {counts.multiCall}
             <span className="text-base font-normal text-slate-500"> / {counts.total}</span>
@@ -193,7 +195,7 @@ export function RadarTable({
         </div>
 
         <div className="rounded-lg border border-white/10 bg-[#111723] px-4 py-3.5">
-          <p className="text-xs text-slate-400">KOL thật / Chặn Bot</p>
+          <p className="text-xs text-slate-400">{t('radar.summary_kols')}</p>
           <p className="mt-1 font-display text-2xl font-bold text-slate-100 font-mono-tabular">
             {kols.filter((k) => k.verdict !== 'bot').length}
             <span className="text-base font-normal text-slate-500"> / {kols.length}</span>
@@ -238,7 +240,7 @@ export function RadarTable({
             }`}
           >
             <GitMerge className="h-3.5 w-3.5" />
-            <span>Multi-Call độc lập ({counts.multiCall})</span>
+            <span>{t('radar.multicall_btn')} ({counts.multiCall})</span>
           </button>
 
           <div className="relative">
@@ -247,7 +249,7 @@ export function RadarTable({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm tên token, CA, @KOL..."
+              placeholder={t('radar.search_placeholder')}
               className="w-60 rounded-lg border border-white/10 bg-[#111723] pl-8 pr-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
             />
           </div>
@@ -259,11 +261,11 @@ export function RadarTable({
               onChange={(e) => setSortBy(e.target.value as SortKey)}
               className="bg-transparent text-xs text-slate-200 focus:outline-none"
             >
-              <option value="priority" className="bg-[#111723]">Ưu tiên đạt chuẩn</option>
-              <option value="mc_desc" className="bg-[#111723]">Market Cap cao nhất</option>
-              <option value="holders_desc" className="bg-[#111723]">Holders nhiều nhất</option>
-              <option value="engagement_desc" className="bg-[#111723]">Tương tác X cao nhất</option>
-              <option value="age_asc" className="bg-[#111723]">Tuổi mới nhất</option>
+              <option value="priority" className="bg-[#111723]">{t('radar.sort_priority')}</option>
+              <option value="mc_desc" className="bg-[#111723]">{t('radar.sort_mc')}</option>
+              <option value="holders_desc" className="bg-[#111723]">{t('radar.sort_holders')}</option>
+              <option value="engagement_desc" className="bg-[#111723]">{t('radar.sort_engagement')}</option>
+              <option value="age_asc" className="bg-[#111723]">{t('radar.sort_age')}</option>
             </select>
           </div>
         </div>
@@ -275,15 +277,15 @@ export function RadarTable({
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-white/10 bg-[#0E131E] text-slate-400 font-medium">
-                <th className="py-3 pl-4 pr-3">Token &amp; CA</th>
-                <th className="px-3 py-3 text-right">MC (Live)</th>
-                <th className="px-3 py-3 text-right">LP</th>
-                <th className="px-3 py-3 text-right">Tuổi token</th>
-                <th className="px-3 py-3 text-right">Holders</th>
-                <th className="px-3 py-3">KOL gọi &amp; Tương tác X</th>
-                <th className="px-3 py-3">Tín hiệu đa nguồn</th>
-                <th className="px-3 py-3">Kiểm tra 5 cổng</th>
-                <th className="py-3 pl-3 pr-4 text-right">Liên kết</th>
+                <th className="py-3 pl-4 pr-3">{t('radar.th_token')}</th>
+                <th className="px-3 py-3 text-right">{t('radar.th_mc')}</th>
+                <th className="px-3 py-3 text-right">{t('radar.th_lp')}</th>
+                <th className="px-3 py-3 text-right">{t('radar.th_age')}</th>
+                <th className="px-3 py-3 text-right">{t('radar.th_holders')}</th>
+                <th className="px-3 py-3">{t('radar.th_caller')}</th>
+                <th className="px-3 py-3">{t('radar.th_signal')}</th>
+                <th className="px-3 py-3">{t('radar.th_gates')}</th>
+                <th className="py-3 pl-3 pr-4 text-right">{t('radar.th_links')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">

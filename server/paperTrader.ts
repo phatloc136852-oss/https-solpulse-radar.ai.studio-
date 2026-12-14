@@ -145,10 +145,9 @@ export class PaperTradingEngine {
   }
 
   private resetAtMs = 0;
-  private static readonly TP_REENTRY_COOLDOWN_MS = 60 * 60_000;
-  private static readonly SL_REENTRY_COOLDOWN_MS = 6 * 60 * 60_000;
-  private static readonly EARLY_UNLOCK_MIN_MS = 60 * 60_000;
-  private static readonly MAX_SL_PER_24H = 2;
+  private static readonly TP_REENTRY_COOLDOWN_MS = 2 * 60 * 60_000;
+  private static readonly SL_REENTRY_COOLDOWN_MS = 24 * 60 * 60_000;
+  private static readonly MAX_SL_PER_24H = 1;
 
   public getStrategyKind(): 'standard' | 'sandbox' {
     return this.strategyKind;
@@ -197,8 +196,8 @@ export class PaperTradingEngine {
 
   public canReenterMint(
     mint: string,
-    token?: MonitoredToken,
-    caiCtx?: CaiReentryContext | null
+    _token?: MonitoredToken,
+    _caiCtx?: CaiReentryContext | null
   ): boolean {
     if (this.hasOpenMint(mint)) return false;
 
@@ -234,22 +233,7 @@ export class PaperTradingEngine {
       return elapsedMs >= PaperTradingEngine.TP_REENTRY_COOLDOWN_MS;
     }
 
-    if (elapsedMs >= PaperTradingEngine.SL_REENTRY_COOLDOWN_MS) {
-      return true;
-    }
-
-    // Smart Early Unlock after SL: wait >= 60m AND require positive momentum + fresh signal/surge + strong CAI score
-    if (elapsedMs >= PaperTradingEngine.EARLY_UNLOCK_MIN_MS && token) {
-      const momentumOk = (token.priceChange5m ?? 0) > 0;
-      const hasFreshSignal =
-        token.calls.some((c) => (Date.parse(c.calledAt) || 0) > latestClosedMs) ||
-        (token.priceChange5m ?? 0) >= 2;
-      const caiOk =
-        !caiCtx?.modelReady || caiCtx.score >= Math.min(85, caiCtx.minScore + 6);
-      return momentumOk && hasFreshSignal && caiOk;
-    }
-
-    return false;
+    return elapsedMs >= PaperTradingEngine.SL_REENTRY_COOLDOWN_MS;
   }
 
   public isMintInCooldown(
