@@ -305,7 +305,18 @@ export function evaluateTokenGates(
 
   // Gate 4: Non-Bot X Caller (and meets minFollowers if profile loaded)
   let nonBotPass: boolean | null = null;
-  const nonBotCalls = token.calls.filter((call) => {
+  const cleanSym = token.symbol.replace(/[^a-z0-9]/gi, '').toLowerCase();
+  const isProjectPlaceholderCall = (call: MonitoredToken['calls'][number]): boolean => {
+    if (call.logVerdict === 'token_social_profile') return true;
+    if (/^\d+$/.test(call.tweetId)) return false;
+    const lower = call.handle.replace(/^@/, '').trim().toLowerCase();
+    const cleanHandle = lower.replace(/[^a-z0-9]/g, '');
+    if (cleanSym.length >= 3 && cleanHandle.includes(cleanSym)) return true;
+    return /(?:_onsol|onsol|official|token|coin|memesol|solana)$/i.test(lower);
+  };
+
+  const kolCandidateCalls = token.calls.filter((c) => !isProjectPlaceholderCall(c));
+  const nonBotCalls = kolCandidateCalls.filter((call) => {
     const kol = kolMap.get(call.handle);
     if (!kol) return true;
     if (criteria.excludeBots && kol.verdict === 'bot') return false;
@@ -315,17 +326,17 @@ export function evaluateTokenGates(
     return true;
   });
 
-  if (token.calls.length === 0) {
+  if (token.calls.length === 0 || kolCandidateCalls.length === 0) {
     nonBotPass = null;
   } else {
-    const anyKolLoaded = token.calls.some((c) => kolMap.has(c.handle));
+    const anyKolLoaded = kolCandidateCalls.some((c) => kolMap.has(c.handle));
     if (!anyKolLoaded) {
       nonBotPass = null;
     } else if (nonBotCalls.length > 0) {
       nonBotPass = true;
     } else {
       nonBotPass = false;
-      const callersDesc = [...new Set(token.calls.map((c) => `@${c.handle}`))].slice(0, 2).join(', ');
+      const callersDesc = [...new Set(kolCandidateCalls.map((c) => `@${c.handle}`))].slice(0, 2).join(', ');
       failReasons.push(`Nguồn gọi là bot hoặc chưa đạt KOL (${callersDesc})`);
     }
   }

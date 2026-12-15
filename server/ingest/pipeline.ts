@@ -877,18 +877,28 @@ export class IngestPipeline {
       const nowIso = new Date().toISOString();
       const criteria = this.deps.getCriteria();
 
-      // Quota-first Gate 5 Sniper: only run X search for tokens that already passed Gates 1-4 (>= criteria.mcMin)!
-      const gate5SniperTargets: Gate5SniperTarget[] = Array.from(this.deps.tokenStore.values())
-        .filter(
-          (t) =>
-            (t.liveMc ?? 0) >= criteria.mcMin &&
-            t.gates.mcPass === true &&
-            t.gates.agePass === true &&
-            t.gates.holdersPass === true &&
-            t.gates.nonBotPass !== false &&
-            t.gates.engagementPass === null &&
-            !t.calls.some((c) => /^\d+$/.test(c.tweetId))
-        )
+      // Quota-first Gate 5 Sniper: prioritize tokens passing Gates 1-4, with high-conviction GMGN fallback so Apify does not sit idle
+      const allNeedGate5 = Array.from(this.deps.tokenStore.values()).filter(
+        (t) =>
+          (t.liveMc ?? 0) >= criteria.mcMin &&
+          t.gates.mcPass === true &&
+          t.gates.agePass === true &&
+          t.gates.engagementPass === null &&
+          !t.calls.some((c) => /^\d+$/.test(c.tweetId))
+      );
+      const strictTargets = allNeedGate5.filter(
+        (t) => t.gates.holdersPass === true && t.gates.nonBotPass !== false
+      );
+      const sniperPool =
+        strictTargets.length > 0
+          ? strictTargets
+          : allNeedGate5.filter(
+              (t) =>
+                t.gates.nonBotPass !== false &&
+                ((t.gmgnRenownedCount ?? 0) >= criteria.minGmgnKol ||
+                  (t.gmgnSmartDegenCount ?? 0) >= criteria.minSmartMoney)
+            );
+      const gate5SniperTargets: Gate5SniperTarget[] = sniperPool
         .sort((a, b) => {
           const aScore =
             (a.gmgnSmartDegenCount ?? 0) * 10 +

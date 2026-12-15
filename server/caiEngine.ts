@@ -78,18 +78,18 @@ export const CAI_DIMENSIONS: DimensionSpec[] = [
 
 const CALLER_WEIGHT = 0.65;
 const COMBO_WEIGHT = 0.45;
-const SMOOTHING_ALPHA = 6;
-const RELIABILITY_K = 6;
+const SMOOTHING_ALPHA = 3;
+const RELIABILITY_K = 3;
 const TIME_DECAY_HALF_LIFE_DAYS = 10;
 const MIN_TIME_WEIGHT = 0.1;
-const LEGACY_REGIME_WEIGHT = 0.12;
+const LEGACY_REGIME_WEIGHT = 0.25;
 const OUT_OF_BAND_MC_WEIGHT = 0.5;
 const CAI_SELF_FEEDBACK_WEIGHT = 0.65;
-const NB_CORRELATION_DAMPING = 0.45;
-const SCORE_LOGIT_SCALE = 32;
+const NB_CORRELATION_DAMPING = 0.6;
+const SCORE_LOGIT_SCALE = 40;
 const MIN_TRAIN_TRADES = 3;
 const MIN_SHADOW_WARMUP_TRADES = 20;
-const MIN_LIVE_SCORE_FLOOR = 52;
+const MIN_LIVE_SCORE_FLOOR = 50;
 const CORE_QUALITY_DIM_IDS = new Set<string>([
   'mcBucket',
   'smartMoneyBucket',
@@ -756,7 +756,7 @@ export class CaiLearningEngine {
     const nowMs = Date.now();
     const minSample = Math.max(3, Math.floor(decided.length * 0.12));
     const cutoffMs = Date.parse(this.memory.regimeCutoffIso) || nowMs;
-    const candidates = [52, 54, 56, 58, 60, 62, 64];
+    const candidates = [50, 52, 54, 56, 58, 60, 62];
 
     // Precompute LOO scores for every decided trade once
     const sortedChrono = [...decided].sort(
@@ -834,7 +834,7 @@ export class CaiLearningEngine {
     if (bestThreshold === null && evaluated.length >= 6) {
       const descScores = evaluated.map((e) => e.score).sort((a, b) => b - a);
       const targetIdx = Math.min(descScores.length - 1, Math.max(2, Math.floor(descScores.length * 0.2)));
-      bestThreshold = Math.min(62, Math.max(MIN_LIVE_SCORE_FLOOR, descScores[targetIdx]));
+      bestThreshold = Math.min(60, Math.max(48, descScores[targetIdx]));
     }
 
     return bestThreshold;
@@ -1178,14 +1178,14 @@ export class CaiLearningEngine {
       .slice(0, 6);
     this.learnedPatterns = [...winDrivers, ...lossTraps];
 
-    // Auto-calibrate minScore from LOO backtest when enabled (never drop below MIN_LIVE_SCORE_FLOOR)
+    // Auto-calibrate minScore from LOO backtest when enabled (allow 48 fallback if needed to prevent 0-pick deadlock)
     if (!options?.skipAutoCalibrate) {
       const calibrated = this.computeAutoCalibratedMinScore(positions);
       if (calibrated !== null) {
-        const floored = Math.max(MIN_LIVE_SCORE_FLOOR, calibrated);
+        const floored = Math.max(48, calibrated);
         this.memory.lastAutoCalibratedMinScore = floored;
         if (this.config.autoCalibrateOnRetrain !== false) {
-          this.config.minScore = Math.max(MIN_LIVE_SCORE_FLOOR, floored);
+          this.config.minScore = floored;
         }
       } else if (this.config.autoCalibrateOnRetrain !== false && this.config.minScore < MIN_LIVE_SCORE_FLOOR) {
         this.config.minScore = MIN_LIVE_SCORE_FLOOR;
@@ -1265,14 +1265,14 @@ export class CaiLearningEngine {
     ) {
       const gemScore = Math.min(68, Math.max(MIN_LIVE_SCORE_FLOOR, Math.round(patch.recommendedMinScore)));
       const looScore = Math.max(
-        MIN_LIVE_SCORE_FLOOR,
+        48,
         this.memory.lastAutoCalibratedMinScore ?? this.config.minScore
       );
       let blended = Math.round((looScore + gemScore * 2) / 3);
-      if (this.backtest.caiPickedCount === 0 && looScore < blended) {
-        blended = Math.min(60, looScore);
+      if (this.backtest.caiPickedCount === 0 || looScore < blended) {
+        blended = this.backtest.caiPickedCount === 0 ? Math.min(58, looScore) : blended;
       }
-      this.config.minScore = Math.min(68, Math.max(MIN_LIVE_SCORE_FLOOR, blended));
+      this.config.minScore = Math.min(68, Math.max(48, blended));
       this.memory.lastAutoCalibratedMinScore = this.config.minScore;
       appliedNotes.push(`Ngưỡng ${this.config.minScore}đ`);
       this.recomputeBacktest(positions);
@@ -1496,7 +1496,7 @@ export class CaiLearningEngine {
         (fv.gmgnKolBucket === 'KOL GMGN < 3' || fv.gmgnKolBucket === 'KOL GMGN 3–7'));
 
     if (blockedMatch) {
-      const trapPenalty = -0.55;
+      const trapPenalty = -0.35;
       rawLogitSum += trapPenalty;
       factors.push({
         feature: 'Cảnh báo não AI',
@@ -1518,18 +1518,19 @@ export class CaiLearningEngine {
     const bePenalty =
       estWinProb < breakEvenProb
         ? isWarmup
-          ? Math.min(3, Math.round((breakEvenProb - estWinProb) * 10))
-          : Math.min(8, Math.round((breakEvenProb - estWinProb) * 28))
+          ? Math.min(2, Math.round((breakEvenProb - estWinProb) * 8))
+          : Math.min(5, Math.round((breakEvenProb - estWinProb) * 14))
         : 0;
     let score = Math.max(
       0,
       Math.min(100, Math.round(50 + dampedLogitShift * SCORE_LOGIT_SCALE - bePenalty))
     );
     if (
-      (blockedMatch && blockedMatch.winRatePct <= 15 && blockedMatch.tp + blockedMatch.sl >= 8 && !hasStrongOnChainBacking) ||
-      isLowMcLowKolTrap
+      !hasStrongOnChainBacking &&
+      ((blockedMatch && blockedMatch.winRatePct <= 12 && blockedMatch.tp + blockedMatch.sl >= 10) ||
+        isLowMcLowKolTrap)
     ) {
-      score = Math.min(score, MIN_LIVE_SCORE_FLOOR - 2);
+      score = Math.min(score, MIN_LIVE_SCORE_FLOOR - 4);
     }
 
     const sortedPos = [...factors]

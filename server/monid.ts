@@ -60,7 +60,7 @@ function loadMonidBudgetState(): MonidBudgetState {
         sftRecentHourCallsMs: pruneHourCalls(parsed.sftRecentHourCallsMs, nowMs),
         sftCooldownUntilMs:
           typeof parsed.sftCooldownUntilMs === 'number' && parsed.sftCooldownUntilMs > nowMs
-            ? parsed.sftCooldownUntilMs
+            ? Math.min(parsed.sftCooldownUntilMs, nowMs + 24 * 3_600_000)
             : 0,
         lastCallAtMs: typeof parsed.lastCallAtMs === 'number' ? parsed.lastCallAtMs : 0,
         last429AtMs: sameDay && typeof parsed.last429AtMs === 'number' ? parsed.last429AtMs : 0,
@@ -112,6 +112,7 @@ function refreshAndGetBudgetState(): MonidBudgetState {
       sftSearchCallsToday: 0,
       sftProfileCallsToday: 0,
       sft429CountToday: 0,
+      sftCooldownUntilMs: 0,
       last429AtMs: 0,
       last429Reason: null,
     };
@@ -120,6 +121,9 @@ function refreshAndGetBudgetState(): MonidBudgetState {
     monidBudgetState.sftRecentHourCallsMs,
     nowMs
   );
+  if (monidBudgetState.sftCooldownUntilMs > nowMs + 24 * 3_600_000) {
+    monidBudgetState.sftCooldownUntilMs = nowMs + 24 * 3_600_000;
+  }
   if (monidBudgetState.sftCooldownUntilMs > 0 && nowMs >= monidBudgetState.sftCooldownUntilMs) {
     monidBudgetState.sftCooldownUntilMs = 0;
   }
@@ -170,7 +174,8 @@ export function getMonidCooldownRemainingSec(): number {
 
 export function setMonidCooldown(seconds: number): void {
   const state = refreshAndGetBudgetState();
-  state.sftCooldownUntilMs = Date.now() + Math.max(10, seconds + 5) * 1000;
+  const boundedSec = Math.min(24 * 3600, Math.max(10, seconds + 5));
+  state.sftCooldownUntilMs = Date.now() + boundedSec * 1000;
   saveMonidBudgetState(state);
 }
 
@@ -405,23 +410,25 @@ async function callMonidRun<T>(
 
     if (res.status === 429) {
       const errText = await res.text().catch(() => '');
-      let cooldownSec = 120;
+      let rawCooldownSec = 60;
       const match = errText.match(/retry after\s+(\d+)\s*s/i);
       if (match) {
-        cooldownSec = Math.max(120, Number.parseInt(match[1], 10));
+        rawCooldownSec = Number.parseInt(match[1], 10);
       } else {
         const retryHeader = res.headers.get('retry-after');
         if (retryHeader) {
           const parsed = Number.parseInt(retryHeader, 10);
-          if (!Number.isNaN(parsed) && parsed > 0) cooldownSec = Math.max(120, parsed);
+          if (!Number.isNaN(parsed) && parsed > 0) rawCooldownSec = parsed;
         }
       }
       if (provider === 'sft') {
         const state = refreshAndGetBudgetState();
         state.sft429CountToday += 1;
-        // Exponential backoff multiplier on repeated 429s to prevent spamming
-        const backoffMultiplier = Math.min(8, state.sft429CountToday);
-        const adjustedCooldown = Math.max(180, cooldownSec * backoffMultiplier);
+        // Only backoff short burst limits (<= 60s); never multiply server-provided multi-hour daily resets!
+        const adjustedCooldown =
+          rawCooldownSec > 60
+            ? Math.min(24 * 3600, rawCooldownSec)
+            : Math.min(1800, Math.max(120, rawCooldownSec * Math.pow(2, Math.min(4, state.sft429CountToday - 1))));
         setMonidCooldown(adjustedCooldown);
         state.last429AtMs = Date.now();
         state.last429Reason = errText.slice(0, 140) || `HTTP 429 (chờ ${adjustedCooldown}s)`;
@@ -430,7 +437,7 @@ async function callMonidRun<T>(
           `[Monid] HTTP 429 on ${endpoint} -> cooldown ${adjustedCooldown}s (hôm nay: ${state.sftCallsToday}/${MONID_DAILY_SFT_BUDGET}, 1h: ${state.sftRecentHourCallsMs.length}/${MONID_HOURLY_SFT_BUDGET}, 429#: ${state.sft429CountToday})`
         );
       } else if (provider === 'tinyfish') {
-        tinyfishCooldownUntilMs = Date.now() + Math.max(60, cooldownSec + 10) * 1000;
+        tinyfishCooldownUntilMs = Date.now() + Math.min(3600, Math.max(60, rawCooldownSec + 10)) * 1000;
       }
       return null;
     }
