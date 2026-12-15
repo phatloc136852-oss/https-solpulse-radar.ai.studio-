@@ -7,6 +7,7 @@ import type {
   PaperTradePosition,
 } from '../src/shared/types.ts';
 import { CAI_DIMENSIONS, type GeminiBrainPatch } from './caiEngine.ts';
+import { computeTokenBuySellRatio } from './liveFetcher.ts';
 
 const FREE_MODELS = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
 
@@ -118,8 +119,8 @@ export async function runGeminiBrainReflection(
 
   const prompt = `Bạn là bộ não chiến lược tự học của Module CAI trên Solana.
 Hãy đọc kết quả gần nhất (gồm cả Paper Trading lẫn Sổ Kèo CAI Đã Gọi), đối chiếu với bài học cũ (existingLessons), rồi xuất bản cập nhật JSON để tự nạp vào não CAI:
-1) Đề xuất recommendedMinScore (48–72) hợp lý so với hòa vốn thực (${context.breakEvenWinRatePct}% WR) và backtest.
-2) Điều chỉnh multiplier (0.5–1.6) cho tối đa 4 chiều trong availableDimensions (chỉ dùng đúng dimensionId hợp lệ).
+1) Đề xuất recommendedMinScore (50–68) hợp lý so với hòa vốn thực (${context.breakEvenWinRatePct}% WR) và backtest — TUYỆT ĐỐI không đẩy ngưỡng cao tới mức backtest.caiPickedCount = 0 (tự khóa chết không gọi nổi kèo mới).
+2) Điều chỉnh multiplier cho tối đa 4 chiều trong availableDimensions (chỉ dùng đúng dimensionId hợp lệ). Lưu ý: không giảm các tín hiệu on-chain cốt lõi (gmgnKolBucket, smartMoneyBucket, bundlerBucket, mcBucket) xuống dưới 0.85 — chỉ giảm dưới 0.85 với tín hiệu nhiễu như tuổi/tương tác/áp lực 24h.
 3) Chọn tối đa 3 trapComboKeysToPenalize từ danh sách losingCombos (chỉ chọn đúng chuỗi 'key' có thật trong losingCombos nếu WR rất thấp).
 4) Viết lessonSummary (tiếng Việt ngắn gọn <= 180 ký tự) đúc kết bài học mới rút ra để ghi vào bộ nhớ dài hạn.
 
@@ -225,10 +226,7 @@ export async function evaluatePreTradeWithGemini(
     token.liveMc && token.liveMc > 0 && token.liveLp
       ? Number(((token.liveLp / token.liveMc) * 100).toFixed(1))
       : null;
-  const buySellRatio =
-    typeof token.buys24h === 'number' && typeof token.sells24h === 'number' && token.sells24h > 0
-      ? Number((token.buys24h / token.sells24h).toFixed(2))
-      : null;
+  const buySellRatio = computeTokenBuySellRatio(token);
 
   const payload = {
     symbol: token.symbol,

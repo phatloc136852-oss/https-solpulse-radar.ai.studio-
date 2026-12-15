@@ -118,6 +118,7 @@ const preTradeInFlightMints = new Set<string>();
 let isCaiAiLearning = false;
 let lastAutoAiLearnMs = 0;
 let closedTradesSinceAiLearn = 0;
+let lastGeminiTrainedSignature = '';
 
 function isAllowedWebhookUrl(raw: string): boolean {
   try {
@@ -292,18 +293,27 @@ async function processPendingPreTradeApprovals(pending: PendingPreTradeApproval[
   }
 }
 
-async function triggerCaiGeminiBrainLearning(): Promise<void> {
-  if (isCaiAiLearning || !hasGeminiApiKey()) return;
+async function triggerCaiGeminiBrainLearning(force = false): Promise<boolean> {
+  if (isCaiAiLearning || !hasGeminiApiKey()) return false;
+  const currentSnap = caiEngine.getSnapshot();
+  const sig = `${currentSnap.trainedTradesCount}:${currentSnap.modelVersion}`;
+  if (!force && sig === lastGeminiTrainedSignature) {
+    closedTradesSinceAiLearn = 0;
+    return false;
+  }
   isCaiAiLearning = true;
   try {
     const stdPositions = strategyManager.standardTrader.getPositions();
-    const res = await runGeminiBrainReflection(caiEngine.getSnapshot(), stdPositions);
+    const res = await runGeminiBrainReflection(currentSnap, stdPositions);
     caiEngine.applyGeminiBrainUpdate(res.ok ? res.patch : null, stdPositions, {
       error: res.ok ? null : res.error,
     });
     lastAutoAiLearnMs = Date.now();
     closedTradesSinceAiLearn = 0;
+    const updatedSnap = caiEngine.getSnapshot();
+    lastGeminiTrainedSignature = `${updatedSnap.trainedTradesCount}:${updatedSnap.modelVersion}`;
     persistCaiSnapshot();
+    return true;
   } finally {
     isCaiAiLearning = false;
   }
@@ -444,9 +454,7 @@ async function runPaperPollCycle(): Promise<void> {
           Date.now() - lastAutoAiLearnMs >= AUTO_AI_LEARN_COOLDOWN_MS &&
           hasGeminiApiKey()
         ) {
-          void triggerCaiGeminiBrainLearning().then(() => {
-            syncCaiAndBroadcast(true);
-          });
+          await triggerCaiGeminiBrainLearning();
         }
       }
 
@@ -904,7 +912,7 @@ async function startServer() {
 
     tokenStore.set(mintRaw, token);
     void upsertTokenRecord(token);
-    pipeline.reevaluateAllAndCheckAlerts();
+    await pipeline.reevaluateAllAndCheckAlerts();
 
     broadcast({
       type: 'kols:updated',

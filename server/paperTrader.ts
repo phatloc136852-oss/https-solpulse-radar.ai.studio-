@@ -13,6 +13,7 @@ import {
   DEFAULT_STANDARD_PAPER_CONFIG,
 } from '../src/shared/types.ts';
 import type { DexPair, GeckoOhlcvCandle } from './liveFetcher.ts';
+import { computeTokenBuySellRatio } from './liveFetcher.ts';
 import { estimateEntrySlippagePct } from './engine/slippage.ts';
 
 export interface CaiReentryContext {
@@ -286,13 +287,7 @@ export class PaperTradingEngine {
         : alert.mc;
     const nowIso = new Date().toISOString();
 
-    const entryBuySellRatio =
-      token &&
-      typeof token.buys24h === 'number' &&
-      typeof token.sells24h === 'number' &&
-      token.sells24h > 0
-        ? Number((token.buys24h / token.sells24h).toFixed(2))
-        : null;
+    const entryBuySellRatio = token ? computeTokenBuySellRatio(token) : null;
 
     const effectiveSlippagePct = estimateEntrySlippagePct({
       buyAmountSol: this.config.buyAmountSol,

@@ -40,6 +40,8 @@ export interface DexPair {
   };
   priceUsd?: string;
   txns?: {
+    m5?: { buys?: number; sells?: number };
+    h1?: { buys?: number; sells?: number };
     h24?: { buys?: number; sells?: number };
   };
   volume?: {
@@ -61,6 +63,27 @@ export interface DexPair {
     websites?: Array<{ label?: string; url?: string }>;
     socials?: Array<{ type?: string; url?: string }>;
   };
+}
+
+export function computeTokenBuySellRatio(
+  token: Pick<MonitoredToken, 'buys5m' | 'sells5m' | 'buys1h' | 'sells1h' | 'buys24h' | 'sells24h'>
+): number | null {
+  const b5 = token.buys5m;
+  const s5 = token.sells5m;
+  if (typeof b5 === 'number' && typeof s5 === 'number' && b5 + s5 >= 5) {
+    if (s5 > 0) return Number((b5 / s5).toFixed(2));
+    if (b5 >= 3) return 3.0;
+  }
+  const b1 = token.buys1h;
+  const s1 = token.sells1h;
+  if (typeof b1 === 'number' && typeof s1 === 'number' && b1 + s1 >= 8) {
+    if (s1 > 0) return Number((b1 / s1).toFixed(2));
+    if (b1 >= 5) return 3.0;
+  }
+  if (typeof token.buys24h === 'number' && typeof token.sells24h === 'number' && token.sells24h > 0) {
+    return Number((token.buys24h / token.sells24h).toFixed(2));
+  }
+  return null;
 }
 
 export async function fetchDexScreenerBatch(mints: string[]): Promise<Map<string, DexPair>> {
@@ -109,6 +132,10 @@ export function applyDexPairToToken(token: MonitoredToken, pair: DexPair | undef
     priceChange1h: pair.priceChange?.h1 ?? token.priceChange1h,
     priceChange24h: pair.priceChange?.h24 ?? token.priceChange24h,
     volume24h: pair.volume?.h24 ?? token.volume24h,
+    buys5m: pair.txns?.m5?.buys ?? token.buys5m ?? null,
+    sells5m: pair.txns?.m5?.sells ?? token.sells5m ?? null,
+    buys1h: pair.txns?.h1?.buys ?? token.buys1h ?? null,
+    sells1h: pair.txns?.h1?.sells ?? token.sells1h ?? null,
     buys24h: pair.txns?.h24?.buys ?? token.buys24h,
     sells24h: pair.txns?.h24?.sells ?? token.sells24h,
     liveMc: mc !== null && Number.isFinite(mc) ? mc : token.liveMc,

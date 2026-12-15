@@ -163,6 +163,10 @@ export interface MonitoredToken {
   volume24h: number | null;
   buys24h: number | null;
   sells24h: number | null;
+  buys5m?: number | null;
+  sells5m?: number | null;
+  buys1h?: number | null;
+  sells1h?: number | null;
   liveMc: number | null;
   liveLp: number | null;
   pairCreatedAt: number | null;

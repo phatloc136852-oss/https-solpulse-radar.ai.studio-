@@ -26,7 +26,7 @@ import {
   type LearnedComboStat,
 } from './forensics.ts';
 import { getRecentCaiDecisions } from './db/repository.ts';
-import type { DexPair, GeckoOhlcvCandle } from './liveFetcher.ts';
+import { computeTokenBuySellRatio, type DexPair, type GeckoOhlcvCandle } from './liveFetcher.ts';
 
 export interface FeatureVector {
   mcBucket: string | null;
@@ -89,10 +89,31 @@ const NB_CORRELATION_DAMPING = 0.45;
 const SCORE_LOGIT_SCALE = 32;
 const MIN_TRAIN_TRADES = 3;
 const MIN_SHADOW_WARMUP_TRADES = 20;
-const MIN_LIVE_SCORE_FLOOR = 58;
+const MIN_LIVE_SCORE_FLOOR = 52;
+const CORE_QUALITY_DIM_IDS = new Set<string>([
+  'mcBucket',
+  'smartMoneyBucket',
+  'bundlerBucket',
+  'gmgnKolBucket',
+]);
+const NON_KOL_CALLER_HANDLES = new Set<string>([
+  'unknown',
+  'bitcoincom',
+  'coindesk',
+  'cointelegraph',
+  'decryptmedia',
+  'theblock__',
+  'blockworks_',
+  'watcher_guru',
+  'solana',
+  'pumpdotfun',
+  'dexscreener',
+  'gmgnai',
+  'webradar',
+]);
 const CLEAN_REGIME_CUTOFF_ISO = '2026-12-14T09:30:00.000Z';
 const CLEAN_REGIME_CUTOFF_MS = Date.parse(CLEAN_REGIME_CUTOFF_ISO);
-const PRIOR_PSEUDO_COUNT = 6;
+const PRIOR_PSEUDO_COUNT = 2;
 const PRIOR_WIN_RATE = 0.35;
 const TP_REENTRY_COOLDOWN_MS = 2 * 60 * 60_000;
 const SL_REENTRY_COOLDOWN_MS = 24 * 60 * 60_000;
@@ -304,7 +325,10 @@ function extractFeatureVector(input: {
           : 'X > 1.000 tương tác';
 
   const trimmedCaller = (input.caller ?? '').trim().toLowerCase();
-  const callerKey = trimmedCaller.length > 0 ? trimmedCaller : 'unknown';
+  const callerKey =
+    trimmedCaller.length > 0 && !NON_KOL_CALLER_HANDLES.has(trimmedCaller)
+      ? trimmedCaller
+      : 'unknown';
 
   const comboTags = extractComboTags(input);
   const comboKeys = buildPairComboKeys(comboTags).map((p) => p.key);
@@ -415,7 +439,8 @@ export class CaiLearningEngine {
     if (input.dimensionMultipliers && typeof input.dimensionMultipliers === 'object') {
       for (const [k, v] of Object.entries(input.dimensionMultipliers)) {
         if (validDims.has(k) && typeof v === 'number' && Number.isFinite(v)) {
-          multipliers[k] = Number(Math.min(1.8, Math.max(0.4, v)).toFixed(2));
+          const minMult = CORE_QUALITY_DIM_IDS.has(k) ? 0.85 : 0.4;
+          multipliers[k] = Number(Math.min(1.8, Math.max(minMult, v)).toFixed(2));
         }
       }
     }
@@ -729,9 +754,9 @@ export class CaiLearningEngine {
     if (decided.length < 12) return null;
 
     const nowMs = Date.now();
-    const minSample = Math.max(4, Math.floor(decided.length * 0.12));
+    const minSample = Math.max(3, Math.floor(decided.length * 0.12));
     const cutoffMs = Date.parse(this.memory.regimeCutoffIso) || nowMs;
-    const candidates = [58, 60, 62, 64, 66, 68];
+    const candidates = [52, 54, 56, 58, 60, 62, 64];
 
     // Precompute LOO scores for every decided trade once
     const sortedChrono = [...decided].sort(
@@ -804,6 +829,12 @@ export class CaiLearningEngine {
         bestObjective = objective;
         bestThreshold = th;
       }
+    }
+
+    if (bestThreshold === null && evaluated.length >= 6) {
+      const descScores = evaluated.map((e) => e.score).sort((a, b) => b - a);
+      const targetIdx = Math.min(descScores.length - 1, Math.max(2, Math.floor(descScores.length * 0.2)));
+      bestThreshold = Math.min(62, Math.max(MIN_LIVE_SCORE_FLOOR, descScores[targetIdx]));
     }
 
     return bestThreshold;
@@ -1042,8 +1073,9 @@ export class CaiLearningEngine {
     this.weightedTotalTp = totalWTp;
     this.weightedTotalSl = totalWSl;
     const totalW = totalWTp + totalWSl;
+    const effectivePriorWr = Math.min(PRIOR_WIN_RATE, Math.max(0.18, this.baselineWinRate + 0.04));
     this.weightedBaselineWinRate =
-      clampProb((totalWTp + PRIOR_PSEUDO_COUNT * PRIOR_WIN_RATE) / (totalW + PRIOR_PSEUDO_COUNT));
+      clampProb((totalWTp + PRIOR_PSEUDO_COUNT * effectivePriorWr) / (totalW + PRIOR_PSEUDO_COUNT));
     const baselineLogit = logit(this.weightedBaselineWinRate);
 
     const patterns: CaiDistilledPattern[] = [];
@@ -1190,7 +1222,8 @@ export class CaiLearningEngine {
       for (const adj of patch.dimensionAdjustments.slice(0, 5)) {
         if (!adj || !validDims.has(adj.dimensionId)) continue;
         if (typeof adj.multiplier !== 'number' || !Number.isFinite(adj.multiplier)) continue;
-        const clamped = Number(Math.min(1.6, Math.max(0.5, adj.multiplier)).toFixed(2));
+        const minMult = CORE_QUALITY_DIM_IDS.has(adj.dimensionId) ? 0.85 : 0.5;
+        const clamped = Number(Math.min(1.6, Math.max(minMult, adj.multiplier)).toFixed(2));
         this.memory.dimensionMultipliers[adj.dimensionId] = clamped;
         const dimTitle = CAI_DIMENSIONS.find((d) => d.id === adj.dimensionId)?.title || adj.dimensionId;
         appliedNotes.push(`${dimTitle} x${clamped}`);
@@ -1221,7 +1254,8 @@ export class CaiLearningEngine {
       { bumpVersion: false }
     );
 
-    // Blend Gemini's recommendedMinScore cautiously only after warm-up (>=20 settled trades)
+    // Blend Gemini's recommendedMinScore cautiously only after warm-up (>=20 settled trades),
+    // and never push minScore into a 0-pick deadlock relative to LOO backtest
     const settledCount = positions.filter((p) => p.status === 'tp_hit' || p.status === 'sl_hit').length;
     if (
       settledCount >= MIN_SHADOW_WARMUP_TRADES &&
@@ -1229,27 +1263,44 @@ export class CaiLearningEngine {
       typeof patch.recommendedMinScore === 'number' &&
       Number.isFinite(patch.recommendedMinScore)
     ) {
-      const gemScore = Math.min(72, Math.max(MIN_LIVE_SCORE_FLOOR, Math.round(patch.recommendedMinScore)));
+      const gemScore = Math.min(68, Math.max(MIN_LIVE_SCORE_FLOOR, Math.round(patch.recommendedMinScore)));
       const looScore = Math.max(
         MIN_LIVE_SCORE_FLOOR,
         this.memory.lastAutoCalibratedMinScore ?? this.config.minScore
       );
-      const blended = Math.round((looScore + gemScore * 2) / 3);
-      this.config.minScore = Math.min(75, Math.max(MIN_LIVE_SCORE_FLOOR, blended));
+      let blended = Math.round((looScore + gemScore * 2) / 3);
+      if (this.backtest.caiPickedCount === 0 && looScore < blended) {
+        blended = Math.min(60, looScore);
+      }
+      this.config.minScore = Math.min(68, Math.max(MIN_LIVE_SCORE_FLOOR, blended));
       this.memory.lastAutoCalibratedMinScore = this.config.minScore;
       appliedNotes.push(`Ngưỡng ${this.config.minScore}đ`);
       this.recomputeBacktest(positions);
     }
 
     if (patch.lessonSummary && patch.lessonSummary.trim().length > 0) {
-      const lesson: CaiLessonEntry = {
-        id: `lesson-${Date.now()}`,
-        createdAt: nowIso,
-        modelVersion: this.memory.modelVersion,
-        summary: patch.lessonSummary.trim().slice(0, 220),
-        adjustmentNote: appliedNotes.join(' · ').slice(0, 200) || 'Cập nhật trọng số cân bằng',
-      };
-      this.memory.aiLessons = [lesson, ...this.memory.aiLessons].slice(0, 12);
+      const nextSummary = patch.lessonSummary.trim().slice(0, 220);
+      const nextNote = appliedNotes.join(' · ').slice(0, 200) || 'Cập nhật trọng số cân bằng';
+      const topLesson = this.memory.aiLessons[0];
+      const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+      const isDuplicateTop =
+        Boolean(topLesson) &&
+        topLesson.modelVersion === this.memory.modelVersion &&
+        norm(topLesson.summary) === norm(nextSummary);
+
+      if (isDuplicateTop && topLesson) {
+        topLesson.createdAt = nowIso;
+        topLesson.adjustmentNote = nextNote;
+      } else {
+        const lesson: CaiLessonEntry = {
+          id: `lesson-${Date.now()}`,
+          createdAt: nowIso,
+          modelVersion: this.memory.modelVersion,
+          summary: nextSummary,
+          adjustmentNote: nextNote,
+        };
+        this.memory.aiLessons = [lesson, ...this.memory.aiLessons].slice(0, 12);
+      }
     }
 
     this.saveToDisk();
@@ -1278,8 +1329,9 @@ export class CaiLearningEngine {
       ? Math.max(0, this.weightedTotalSl - (!leaveOut.isWin ? leaveOut.timeWeight : 0))
       : this.weightedTotalSl;
     const looTotalW = looWTp + looWSl;
+    const effectivePriorWr = Math.min(PRIOR_WIN_RATE, Math.max(0.18, this.baselineWinRate + 0.04));
     const baseWr =
-      clampProb((looWTp + PRIOR_PSEUDO_COUNT * PRIOR_WIN_RATE) / (looTotalW + PRIOR_PSEUDO_COUNT));
+      clampProb((looWTp + PRIOR_PSEUDO_COUNT * effectivePriorWr) / (looTotalW + PRIOR_PSEUDO_COUNT));
     const baseLogit = logit(baseWr);
 
     let rawLogitSum = 0;
@@ -1434,11 +1486,14 @@ export class CaiLearningEngine {
       (fv.gmgnKolBucket === 'KOL GMGN 3–7' &&
         (fv.smartMoneyBucket === 'Smart Money < 15' ||
           fv.smartMoneyBucket === 'Smart Money 15–49'));
+    const hasStrongOnChainBacking =
+      fv.gmgnKolBucket === 'KOL GMGN ≥ 8' &&
+      (fv.smartMoneyBucket === 'Smart Money ≥ 100' || fv.smartMoneyBucket === 'Smart Money 50–99');
     const isLowMcLowKolTrap =
-      fv.mcBucket === 'MC < $60K' ||
+      isToxicGmgnTrap ||
+      (fv.mcBucket === 'MC < $60K' && !hasStrongOnChainBacking) ||
       (fv.mcBucket === 'MC $60K–$100K' &&
-        (fv.gmgnKolBucket === 'KOL GMGN < 3' || fv.gmgnKolBucket === 'KOL GMGN 3–7')) ||
-      isToxicGmgnTrap;
+        (fv.gmgnKolBucket === 'KOL GMGN < 3' || fv.gmgnKolBucket === 'KOL GMGN 3–7'));
 
     if (blockedMatch) {
       const trapPenalty = -0.55;
@@ -1471,10 +1526,10 @@ export class CaiLearningEngine {
       Math.min(100, Math.round(50 + dampedLogitShift * SCORE_LOGIT_SCALE - bePenalty))
     );
     if (
-      (blockedMatch && blockedMatch.winRatePct <= 20 && blockedMatch.tp + blockedMatch.sl >= 6) ||
+      (blockedMatch && blockedMatch.winRatePct <= 15 && blockedMatch.tp + blockedMatch.sl >= 8 && !hasStrongOnChainBacking) ||
       isLowMcLowKolTrap
     ) {
-      score = Math.min(score, MIN_LIVE_SCORE_FLOOR - 3);
+      score = Math.min(score, MIN_LIVE_SCORE_FLOOR - 2);
     }
 
     const sortedPos = [...factors]
@@ -1590,10 +1645,7 @@ export class CaiLearningEngine {
 
   public evaluateToken(token: MonitoredToken): CaiEvaluation {
     const bestCall = token.calls.find((c) => c.handle === token.bestCaller) || token.calls[0];
-    const buySellRatio =
-      typeof token.buys24h === 'number' && typeof token.sells24h === 'number' && token.sells24h > 0
-        ? Number((token.buys24h / token.sells24h).toFixed(2))
-        : null;
+    const buySellRatio = computeTokenBuySellRatio(token);
     const fv = extractFeatureVector({
       mc: token.liveMc,
       lp: token.liveLp ?? null,
@@ -1796,10 +1848,7 @@ export class CaiLearningEngine {
     if (earlyUnlocked) {
       baseReasons.unshift('Phá băng sớm sau SL (hồi + điểm CAI cao)');
     }
-    const buySellRatio =
-      typeof tok.buys24h === 'number' && typeof tok.sells24h === 'number' && tok.sells24h > 0
-        ? Number((tok.buys24h / tok.sells24h).toFixed(2))
-        : null;
+    const buySellRatio = computeTokenBuySellRatio(tok);
 
     const callEv: CaiCallEvent = {
       id: `cai-${tok.mint.slice(0, 6)}-${nowMs}`,

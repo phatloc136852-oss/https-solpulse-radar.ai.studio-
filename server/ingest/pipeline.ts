@@ -51,6 +51,7 @@ import {
 } from '../hunter.ts';
 import {
   applyDexPairToToken,
+  computeTokenBuySellRatio,
   fetchDexScreenerBatch,
   fetchFxTwitterPost,
   fetchFxTwitterProfile,
@@ -67,6 +68,47 @@ import type { RollingCAIndex } from '../rollingIndex.ts';
 
 export const SCAN_INTERVAL_MS = 15_000;
 export const HUNTER_INTERVAL_MS = 30_000;
+
+const NON_KOL_PROJECT_NEWS_HANDLES = new Set([
+  'bitcoincom',
+  'coindesk',
+  'cointelegraph',
+  'decryptmedia',
+  'theblock__',
+  'blockworks_',
+  'watcher_guru',
+  'solana',
+  'pumpdotfun',
+  'dexscreener',
+  'gmgnai',
+  'webradar',
+]);
+
+function isMetadataProjectOrNewsProfile(
+  cand: HuntedSignalCandidate,
+  tokenSymbol: string
+): boolean {
+  const lower = cand.handle.replace(/^@/, '').trim().toLowerCase();
+  if (!lower) return true;
+  if (NON_KOL_PROJECT_NEWS_HANDLES.has(lower)) return true;
+  if (cand.tweetId) return false;
+  if (
+    cand.discoveredVia !== 'dex_x_feed' &&
+    cand.discoveredVia !== 'gecko_solana_feed' &&
+    cand.discoveredVia !== 'gmgn_smart_rank'
+  ) {
+    return false;
+  }
+  const cleanSym = tokenSymbol.replace(/[^a-z0-9]/gi, '').toLowerCase();
+  const cleanHandle = lower.replace(/[^a-z0-9]/g, '');
+  if (cleanSym.length >= 3 && cleanHandle.includes(cleanSym)) {
+    return true;
+  }
+  if (/(?:_onsol|onsol|official|token|coin|memesol|solana)$/i.test(lower)) {
+    return true;
+  }
+  return false;
+}
 
 export interface IngestPipelineDeps {
   tokenStore: Map<string, MonitoredToken>;
@@ -242,7 +284,7 @@ export class IngestPipeline {
     return Boolean(opened.sandboxPos || opened.standardPos);
   }
 
-  public reevaluateAllAndCheckAlerts(): void {
+  public async reevaluateAllAndCheckAlerts(): Promise<void> {
     this.syncSignalsAndClusters();
     const criteria = this.deps.getCriteria();
     const gmgnRequired = hasGmgnApiKey();
@@ -296,19 +338,10 @@ export class IngestPipeline {
     }
 
     if (pendingAlerts.length > 0) {
-      void (async () => {
-        let anyPaper = false;
-        for (const item of pendingAlerts) {
-          const opened = await this.emitAlertAndPaperTrade(item.alert, item.token);
-          if (opened) anyPaper = true;
-        }
-        if (anyPaper) {
-          this.deps.broadcast({
-            type: 'paper:updated',
-            payload: this.deps.strategyManager.getSandboxSnapshotWithBenchmark(),
-          });
-        }
-      })();
+      for (const item of pendingAlerts) {
+        const opened = await this.emitAlertAndPaperTrade(item.alert, item.token);
+        if (opened) paperUpdated = true;
+      }
     }
 
     if (paperUpdated) {
@@ -647,7 +680,11 @@ export class IngestPipeline {
           views: hasMetrics ? (cand.views ?? 0) : null,
           totalInteractions: hasMetrics ? likes + retweets + replies : null,
           delayMinutes: null,
-          logVerdict: cand.tweetId ? 'hunter_tweet' : 'hunter_profile',
+          logVerdict: cand.tweetId
+            ? 'hunter_tweet'
+            : isMetadataProjectOrNewsProfile(cand, tok.symbol)
+              ? 'token_social_profile'
+              : 'hunter_profile',
           logScore: null,
           engagementLoaded: hasMetrics,
         };
@@ -665,10 +702,7 @@ export class IngestPipeline {
         });
         tok.signal = sig;
 
-        const bsr =
-          typeof tok.buys24h === 'number' && typeof tok.sells24h === 'number' && tok.sells24h > 0
-            ? Number((tok.buys24h / tok.sells24h).toFixed(2))
-            : null;
+        const bsr = computeTokenBuySellRatio(tok);
 
         await upsertTokenRecord(tok);
         await insertTokenCallRecord({
@@ -720,7 +754,8 @@ export class IngestPipeline {
 
       this.deps.tokenStore.set(cand.mint, tok);
 
-      if (!this.deps.kolStore.has(cand.handle)) {
+      const skipAsProjectOrNewsProfile = isMetadataProjectOrNewsProfile(cand, tok.symbol);
+      if (!skipAsProjectOrNewsProfile && !this.deps.kolStore.has(cand.handle)) {
         const newKol: KolProfile = {
           handle: cand.handle,
           name: cand.authorName || cand.handle,
@@ -783,7 +818,7 @@ export class IngestPipeline {
 
     if (addedTokens > 0 || addedCalls > 0 || addedKols > 0) {
       this.deps.rollingIndex.flushPersist();
-      this.reevaluateAllAndCheckAlerts();
+      await this.reevaluateAllAndCheckAlerts();
     }
 
     return { addedKols, addedTokens, addedCalls, perSourceStats };
@@ -850,7 +885,7 @@ export class IngestPipeline {
             t.gates.mcPass === true &&
             t.gates.agePass === true &&
             t.gates.holdersPass === true &&
-            t.gates.nonBotPass === true &&
+            t.gates.nonBotPass !== false &&
             t.gates.engagementPass === null &&
             !t.calls.some((c) => /^\d+$/.test(c.tweetId))
         )
@@ -1053,9 +1088,15 @@ export class IngestPipeline {
       }
 
       const tokensArr = Array.from(this.deps.tokenStore.values());
+      const priorityMcMin = criteria.mcMin >= 100_000 ? 85_000 : criteria.mcMin;
       const priorityTokens = tokensArr
         .filter((t) => {
-          if (t.liveMc === null || t.liveMc < 85_000) return false;
+          if (
+            t.source !== 'manual' &&
+            (t.liveMc === null || t.liveMc < priorityMcMin || t.liveMc > criteria.mcMax * 1.15)
+          ) {
+            return false;
+          }
           const needsHydration =
             t.holders === null ||
             t.gmgnSmartDegenCount == null ||
@@ -1200,7 +1241,7 @@ export class IngestPipeline {
         );
       }
 
-      this.reevaluateAllAndCheckAlerts();
+      await this.reevaluateAllAndCheckAlerts();
       this.scanCycleCount += 1;
       this.lastScanAt = new Date().toISOString();
       this.nextScanAt = new Date(Date.now() + SCAN_INTERVAL_MS).toISOString();

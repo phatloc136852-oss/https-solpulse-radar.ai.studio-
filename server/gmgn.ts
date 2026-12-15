@@ -112,6 +112,8 @@ export function applyGmgnSnapshotToToken(
     priceUsd: token.priceUsd ?? snap.priceUsd,
     priceChange5m: token.priceChange5m ?? snap.priceChange5m,
     priceChange1h: token.priceChange1h ?? snap.priceChange1h,
+    buys1h: token.buys1h ?? snap.buys1h ?? null,
+    sells1h: token.sells1h ?? snap.sells1h ?? null,
     liveMc: token.liveMc ?? snap.marketCap,
     liveLp: token.liveLp ?? snap.liquidity,
     liveAgeMinutes: token.liveAgeMinutes ?? liveAgeMinutes,
@@ -555,6 +557,15 @@ export async function fetchGmgnTokenInfoCached(mint: string): Promise<GmgnTokenS
   const lpLockedPct =
     lockRate !== null && lockRate <= 1 ? Number((lockRate * 100).toFixed(1)) : lockRate;
 
+  const price5mRef = toFiniteNumber(d.price?.price_5m);
+  const price1hRef = toFiniteNumber(d.price?.price_1h);
+  const computePctFromRefPrice = (ref: number | null): number | null => {
+    if (priceUsd === null || !(priceUsd > 0) || ref === null || !(ref > 0)) return null;
+    const ratio = ref / priceUsd;
+    if (ratio < 0.05 || ratio > 20) return null;
+    return Number((((priceUsd - ref) / ref) * 100).toFixed(2));
+  };
+
   const snap: GmgnTokenSnapshot = {
     mint,
     symbol: d.symbol || null,
@@ -564,8 +575,8 @@ export async function fetchGmgnTokenInfoCached(mint: string): Promise<GmgnTokenS
     marketCap,
     liquidity: toFiniteNumber(d.liquidity),
     volume1h: toFiniteNumber(d.price?.volume_1h),
-    priceChange5m: null,
-    priceChange1h: null,
+    priceChange5m: computePctFromRefPrice(price5mRef),
+    priceChange1h: computePctFromRefPrice(price1hRef),
     buys1h: typeof d.price?.buys_1h === 'number' ? d.price.buys_1h : null,
     sells1h: typeof d.price?.sells_1h === 'number' ? d.price.sells_1h : null,
     holders: typeof d.holder_count === 'number' ? d.holder_count : null,
