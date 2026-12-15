@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FxAuthorData } from './liveFetcher.ts';
@@ -5,21 +6,22 @@ import type { FxAuthorData } from './liveFetcher.ts';
 const MONID_API_BASE = 'https://api.monid.ai';
 const TINYFISH_DIRECT_API_BASE = 'https://agent.tinyfish.ai/v1';
 const TIMEOUT_MS = 35_000;
-export const MONID_SEARCH_MIN_INTERVAL_MS = 120_000; // 2 minutes between background X searches (~30/hr max, leaving headroom for profile fallback)
+export const MONID_SEARCH_MIN_INTERVAL_MS = 360_000; // 6 minutes between background Gate 5 X searches
 export const MONID_DAILY_SFT_BUDGET = Math.max(
   20,
-  Number(process.env.MONID_DAILY_SFT_BUDGET) || 200
+  Number(process.env.MONID_DAILY_SFT_BUDGET) || 120
 );
 export const MONID_HOURLY_SFT_BUDGET = Math.max(
   5,
-  Number(process.env.MONID_HOURLY_SFT_BUDGET) || 50
+  Number(process.env.MONID_HOURLY_SFT_BUDGET) || 20
 );
 const MONID_BUDGET_PATH = path.resolve(process.cwd(), '.data', 'monid_budget.json');
 const PROFILE_CACHE_TTL_MS = 60 * 60_000; // 1 hour profile cache
 const SEARCH_CACHE_TTL_MS = 4 * 60_000; // 4 minutes search cache
 
-interface MonidBudgetState {
+export interface MonidBudgetState {
   dayKey: string;
+  keyFingerprint?: string;
   sftCallsToday: number;
   sftSearchCallsToday: number;
   sftProfileCallsToday: number;
@@ -29,6 +31,12 @@ interface MonidBudgetState {
   lastCallAtMs: number;
   last429AtMs: number;
   last429Reason: string | null;
+}
+
+function computeMonidKeyFingerprint(): string {
+  const key = process.env.MONID_API_KEY?.trim() || '';
+  if (!key) return '';
+  return crypto.createHash('sha256').update(key).digest('hex').slice(0, 12);
 }
 
 function getUtcDayKey(): string {
@@ -41,37 +49,10 @@ function pruneHourCalls(list: unknown, nowMs: number): number[] {
   return list.filter((ts): ts is number => typeof ts === 'number' && Number.isFinite(ts) && ts > cutoff && ts <= nowMs + 60_000);
 }
 
-function loadMonidBudgetState(): MonidBudgetState {
-  const today = getUtcDayKey();
-  const nowMs = Date.now();
-  try {
-    if (fs.existsSync(MONID_BUDGET_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(MONID_BUDGET_PATH, 'utf8')) as Partial<MonidBudgetState>;
-      const sameDay = parsed.dayKey === today;
-      return {
-        dayKey: today,
-        sftCallsToday: sameDay && typeof parsed.sftCallsToday === 'number' ? parsed.sftCallsToday : 0,
-        sftSearchCallsToday:
-          sameDay && typeof parsed.sftSearchCallsToday === 'number' ? parsed.sftSearchCallsToday : 0,
-        sftProfileCallsToday:
-          sameDay && typeof parsed.sftProfileCallsToday === 'number' ? parsed.sftProfileCallsToday : 0,
-        sft429CountToday:
-          sameDay && typeof parsed.sft429CountToday === 'number' ? parsed.sft429CountToday : 0,
-        sftRecentHourCallsMs: pruneHourCalls(parsed.sftRecentHourCallsMs, nowMs),
-        sftCooldownUntilMs:
-          typeof parsed.sftCooldownUntilMs === 'number' && parsed.sftCooldownUntilMs > nowMs
-            ? Math.min(parsed.sftCooldownUntilMs, nowMs + 24 * 3_600_000)
-            : 0,
-        lastCallAtMs: typeof parsed.lastCallAtMs === 'number' ? parsed.lastCallAtMs : 0,
-        last429AtMs: sameDay && typeof parsed.last429AtMs === 'number' ? parsed.last429AtMs : 0,
-        last429Reason: sameDay && typeof parsed.last429Reason === 'string' ? parsed.last429Reason : null,
-      };
-    }
-  } catch {
-    // fallback below
-  }
+function createCleanBudgetState(today: string, keyFingerprint: string): MonidBudgetState {
   return {
     dayKey: today,
+    keyFingerprint,
     sftCallsToday: 0,
     sftSearchCallsToday: 0,
     sftProfileCallsToday: 0,
@@ -84,7 +65,52 @@ function loadMonidBudgetState(): MonidBudgetState {
   };
 }
 
-function saveMonidBudgetState(state: MonidBudgetState): void {
+function loadMonidBudgetState(): MonidBudgetState {
+  const today = getUtcDayKey();
+  const nowMs = Date.now();
+  const currentFp = computeMonidKeyFingerprint();
+  try {
+    if (fs.existsSync(MONID_BUDGET_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(MONID_BUDGET_PATH, 'utf8')) as Partial<MonidBudgetState>;
+      const storedFp = typeof parsed.keyFingerprint === 'string' ? parsed.keyFingerprint : '';
+      const keyChanged = Boolean(currentFp && storedFp && currentFp !== storedFp);
+      if (keyChanged) {
+        return createCleanBudgetState(today, currentFp);
+      }
+      const sameDay = parsed.dayKey === today;
+      return {
+        dayKey: today,
+        keyFingerprint: currentFp || storedFp,
+        sftCallsToday: sameDay && typeof parsed.sftCallsToday === 'number' ? parsed.sftCallsToday : 0,
+        sftSearchCallsToday:
+          sameDay && typeof parsed.sftSearchCallsToday === 'number' ? parsed.sftSearchCallsToday : 0,
+        sftProfileCallsToday:
+          sameDay && typeof parsed.sftProfileCallsToday === 'number' ? parsed.sftProfileCallsToday : 0,
+        sft429CountToday:
+          sameDay && typeof parsed.sft429CountToday === 'number' ? parsed.sft429CountToday : 0,
+        sftRecentHourCallsMs: sameDay ? pruneHourCalls(parsed.sftRecentHourCallsMs, nowMs) : [],
+        sftCooldownUntilMs:
+          sameDay && typeof parsed.sftCooldownUntilMs === 'number' && parsed.sftCooldownUntilMs > nowMs
+            ? Math.min(parsed.sftCooldownUntilMs, nowMs + 24 * 3_600_000)
+            : 0,
+        lastCallAtMs: typeof parsed.lastCallAtMs === 'number' ? parsed.lastCallAtMs : 0,
+        last429AtMs: sameDay && typeof parsed.last429AtMs === 'number' ? parsed.last429AtMs : 0,
+        last429Reason: sameDay && typeof parsed.last429Reason === 'string' ? parsed.last429Reason : null,
+      };
+    }
+  } catch {
+    // fallback below
+  }
+  return createCleanBudgetState(today, currentFp);
+}
+
+let monidBudgetSyncHook: ((state: MonidBudgetState) => void) | null = null;
+
+export function setMonidBudgetSyncHandler(cb: ((state: MonidBudgetState) => void) | null): void {
+  monidBudgetSyncHook = cb;
+}
+
+function saveMonidBudgetState(state: MonidBudgetState, syncDb = true): void {
   try {
     const dir = path.dirname(MONID_BUDGET_PATH);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -95,6 +121,16 @@ function saveMonidBudgetState(state: MonidBudgetState): void {
   } catch {
     // Non-fatal persistence error
   }
+  if (syncDb && monidBudgetSyncHook) {
+    try {
+      monidBudgetSyncHook({
+        ...state,
+        sftRecentHourCallsMs: [...state.sftRecentHourCallsMs],
+      });
+    } catch {
+      // Ignore sync callback errors
+    }
+  }
 }
 
 let monidBudgetState: MonidBudgetState = loadMonidBudgetState();
@@ -104,18 +140,20 @@ let lastMonidSearchAtMs = 0;
 function refreshAndGetBudgetState(): MonidBudgetState {
   const nowMs = Date.now();
   const today = getUtcDayKey();
+  const currentFp = computeMonidKeyFingerprint();
+  const storedFp = monidBudgetState.keyFingerprint || '';
+
+  if (currentFp && storedFp && currentFp !== storedFp) {
+    monidBudgetState = createCleanBudgetState(today, currentFp);
+    saveMonidBudgetState(monidBudgetState);
+    return monidBudgetState;
+  }
+  if (currentFp && !storedFp) {
+    monidBudgetState.keyFingerprint = currentFp;
+  }
+
   if (monidBudgetState.dayKey !== today) {
-    monidBudgetState = {
-      ...monidBudgetState,
-      dayKey: today,
-      sftCallsToday: 0,
-      sftSearchCallsToday: 0,
-      sftProfileCallsToday: 0,
-      sft429CountToday: 0,
-      sftCooldownUntilMs: 0,
-      last429AtMs: 0,
-      last429Reason: null,
-    };
+    monidBudgetState = createCleanBudgetState(today, currentFp || storedFp);
   }
   monidBudgetState.sftRecentHourCallsMs = pruneHourCalls(
     monidBudgetState.sftRecentHourCallsMs,
@@ -128,6 +166,48 @@ function refreshAndGetBudgetState(): MonidBudgetState {
     monidBudgetState.sftCooldownUntilMs = 0;
   }
   return monidBudgetState;
+}
+
+export function hydrateMonidBudgetState(cloud: Partial<MonidBudgetState> | null | undefined): void {
+  if (!cloud || typeof cloud !== 'object') return;
+  const nowMs = Date.now();
+  const today = getUtcDayKey();
+  const currentFp = computeMonidKeyFingerprint();
+  const cloudFp = typeof cloud.keyFingerprint === 'string' ? cloud.keyFingerprint : '';
+
+  if (cloud.dayKey !== today) return;
+  if (currentFp && cloudFp && cloudFp !== currentFp) {
+    // Cloud state belongs to a previous API key; preserve fresh counters for new key
+    return;
+  }
+
+  const local = refreshAndGetBudgetState();
+  const mergedHourCalls = Array.from(
+    new Set([
+      ...local.sftRecentHourCallsMs,
+      ...pruneHourCalls(cloud.sftRecentHourCallsMs, nowMs),
+    ])
+  ).sort((a, b) => a - b);
+
+  const cloudCooldown =
+    typeof cloud.sftCooldownUntilMs === 'number' && cloud.sftCooldownUntilMs > nowMs
+      ? Math.min(cloud.sftCooldownUntilMs, nowMs + 24 * 3_600_000)
+      : 0;
+
+  monidBudgetState = {
+    dayKey: today,
+    keyFingerprint: currentFp || local.keyFingerprint || cloudFp,
+    sftCallsToday: Math.max(local.sftCallsToday, Number(cloud.sftCallsToday) || 0),
+    sftSearchCallsToday: Math.max(local.sftSearchCallsToday, Number(cloud.sftSearchCallsToday) || 0),
+    sftProfileCallsToday: Math.max(local.sftProfileCallsToday, Number(cloud.sftProfileCallsToday) || 0),
+    sft429CountToday: Math.max(local.sft429CountToday, Number(cloud.sft429CountToday) || 0),
+    sftRecentHourCallsMs: mergedHourCalls,
+    sftCooldownUntilMs: Math.max(local.sftCooldownUntilMs, cloudCooldown),
+    lastCallAtMs: Math.max(local.lastCallAtMs, Number(cloud.lastCallAtMs) || 0),
+    last429AtMs: Math.max(local.last429AtMs, Number(cloud.last429AtMs) || 0),
+    last429Reason: local.last429Reason || (typeof cloud.last429Reason === 'string' ? cloud.last429Reason : null),
+  };
+  saveMonidBudgetState(monidBudgetState, false);
 }
 
 interface ProfileCacheItem {
@@ -159,7 +239,8 @@ export function getTinyFishDirectKey(): string {
 }
 
 export function hasAnyTinyFishCapability(): boolean {
-  return hasTinyFishDirectKey() || hasMonidApiKey();
+  // Pure TinyFish separation: do NOT borrow MONID_API_KEY for TinyFish web scraping
+  return hasTinyFishDirectKey();
 }
 
 export function isMonidInCooldown(): boolean {
@@ -247,7 +328,7 @@ export function getMonidBlockStatusMessage(): string | null {
   return null;
 }
 
-export function getMonidTelemetryTarget(): string {
+export function getMonidTelemetryTarget(waitingGate5 = false): string {
   const q = getMonidQuotaStats();
   const statusTag = q.dailyExhausted
     ? 'Hết quota ngày'
@@ -255,7 +336,9 @@ export function getMonidTelemetryTarget(): string {
       ? `Cooldown ${q.cooldownRemainingSec >= 60 ? `${Math.ceil(q.cooldownRemainingSec / 60)}p` : `${q.cooldownRemainingSec}s`}`
       : q.hourlyExhausted
         ? 'Chờ reset giờ'
-        : 'Sẵn sàng';
+        : waitingGate5
+          ? 'Chờ mục tiêu Gate 5'
+          : 'Sẵn sàng bắn Gate 5';
   return `SFT ${q.callsToday}/${q.dailyBudget}/ngày · ${q.callsInHour}/${q.hourlyBudget}/h · 429:${q.error429Today} · ${statusTag}`;
 }
 
@@ -756,38 +839,8 @@ export async function searchWebWithTinyFish(
     }
   }
 
-  // Route 2: Monid broker fallback using MONID_API_KEY
-  interface TinyFishSearchOutput {
-    query?: string;
-    results?: Array<{
-      title?: string;
-      url?: string;
-      snippet?: string;
-      site_name?: string;
-      date?: string;
-    }>;
-  }
-
-  const output = await callMonidRun<TinyFishSearchOutput>('tinyfish', '/free/search', {
-    queryParams: {
-      query: cleanQuery,
-      recency_minutes: recencyMinutes,
-      domain_type: 'web',
-    },
-  });
-
-  if (!output || !Array.isArray(output.results)) return cached?.results ?? [];
-
-  const results: TinyFishSearchResult[] = output.results.map((r) => ({
-    title: r.title || '',
-    url: r.url || '',
-    snippet: r.snippet || '',
-    siteName: r.site_name,
-    date: r.date,
-  }));
-
-  tinyfishCache.set(cleanQuery, { results, cachedAtMs: Date.now() });
-  return results;
+  // TinyFish direct key only (do not route TinyFish traffic onto MONID_API_KEY)
+  return cached?.results ?? [];
 }
 
 /**
@@ -846,30 +899,8 @@ export async function fetchWebPageWithTinyFish(
     }
   }
 
-  // Route 2: Monid broker fallback using MONID_API_KEY
-  interface TinyFishFetchOutput {
-    results?: Array<{
-      url?: string;
-      text?: string;
-      title?: string;
-      status?: number;
-    }>;
-  }
-
-  const output = await callMonidRun<TinyFishFetchOutput>('tinyfish', '/free/fetch', {
-    body: {
-      urls: validUrls,
-      format: 'markdown',
-    },
-  });
-
-  if (!output || !Array.isArray(output.results)) return [];
-
-  return output.results.map((r) => ({
-    url: r.url || '',
-    markdown: r.text || '',
-    title: r.title,
-  }));
+  // TinyFish direct key only (do not route TinyFish traffic onto MONID_API_KEY)
+  return [];
 }
 
 /**

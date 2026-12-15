@@ -284,13 +284,14 @@ interface FxUserResponse {
 
 export async function fetchFxTwitterProfile(
   handle: string,
-  base: KolProfile
+  base: KolProfile,
+  options?: { allowMonidFallback?: boolean }
 ): Promise<KolProfile> {
   const data = await fetchJsonWithTimeout<FxUserResponse>(
     `https://api.fxtwitter.com/${encodeURIComponent(handle)}`
   );
   if (!data?.user) {
-    if (hasMonidApiKey()) {
+    if (options?.allowMonidFallback && hasMonidApiKey()) {
       try {
         const monidUser = await fetchProfileWithMonid(handle);
         if (monidUser) {

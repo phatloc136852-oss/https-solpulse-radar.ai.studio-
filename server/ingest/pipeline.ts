@@ -855,7 +855,7 @@ export class IngestPipeline {
           src.lastError = null;
         } else if (src.kind === 'x_search_api') {
           if (monidKeyPresent) {
-            src.target = getMonidTelemetryTarget();
+            src.target = getMonidTelemetryTarget(true);
           }
           if (src.status === 'needs_key' && monidReady) {
             src.enabled = true;
@@ -960,7 +960,7 @@ export class IngestPipeline {
               gate5SniperTargets
             );
             if (monidKeyPresent) {
-              src.target = getMonidTelemetryTarget();
+              src.target = getMonidTelemetryTarget(gate5SniperTargets.length === 0);
             }
           } else if (src.kind === 'apify_x_sniper') {
             result = await runApifySniperSource(src.id, forceXSearch, gate5SniperTargets);
@@ -983,10 +983,14 @@ export class IngestPipeline {
             src.consecutiveErrors = cb.consecutiveErrors;
             src.circuitOpenUntil = cb.circuitOpenUntil;
           } else if (result.skipped && src.kind === 'x_search_api' && monidKeyPresent) {
+            src.target = getMonidTelemetryTarget(gate5SniperTargets.length === 0);
             const blockMsg = getMonidBlockStatusMessage();
             if (blockMsg) {
               src.status = 'idle';
               src.lastError = blockMsg;
+            } else {
+              src.status = 'active';
+              src.lastError = null;
             }
           } else if (!result.skipped) {
             await markSourceSuccess(breakerName);

@@ -24,6 +24,7 @@ import {
   recordCaiDecision,
   saveCaiStateToDb,
   saveCriteriaToDb,
+  saveMonidBudgetToDb,
   syncCustomHunterSourcesToDb,
   upsertKolRecord,
   upsertTokenRecord,
@@ -59,6 +60,10 @@ import {
   fetchPoolOhlcvCandles,
   fetchTokenHoldersAndRisk,
 } from './server/liveFetcher.ts';
+import {
+  hydrateMonidBudgetState,
+  setMonidBudgetSyncHandler,
+} from './server/monid.ts';
 import {
   analyzeCaiWithGemini,
   analyzeObserverWithGemini,
@@ -470,9 +475,15 @@ async function runPaperPollCycle(): Promise<void> {
 async function bootHydrateState(): Promise<void> {
   const sbStatus = await verifySupabaseConnectionAndSchema();
   if (sbStatus.schemaReady) {
+    setMonidBudgetSyncHandler((state) => {
+      void saveMonidBudgetToDb(state);
+    });
     try {
       const bundle = await hydrateBootStateFromDb();
       if (bundle) {
+        if (bundle.monidBudget) {
+          hydrateMonidBudgetState(bundle.monidBudget);
+        }
         if (bundle.criteria) {
           const rawCloudCriteria = bundle.criteria as Partial<FilterCriteria>;
           criteria = { ...DEFAULT_FILTER_CRITERIA, ...rawCloudCriteria };
@@ -1201,7 +1212,7 @@ async function startServer() {
       bestSymbol: null,
     };
 
-    const refreshed = await fetchFxTwitterProfile(rawHandle, baseKol);
+    const refreshed = await fetchFxTwitterProfile(rawHandle, baseKol, { allowMonidFallback: true });
     const evaluated = computeKolPerformance(
       evaluateKolBotScore(refreshed, criteria.minFollowers),
       tokenStore.values()

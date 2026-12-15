@@ -15,7 +15,6 @@ import {
   searchXWithMonid,
 } from './monid.ts';
 
-let monidQueryCursor = 0;
 let monidSniperCursor = 0;
 const MONID_SNIPER_COOLDOWN_MS = 12 * 60_000;
 const monidSnipedAtMs = new Map<string, number>();
@@ -1282,60 +1281,33 @@ function matchTweetToSniperTargets(
 }
 
 function pickMonidSearchPlan(
-  rawQuery: string,
   sniperTargets: Gate5SniperTarget[],
-  nowMs: number
-): { query: string; sniperTarget: Gate5SniperTarget | null } {
+  nowMs: number,
+  force = false
+): { query: string; sniperTarget: Gate5SniperTarget } | null {
   const eligibleSniper = sniperTargets.filter(
     (t) => nowMs - (monidSnipedAtMs.get(t.mint) ?? 0) >= MONID_SNIPER_COOLDOWN_MS
   );
-  if (eligibleSniper.length > 0) {
-    const idx = monidSniperCursor % eligibleSniper.length;
-    const modeCursor = Math.floor(monidSniperCursor / eligibleSniper.length);
-    monidSniperCursor = (monidSniperCursor + 1) % 1000;
-
-    const target = eligibleSniper[idx];
-    const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
-    const primaryHandle = target.handles.find((h) => /^[A-Za-z0-9_]{1,30}$/.test(h));
-    // Alternate between exact CA and handle + $SYMBOL so Google-backed X Search catches symbol-only KOL tweets
-    if (primaryHandle && cleanSym.length >= 2 && modeCursor % 2 === 1) {
-      return { query: `${primaryHandle} ${cleanSym}`, sniperTarget: target };
-    }
-    if (cleanSym.length >= 3 && modeCursor % 3 === 2) {
-      return { query: `$${cleanSym} solana`, sniperTarget: target };
-    }
-    return { query: target.mint, sniperTarget: target };
+  const chosenPool = eligibleSniper.length > 0 ? eligibleSniper : force ? sniperTargets : [];
+  if (chosenPool.length === 0) {
+    return null;
   }
 
-  const defaultRotating = [
-    'dexscreener.com/solana',
-    'pump.fun/coin',
-    'gmgn.ai/sol',
-    'pump.fun solana',
-  ];
+  const idx = monidSniperCursor % chosenPool.length;
+  const modeCursor = Math.floor(monidSniperCursor / chosenPool.length);
+  monidSniperCursor = (monidSniperCursor + 1) % 1000;
 
-  const trimmed = rawQuery.trim();
-  const isDefaultCombined =
-    !trimmed ||
-    trimmed === '("pump" OR "dexscreener.com/solana")' ||
-    trimmed.startsWith('SFT ');
-
-  const customTerms: string[] = [];
-  if (!isDefaultCombined) {
-    const parts = trimmed
-      .split(/\s+OR\s+/i)
-      .map((p) => p.replace(/[()"]/g, ' ').replace(/\b(?:since|until|lang|filter):\S+/gi, '').replace(/\s+/g, ' ').trim())
-      .filter((p) => p.length >= 2);
-    customTerms.push(...parts);
+  const target = chosenPool[idx];
+  const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
+  const primaryHandle = target.handles.find((h) => /^[A-Za-z0-9_]{1,30}$/.test(h));
+  // Alternate between exact CA and handle + $SYMBOL so Google-backed X Search catches symbol-only KOL tweets
+  if (primaryHandle && cleanSym.length >= 2 && modeCursor % 2 === 1) {
+    return { query: `${primaryHandle} ${cleanSym}`, sniperTarget: target };
   }
-
-  const baseQueries = customTerms.length > 0 ? customTerms : defaultRotating;
-  const fallbackQueries = Array.from(
-    new Set([...baseQueries, ...sniperTargets.slice(0, 2).map((t) => t.mint)])
-  );
-  const chosen = fallbackQueries[monidQueryCursor % fallbackQueries.length];
-  monidQueryCursor = (monidQueryCursor + 1) % fallbackQueries.length;
-  return { query: chosen, sniperTarget: null };
+  if (cleanSym.length >= 3 && modeCursor % 3 === 2) {
+    return { query: `$${cleanSym} solana`, sniperTarget: target };
+  }
+  return { query: target.mint, sniperTarget: target };
 }
 
 export async function runApifySniperSource(
@@ -1619,74 +1591,78 @@ export async function runXSearchApiSource(
         return { candidates: [], error: null, skipped: true };
       }
     } else {
-      try {
-        const nowMs = Date.now();
-        const plan = pickMonidSearchPlan(query, sniperTargets, nowMs);
-        if (plan.sniperTarget) {
+      const nowMs = Date.now();
+      const plan = pickMonidSearchPlan(sniperTargets, nowMs, force);
+      if (!plan) {
+        if (!twitterIoKey && !xBearer) {
+          return { candidates: [], error: null, skipped: true };
+        }
+      } else {
+        try {
           monidSnipedAtMs.set(plan.sniperTarget.mint, nowMs);
           if (monidSnipedAtMs.size > 200) {
             const oldest = monidSnipedAtMs.keys().next().value;
             if (oldest) monidSnipedAtMs.delete(oldest);
           }
-        }
 
-        const tweets = await searchXWithMonid(plan.query, 10, force);
-        const resolvedTweets = await Promise.all(
-          tweets.map(async (tw) => {
+          const tweets = await searchXWithMonid(plan.query, 10, force);
+          const resolvedTweets = await Promise.all(
+            tweets.map(async (tw) => {
+              const text = tw.text || '';
+              const handle = (tw.author?.username || '').replace(/^@/, '').trim();
+              if (!handle || RESERVED_X_HANDLES.has(handle.toLowerCase())) {
+                return { tw, handle: '', mints: [] as string[] };
+              }
+              const combinedText = [text, tw.url || ''].filter(Boolean).join(' ');
+              const mintSet = new Set(await extractSolanaMintsWithLinkResolution([text, tw.url || '']));
+              for (const m of matchTweetToSniperTargets(combinedText, handle, sniperTargets, true)) {
+                mintSet.add(m);
+              }
+              return { tw, handle, mints: Array.from(mintSet) };
+            })
+          );
+
+          for (const { tw, handle, mints } of resolvedTweets) {
+            if (!handle || mints.length === 0) continue;
             const text = tw.text || '';
-            const handle = (tw.author?.username || '').replace(/^@/, '').trim();
-            if (!handle || RESERVED_X_HANDLES.has(handle.toLowerCase())) {
-              return { tw, handle: '', mints: [] as string[] };
+
+            for (const mint of mints) {
+              const key = `${mint}:${handle}:${tw.id || ''}`;
+              if (seenKeys.has(key)) continue;
+              seenKeys.add(key);
+
+              candidates.push({
+                mint,
+                handle,
+                tweetId: tw.id || null,
+                tweetUrl: tw.url || (tw.id ? `https://x.com/${handle}/status/${tw.id}` : null),
+                calledAt: tw.createdAt || new Date().toISOString(),
+                text: text.slice(0, 420),
+                discoveredVia: 'x_search_api',
+                sourceId,
+                likes: tw.likes ?? 0,
+                retweets: tw.retweets ?? 0,
+                replies: tw.replies ?? 0,
+                views: tw.views ?? null,
+                authorFollowers: tw.author?.followers ?? null,
+                authorFollowing: tw.author?.following ?? null,
+                authorName: tw.author?.name ?? null,
+                authorAvatar: tw.author?.avatarUrl ?? null,
+                authorVerified: tw.author?.verified ?? false,
+                authorBio: tw.author?.description ?? null,
+                authorJoined: tw.author?.joined ?? null,
+              });
             }
-            const combinedText = [text, tw.url || ''].filter(Boolean).join(' ');
-            const mintSet = new Set(await extractSolanaMintsWithLinkResolution([text, tw.url || '']));
-            for (const m of matchTweetToSniperTargets(combinedText, handle, sniperTargets, true)) {
-              mintSet.add(m);
-            }
-            return { tw, handle, mints: Array.from(mintSet) };
-          })
-        );
-
-        for (const { tw, handle, mints } of resolvedTweets) {
-          if (!handle || mints.length === 0) continue;
-          const text = tw.text || '';
-
-          for (const mint of mints) {
-            const key = `${mint}:${handle}:${tw.id || ''}`;
-            if (seenKeys.has(key)) continue;
-            seenKeys.add(key);
-
-            candidates.push({
-              mint,
-              handle,
-              tweetId: tw.id || null,
-              tweetUrl: tw.url || (tw.id ? `https://x.com/${handle}/status/${tw.id}` : null),
-              calledAt: tw.createdAt || new Date().toISOString(),
-              text: text.slice(0, 420),
-              discoveredVia: 'x_search_api',
-              sourceId,
-              likes: tw.likes ?? 0,
-              retweets: tw.retweets ?? 0,
-              replies: tw.replies ?? 0,
-              views: tw.views ?? null,
-              authorFollowers: tw.author?.followers ?? null,
-              authorFollowing: tw.author?.following ?? null,
-              authorName: tw.author?.name ?? null,
-              authorAvatar: tw.author?.avatarUrl ?? null,
-              authorVerified: tw.author?.verified ?? false,
-              authorBio: tw.author?.description ?? null,
-              authorJoined: tw.author?.joined ?? null,
-            });
           }
+        } catch {
+          // Non-fatal fallback
         }
-      } catch {
-        // Non-fatal fallback
-      }
-      if (candidates.length > 0 || (!twitterIoKey && !xBearer)) {
-        if (candidates.length === 0 && isMonidQuotaBlocked()) {
-          return { candidates: [], error: null, skipped: true };
+        if (candidates.length > 0 || (!twitterIoKey && !xBearer)) {
+          if (candidates.length === 0 && isMonidQuotaBlocked()) {
+            return { candidates: [], error: null, skipped: true };
+          }
+          return { candidates, error: null };
         }
-        return { candidates, error: null };
       }
     }
   }
