@@ -405,29 +405,32 @@ async function callMonidRun<T>(
 
     if (res.status === 429) {
       const errText = await res.text().catch(() => '');
-      let cooldownSec = 600;
+      let cooldownSec = 120;
       const match = errText.match(/retry after\s+(\d+)\s*s/i);
       if (match) {
-        cooldownSec = Number.parseInt(match[1], 10);
+        cooldownSec = Math.max(120, Number.parseInt(match[1], 10));
       } else {
         const retryHeader = res.headers.get('retry-after');
         if (retryHeader) {
           const parsed = Number.parseInt(retryHeader, 10);
-          if (!Number.isNaN(parsed) && parsed > 0) cooldownSec = parsed;
+          if (!Number.isNaN(parsed) && parsed > 0) cooldownSec = Math.max(120, parsed);
         }
       }
       if (provider === 'sft') {
-        setMonidCooldown(cooldownSec);
         const state = refreshAndGetBudgetState();
         state.sft429CountToday += 1;
+        // Exponential backoff multiplier on repeated 429s to prevent spamming
+        const backoffMultiplier = Math.min(8, state.sft429CountToday);
+        const adjustedCooldown = Math.max(180, cooldownSec * backoffMultiplier);
+        setMonidCooldown(adjustedCooldown);
         state.last429AtMs = Date.now();
-        state.last429Reason = errText.slice(0, 140) || `HTTP 429 (chờ ${cooldownSec}s)`;
+        state.last429Reason = errText.slice(0, 140) || `HTTP 429 (chờ ${adjustedCooldown}s)`;
         saveMonidBudgetState(state);
         console.warn(
-          `[Monid] HTTP 429 on ${endpoint} -> cooldown ${cooldownSec}s (hôm nay: ${state.sftCallsToday}/${MONID_DAILY_SFT_BUDGET}, 1h: ${state.sftRecentHourCallsMs.length}/${MONID_HOURLY_SFT_BUDGET}, 429#: ${state.sft429CountToday})${errText ? `: ${errText.slice(0, 120)}` : ''}`
+          `[Monid] HTTP 429 on ${endpoint} -> cooldown ${adjustedCooldown}s (hôm nay: ${state.sftCallsToday}/${MONID_DAILY_SFT_BUDGET}, 1h: ${state.sftRecentHourCallsMs.length}/${MONID_HOURLY_SFT_BUDGET}, 429#: ${state.sft429CountToday})`
         );
       } else if (provider === 'tinyfish') {
-        tinyfishCooldownUntilMs = Date.now() + Math.max(10, cooldownSec + 5) * 1000;
+        tinyfishCooldownUntilMs = Date.now() + Math.max(60, cooldownSec + 10) * 1000;
       }
       return null;
     }
