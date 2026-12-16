@@ -2,7 +2,7 @@ import { Bell, BellOff, Database, Globe } from 'lucide-react';
 import type { SupabaseRuntimeStatus } from '../shared/types';
 import { useLanguage } from '../utils/i18n';
 
-export type NavTab = 'radar' | 'cai' | 'kols' | 'paper' | 'alerts' | 'sources' | 'observer';
+export type NavTab = 'radar' | 'kols' | 'paper' | 'alerts' | 'sources' | 'observer';
 
 interface TopBarProps {
   activeTab: NavTab;
@@ -10,7 +10,6 @@ interface TopBarProps {
   pushPermission: NotificationPermission | 'unsupported';
   soundEnabled: boolean;
   alertCount: number;
-  caiCallCount: number;
   paperOpenCount: number;
   supabaseStatus: SupabaseRuntimeStatus | null;
   onTogglePush: () => void;
@@ -22,7 +21,6 @@ export function TopBar({
   onChangeTab,
   pushPermission,
   alertCount,
-  caiCallCount,
   paperOpenCount,
   supabaseStatus,
   onTogglePush,
@@ -38,7 +36,6 @@ export function TopBar({
 
   const navItems: Array<{ id: NavTab; label: string }> = [
     { id: 'radar', label: t('topbar.radar') },
-    { id: 'cai', label: caiCallCount > 0 ? `${t('topbar.cai')} (${caiCallCount})` : t('topbar.cai') },
     { id: 'kols', label: t('topbar.kols') },
     { id: 'paper', label: paperOpenCount > 0 ? `Kiểm thử (${paperOpenCount})` : t('topbar.paper') },
     { id: 'alerts', label: alertCount > 0 ? `${t('topbar.alerts')} (${alertCount})` : t('topbar.alerts') },

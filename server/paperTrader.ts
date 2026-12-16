@@ -16,12 +16,6 @@ import type { DexPair, GeckoOhlcvCandle } from './liveFetcher.ts';
 import { computeTokenBuySellRatio } from './liveFetcher.ts';
 import { estimateEntrySlippagePct } from './engine/slippage.ts';
 
-export interface CaiReentryContext {
-  score: number;
-  minScore: number;
-  modelReady: boolean;
-}
-
 interface PersistedPaperState {
   config: PaperTradeConfig;
   positions: PaperTradePosition[];
@@ -195,11 +189,7 @@ export class PaperTradingEngine {
     return this.positions.some((p) => p.mint === mint && p.status === 'open');
   }
 
-  public canReenterMint(
-    mint: string,
-    _token?: MonitoredToken,
-    _caiCtx?: CaiReentryContext | null
-  ): boolean {
+  public canReenterMint(mint: string): boolean {
     if (this.hasOpenMint(mint)) return false;
 
     const now = Date.now();
@@ -237,12 +227,42 @@ export class PaperTradingEngine {
     return elapsedMs >= PaperTradingEngine.SL_REENTRY_COOLDOWN_MS;
   }
 
-  public isMintInCooldown(
-    mint: string,
-    token?: MonitoredToken,
-    caiCtx?: CaiReentryContext | null
-  ): boolean {
-    return !this.canReenterMint(mint, token, caiCtx);
+  public isMintInCooldown(mint: string): boolean {
+    return !this.canReenterMint(mint);
+  }
+
+  private passesPreEntrySafetyGuards(token: MonitoredToken | undefined, entryMc: number): boolean {
+    if (!token) return true;
+
+    // 1. Skip tokens currently dumping sharply right at alert time (-8% or worse in 5m)
+    if (
+      typeof token.priceChange5m === 'number' &&
+      Number.isFinite(token.priceChange5m) &&
+      token.priceChange5m <= -8
+    ) {
+      return false;
+    }
+
+    // 2. Skip paper-thin liquidity pools (LP < 8% of Market Cap)
+    if (
+      entryMc > 0 &&
+      typeof token.liveLp === 'number' &&
+      Number.isFinite(token.liveLp) &&
+      token.liveLp >= 0 &&
+      token.liveLp / entryMc < 0.08
+    ) {
+      return false;
+    }
+
+    // 3. Skip extreme bundler concentration (> 25% of supply)
+    if (typeof token.gmgnBundlerRate === 'number' && Number.isFinite(token.gmgnBundlerRate)) {
+      const bundlerPct = token.gmgnBundlerRate <= 1 ? token.gmgnBundlerRate * 100 : token.gmgnBundlerRate;
+      if (bundlerPct > 25) {
+        return false;
+      }
+    }
+
+    return true;
   }
 
   public removePositionById(id: string): boolean {
@@ -256,8 +276,7 @@ export class PaperTradingEngine {
   public onAlertTriggered(
     alert: PushAlertEvent,
     token: MonitoredToken | undefined,
-    forceOpen = false,
-    caiCtx?: CaiReentryContext | null
+    forceOpen = false
   ): PaperTradePosition | null {
     if (!forceOpen && !this.config.enabled) return null;
     if (!forceOpen && this.config.triggerMode === 'five_gates') {
@@ -270,7 +289,7 @@ export class PaperTradingEngine {
     if (
       forceOpen
         ? this.hasOpenMint(alert.mint)
-        : !this.canReenterMint(alert.mint, token, caiCtx)
+        : !this.canReenterMint(alert.mint)
     ) {
       return null;
     }
@@ -285,6 +304,11 @@ export class PaperTradingEngine {
       token?.liveMc !== null && token?.liveMc !== undefined && token.liveMc > 0
         ? token.liveMc
         : alert.mc;
+
+    if (!forceOpen && !this.passesPreEntrySafetyGuards(token, entryMc)) {
+      return null;
+    }
+
     const nowIso = new Date().toISOString();
 
     const entryBuySellRatio = token ? computeTokenBuySellRatio(token) : null;
@@ -346,7 +370,6 @@ export class PaperTradingEngine {
   public reconcileActiveSignals(
     tokens: Iterable<MonitoredToken>,
     alerts: PushAlertEvent[],
-    getCaiContext?: (token: MonitoredToken) => CaiReentryContext | null,
     shouldAllowMint?: (mint: string) => boolean
   ): number {
     if (!this.config.enabled) return 0;
@@ -367,8 +390,7 @@ export class PaperTradingEngine {
         this.config.triggerMode === 'all_alerts' && tok.signal.isMultiCallAlert;
       if (!fiveGatesReady && !multiCallReady) continue;
       if (tok.priceUsd === null || tok.priceUsd <= 0) continue;
-      const caiCtx = getCaiContext ? getCaiContext(tok) : null;
-      if (!this.canReenterMint(tok.mint, tok, caiCtx)) continue;
+      if (!this.canReenterMint(tok.mint)) continue;
 
       const existingAlert = alertByMint.get(tok.mint);
 
@@ -394,7 +416,7 @@ export class PaperTradingEngine {
           : 'Tự động khớp tín hiệu Multi-Call độc lập',
       };
 
-      if (this.onAlertTriggered(fallbackAlert, tok, false, caiCtx)) {
+      if (this.onAlertTriggered(fallbackAlert, tok, false)) {
         opened += 1;
       }
     }

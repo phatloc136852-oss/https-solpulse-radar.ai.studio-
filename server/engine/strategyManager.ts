@@ -15,7 +15,7 @@ import {
   upsertPaperTradeToDb,
 } from '../db/repository.ts';
 import type { DexPair, GeckoOhlcvCandle } from '../liveFetcher.ts';
-import { PaperTradingEngine, type CaiReentryContext } from '../paperTrader.ts';
+import { PaperTradingEngine } from '../paperTrader.ts';
 
 const CHECKPOINT_INTERVAL_MS = 180_000; // 3 phút checkpoint vào Supabase (tránh spam DB mỗi 5s)
 const DB_CONFLICT_COOLDOWN_MS = 5 * 60_000;
@@ -138,17 +138,16 @@ export class DualStrategyManager {
   public onAlertTriggered(
     alert: PushAlertEvent,
     token: MonitoredToken | undefined,
-    forceOpen = false,
-    caiCtx?: CaiReentryContext | null
+    forceOpen = false
   ): { sandboxPos: PaperTradePosition | null; standardPos: PaperTradePosition | null } {
     const standardPos =
       !forceOpen && this.isMintBlockedByDbGuard('standard', alert.mint)
         ? null
-        : this.standardTrader.onAlertTriggered(alert, token, forceOpen, caiCtx);
+        : this.standardTrader.onAlertTriggered(alert, token, forceOpen);
     const sandboxPos =
       !forceOpen && this.isMintBlockedByDbGuard('sandbox', alert.mint)
         ? null
-        : this.sandboxTrader.onAlertTriggered(alert, token, forceOpen, caiCtx);
+        : this.sandboxTrader.onAlertTriggered(alert, token, forceOpen);
 
     if (standardPos) {
       void this.persistOpenedPositionGuarded(standardPos, this.standardStrategyId, 'standard', forceOpen);
@@ -161,20 +160,17 @@ export class DualStrategyManager {
 
   public reconcileActiveSignals(
     tokens: Iterable<MonitoredToken>,
-    alerts: PushAlertEvent[],
-    getCaiContext?: (token: MonitoredToken) => CaiReentryContext | null
+    alerts: PushAlertEvent[]
   ): { sandboxOpened: number; standardOpened: number } {
     const tokensArr = Array.from(tokens);
     const standardOpened = this.standardTrader.reconcileActiveSignals(
       tokensArr,
       alerts,
-      getCaiContext,
       (mint) => !this.isMintBlockedByDbGuard('standard', mint)
     );
     const sandboxOpened = this.sandboxTrader.reconcileActiveSignals(
       tokensArr,
       alerts,
-      getCaiContext,
       (mint) => !this.isMintBlockedByDbGuard('sandbox', mint)
     );
 

@@ -255,13 +255,13 @@ export function PaperTradingView({
         <div className="flex flex-col gap-3 rounded-lg border border-emerald-500/25 bg-[#111723] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
-              <span>Chiến lược Chuẩn cho CAI học ({snapshot.standard.name})</span>
+              <span>Chiến lược Đối chứng Chuẩn ({snapshot.standard.name})</span>
               <span className="font-mono-tabular text-[11px] text-slate-400">
                 TP +{snapshot.standard.config.takeProfitPct}% · SL -{snapshot.standard.config.stopLossPct}% · Phí {snapshot.standard.config.slippageFeePct}%
               </span>
             </div>
             <p className="mt-0.5 text-[11px] text-slate-400">
-              Chạy độc lập làm nguồn sự thật cố định cho CAI. Anh có thể thoải mái chỉnh thông số Sandbox bên dưới mà không làm nhiễu bộ nhớ AI.
+              Chạy độc lập làm mốc chuẩn TP20/SL10 cố định để đối chiếu và thống kê MFE/MAE. Anh có thể thoải mái chỉnh thông số Sandbox bên dưới mà không làm lệch dữ liệu chuẩn.
             </p>
           </div>
           <div className="flex items-center gap-4 text-xs font-mono-tabular shrink-0">

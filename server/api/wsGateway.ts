@@ -112,7 +112,6 @@ export class WsGateway {
     } else if (
       message.type === 'kols:updated' ||
       message.type === 'paper:updated' ||
-      message.type === 'cai:updated' ||
       message.type === 'hunter:updated' ||
       message.type === 'scan:status'
     ) {

@@ -65,7 +65,6 @@ import {
   hasMonidApiKey,
   pruneExpiredMonidCaches,
 } from '../monid.ts';
-import type { CaiReentryContext } from '../paperTrader.ts';
 import { parseXCallMarkdown } from '../parser.ts';
 import type { RollingCAIndex } from '../rollingIndex.ts';
 
@@ -124,9 +123,7 @@ export interface IngestPipelineDeps {
   getCriteria: () => FilterCriteria;
   getHunterSources: () => KolHunterSource[];
   saveHunterSourcesLocal: (sources: KolHunterSource[]) => void;
-  getCaiReentryContext: (tok: MonitoredToken) => CaiReentryContext;
   dispatchAlert: (alert: PushAlertEvent) => Promise<void>;
-  syncCaiAndBroadcast: (forceBroadcast?: boolean) => void;
   broadcast: (message: WsServerMessage) => void;
   setSourceTitle: (title: string) => void;
 }
@@ -300,8 +297,7 @@ export class IngestPipeline {
     const opened = this.deps.strategyManager.onAlertTriggered(
       alert,
       token,
-      false,
-      this.deps.getCaiReentryContext(token)
+      false
     );
     return Boolean(opened.sandboxPos || opened.standardPos);
   }
@@ -352,8 +348,7 @@ export class IngestPipeline {
 
     const reconciled = this.deps.strategyManager.reconcileActiveSignals(
       this.deps.tokenStore.values(),
-      this.deps.alertsHistory,
-      (t) => this.deps.getCaiReentryContext(t)
+      this.deps.alertsHistory
     );
     if (reconciled.sandboxOpened > 0 || reconciled.standardOpened > 0) {
       paperUpdated = true;
@@ -372,7 +367,6 @@ export class IngestPipeline {
         payload: this.deps.strategyManager.getSandboxSnapshotWithBenchmark(),
       });
     }
-    this.deps.syncCaiAndBroadcast();
   }
 
   public ingestMarkdownLog(

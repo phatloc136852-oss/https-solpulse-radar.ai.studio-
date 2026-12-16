@@ -1,8 +1,4 @@
 import type {
-  CaiCallEvent,
-  CaiConfig,
-  CaiDecisionAuditEntry,
-  CaiLongTermMemory,
   FilterCriteria,
   KolHunterSource,
   KolProfile,
@@ -31,7 +27,6 @@ interface CircuitState {
 
 const memCircuits = new Map<string, CircuitState>();
 const memAlertCooldowns = new Map<string, number>();
-const memDecisions: CaiDecisionAuditEntry[] = [];
 
 function isDbReady() {
   const status = getSupabaseStatus();
@@ -792,59 +787,6 @@ export async function dedupeDeployOverlapTradesInDb(): Promise<number> {
   }
 }
 
-export async function recordCaiDecision(entry: CaiDecisionAuditEntry): Promise<void> {
-  memDecisions.unshift(entry);
-  if (memDecisions.length > 50) memDecisions.length = 50;
-
-  const sb = isDbReady();
-  if (!sb) return;
-  try {
-    await sb.from('cai_decisions').insert({
-      mint: entry.mint,
-      symbol: entry.symbol.slice(0, 32),
-      decision: entry.decision,
-      confidence: entry.confidence,
-      gate_source: entry.gateSource,
-      reasons: entry.reasons,
-      model_version: entry.modelVersion,
-      input_snapshot: entry,
-      decided_at: entry.decidedAt,
-    });
-  } catch {
-    // Non-fatal
-  }
-}
-
-export function getRecentCaiDecisions(limitCount = 25): CaiDecisionAuditEntry[] {
-  return memDecisions.slice(0, limitCount);
-}
-
-export async function saveCaiStateToDb(params: {
-  config: CaiConfig;
-  memory: CaiLongTermMemory;
-  calls: CaiCallEvent[];
-}): Promise<void> {
-  const sb = isDbReady();
-  if (!sb) return;
-  const versionStr = `v${params.memory.modelVersion}`;
-  try {
-    await sb.from('cai_memory').upsert(
-      {
-        key: 'brain_snapshot',
-        scope: 'global',
-        model_version: versionStr,
-        value: {
-          config: params.config,
-          memory: params.memory,
-          calls: params.calls.slice(0, 200),
-        },
-      },
-      { onConflict: 'key,scope,model_version' }
-    );
-  } catch {
-    // Non-fatal
-  }
-}
 
 export async function saveCriteriaToDb(criteria: FilterCriteria): Promise<void> {
   const sb = isDbReady();
@@ -915,13 +857,9 @@ export interface BootHydrationBundle {
   sandboxStrategy: StrategyRecord | null;
   standardPositions: PaperTradePosition[];
   sandboxPositions: PaperTradePosition[];
-  caiConfig: CaiConfig | null;
-  caiMemory: CaiLongTermMemory | null;
-  caiCalls: CaiCallEvent[];
   recentAlerts: PushAlertEvent[];
   kols: KolProfile[];
   customHunterSources: KolHunterSource[];
-  recentDecisions: CaiDecisionAuditEntry[];
 }
 
 export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | null> {
@@ -938,11 +876,9 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
     sbxStrat,
     stdTradesRes,
     sbxTradesRes,
-    caiMemRes,
     alertsRes,
     kolsRes,
     customSrcRes,
-    decisionsRes,
   ] = await Promise.all([
     sb.from('app_settings').select('value').eq('key', 'radar_criteria').maybeSingle(),
     sb.from('app_settings').select('value').eq('key', 'monid_budget_state').maybeSingle(),
@@ -961,14 +897,6 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
       .order('entry_at', { ascending: false })
       .limit(400),
     sb
-      .from('cai_memory')
-      .select('value')
-      .eq('key', 'brain_snapshot')
-      .eq('scope', 'global')
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle(),
-    sb
       .from('alerts')
       .select('payload')
       .order('created_at', { ascending: false })
@@ -983,39 +911,12 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
       .select('*')
       .eq('built_in', false)
       .order('created_at', { ascending: true }),
-    sb
-      .from('cai_decisions')
-      .select('*')
-      .order('decided_at', { ascending: false })
-      .limit(30),
   ]);
 
   const extractPayloads = <T>(rows: Array<{ payload?: unknown }> | null | undefined): T[] =>
     (rows ?? [])
       .map((r) => r.payload as T | undefined)
       .filter((x): x is T => Boolean(x && typeof x === 'object'));
-
-  const caiVal = caiMemRes.data?.value as
-    | { config?: CaiConfig; memory?: CaiLongTermMemory; calls?: CaiCallEvent[] }
-    | undefined;
-
-  const decisions: CaiDecisionAuditEntry[] = (decisionsRes.data ?? []).map((d) => ({
-    id: String(d.id),
-    mint: String(d.mint),
-    symbol: String(d.symbol || ''),
-    decision: (d.decision as CaiDecisionAuditEntry['decision']) || 'skip',
-    confidence: Number(d.confidence ?? 0.5),
-    gateSource: (d.gate_source as CaiDecisionAuditEntry['gateSource']) || 'quant_math',
-    reasons: Array.isArray(d.reasons) ? (d.reasons as string[]) : [],
-    modelVersion: String(d.model_version || 'v0'),
-    decidedAt: String(d.decided_at || new Date().toISOString()),
-  }));
-
-  for (const d of decisions) {
-    if (!memDecisions.some((m) => m.id === d.id)) {
-      memDecisions.push(d);
-    }
-  }
 
   const customHunterSources: KolHunterSource[] = (customSrcRes.data ?? []).map((row) => ({
     id: String(row.external_id || row.name),
@@ -1040,12 +941,8 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
     sandboxStrategy: sbxStrat,
     standardPositions: extractPayloads<PaperTradePosition>(stdTradesRes.data),
     sandboxPositions: extractPayloads<PaperTradePosition>(sbxTradesRes.data),
-    caiConfig: caiVal?.config ?? null,
-    caiMemory: caiVal?.memory ?? null,
-    caiCalls: Array.isArray(caiVal?.calls) ? caiVal.calls : [],
     recentAlerts: extractPayloads<PushAlertEvent>(alertsRes.data),
     kols: extractPayloads<KolProfile>(kolsRes.data),
     customHunterSources,
-    recentDecisions: decisions,
   };
 }

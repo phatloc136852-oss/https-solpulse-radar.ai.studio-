@@ -346,18 +346,6 @@ export interface SupabaseRuntimeStatus {
   checkedAt: string;
 }
 
-export interface CaiDecisionAuditEntry {
-  id: string;
-  mint: string;
-  symbol: string;
-  decision: 'enter' | 'skip' | 'exit';
-  confidence: number;
-  gateSource: 'quant_math' | 'gemini_free' | 'fallback';
-  reasons: string[];
-  modelVersion: string;
-  decidedAt: string;
-}
-
 export interface RadarSnapshot {
   tokens: MonitoredToken[];
   kols: KolProfile[];
@@ -365,8 +353,6 @@ export interface RadarSnapshot {
   alerts: PushAlertEvent[];
   hunterSources: KolHunterSource[];
   paperTrading: PaperTradeSnapshot;
-  cai?: CaiSnapshot;
-  caiDecisions?: CaiDecisionAuditEntry[];
   supabaseStatus?: SupabaseRuntimeStatus;
   criteria: FilterCriteria;
   isScanning: boolean;
@@ -401,8 +387,6 @@ export type WsServerMessage =
       };
     }
   | { type: 'paper:updated'; payload: PaperTradeSnapshot }
-  | { type: 'cai:updated'; payload: CaiSnapshot }
-  | { type: 'cai:called'; payload: CaiCallEvent }
   | { type: 'criteria:updated'; payload: { criteria: FilterCriteria } }
   | { type: 'alert:triggered'; payload: PushAlertEvent }
   | { type: 'supabase:status'; payload: SupabaseRuntimeStatus }
@@ -580,7 +564,6 @@ export interface SystemArchitectureSnapshot {
   sources: SourceFlowMetric[];
   persistenceAndEnv: {
     gmgnApiKeyConfigured: boolean;
-    geminiApiKeyConfigured: boolean;
     xSearchApiConfigured: boolean;
     webhookConfigured: boolean;
     localFiles: Array<{ name: string; exists: boolean; sizeKb: number }>;
@@ -591,7 +574,6 @@ export interface SystemArchitectureSnapshot {
 export interface ObserverReport {
   generatedAt: string;
   uptimeSec: number;
-  aiConfigured: boolean;
   analysisSource?: 'standard' | 'sandbox';
   analysisSourceLabel?: string;
   analyzedPaperConfig?: PaperTradeConfig;
@@ -610,182 +592,5 @@ export interface ObserverReport {
   recommendations: ObserverRecommendation[];
   forensics?: DeepQuantForensics;
   architecture?: SystemArchitectureSnapshot;
-}
-
-export interface ObserverAiAnalysis {
-  ok: boolean;
-  aiConfigured: boolean;
-  model: string | null;
-  generatedAt: string;
-  summaryText: string;
-  error?: string;
-}
-
-export interface CaiConfig {
-  enabled: boolean;
-  minScore: number;
-  autoRetrainOnClose: boolean;
-  autoCalibrateOnRetrain?: boolean;
-  preTradeAiGate?: boolean;
-}
-
-export const DEFAULT_CAI_CONFIG: CaiConfig = {
-  enabled: true,
-  minScore: 52,
-  autoRetrainOnClose: true,
-  autoCalibrateOnRetrain: true,
-  preTradeAiGate: true,
-};
-
-export interface CaiFactorContribution {
-  feature: string;
-  bucket: string;
-  impact: number;
-  sampleTp: number;
-  sampleSl: number;
-  winRatePct: number;
-}
-
-export interface CaiEvaluation {
-  score: number;
-  winProbPct: number;
-  verdict: 'cai_call' | 'watchlist' | 'skip';
-  matchedReasons: string[];
-  riskFlags: string[];
-  factors: CaiFactorContribution[];
-}
-
-export interface CaiCallEvent {
-  id: string;
-  mint: string;
-  symbol: string;
-  name: string;
-  imageUrl: string | null;
-  dexUrl: string;
-  debotUrl: string;
-  tweetUrl: string;
-  caller: string;
-  interactions: number;
-  calledAt: string;
-  entryPriceUsd: number;
-  entryMc: number;
-  entryLp: number | null;
-  entryHolders: number;
-  entryAgeMinutes: number;
-  entryPriceChange5m?: number | null;
-  entryBuySellRatio?: number | null;
-  gmgnSmartMoneyCount: number | null;
-  gmgnKolCount: number | null;
-  gmgnBundlerRate: number | null;
-  score: number;
-  winProbPct: number;
-  matchedReasons: string[];
-  riskFlags: string[];
-  currentPriceUsd: number;
-  currentMc: number;
-  currentChangePct: number;
-  outcomeStatus: PaperTradeStatus;
-  netPnlSol: number;
-}
-
-export interface CaiDistilledPattern {
-  key: string;
-  dimension: string;
-  label: string;
-  kind: 'win_driver' | 'loss_trap';
-  tpCount: number;
-  slCount: number;
-  winRatePct: number;
-  liftPct: number;
-  pnlSol: number;
-}
-
-export interface CaiBacktestSummary {
-  sampleSize: number;
-  baselineTp: number;
-  baselineSl: number;
-  baselineWinRatePct: number | null;
-  baselinePnlSol: number;
-  caiPickedCount: number;
-  caiTp: number;
-  caiSl: number;
-  caiWinRatePct: number | null;
-  caiPnlSol: number;
-  caiProfitFactor: number | null;
-  avoidedSlCount: number;
-}
-
-export interface CaiLiveCandidate {
-  mint: string;
-  symbol: string;
-  name: string;
-  imageUrl: string | null;
-  dexUrl: string;
-  debotUrl: string;
-  tweetUrl: string;
-  caller: string;
-  liveMc: number | null;
-  holders: number | null;
-  ageMinutes: number | null;
-  interactions: number;
-  gmgnSmartMoneyCount: number | null;
-  gmgnBundlerRate: number | null;
-  evaluation: CaiEvaluation;
-}
-
-export interface CaiLessonEntry {
-  id: string;
-  createdAt: string;
-  modelVersion: number;
-  summary: string;
-  adjustmentNote: string;
-}
-
-export interface CaiPreTradeRejectLog {
-  id: string;
-  mint: string;
-  symbol: string;
-  score: number;
-  reason: string;
-  decidedAt: string;
-}
-
-export interface CaiLongTermMemory {
-  modelVersion: number;
-  trainedAt: string | null;
-  trainedTradesCount: number;
-  regimeCutoffIso: string;
-  dimensionMultipliers: Record<string, number>;
-  aiBlockedCombos: string[];
-  aiLessons: CaiLessonEntry[];
-  lastAutoCalibratedMinScore: number | null;
-  lastBreakEvenWinPct: number;
-  lastAiLearnAt: string | null;
-  lastAiLearnError: string | null;
-  preTradeGateStats: {
-    checked: number;
-    approved: number;
-    rejected: number;
-    fallback: number;
-  };
-  preTradeRejectLogs: CaiPreTradeRejectLog[];
-}
-
-export interface CaiSnapshot {
-  config: CaiConfig;
-  modelVersion: number;
-  trainedAt: string | null;
-  trainedTradesCount: number;
-  baselineWinRatePct: number | null;
-  breakEvenWinRatePct?: number;
-  learnedPatterns: CaiDistilledPattern[];
-  backtest: CaiBacktestSummary;
-  calls: CaiCallEvent[];
-  liveCandidates: CaiLiveCandidate[];
-  forensics?: DeepQuantForensics;
-  memory?: CaiLongTermMemory;
-  trainingSource?: 'standard_benchmark' | 'hybrid';
-  standardTradesCount?: number;
-  recentDecisions?: CaiDecisionAuditEntry[];
 }
 

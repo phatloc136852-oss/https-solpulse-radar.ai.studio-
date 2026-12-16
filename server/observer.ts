@@ -1,13 +1,10 @@
-import { GoogleGenAI } from '@google/genai';
 import path from 'node:path';
 import type {
-  CaiSnapshot,
   CoordinatedClusterPair,
   FilterCriteria,
   KolHunterSource,
   KolProfile,
   MonitoredToken,
-  ObserverAiAnalysis,
   ObserverAuditCheck,
   ObserverCohortDimension,
   ObserverCohortRow,
@@ -17,7 +14,6 @@ import type {
   PaperTradeSnapshot,
   StrategySummarySnapshot,
   SupabaseRuntimeStatus,
-  SystemArchitectureSnapshot,
 } from '../src/shared/types.ts';
 import { buildSystemArchitectureSnapshot } from './architectureInspector.ts';
 import { buildDeepForensics } from './forensics.ts';
@@ -36,7 +32,6 @@ export interface ObserverRuntimeInput {
   standardSummary?: StrategySummarySnapshot;
   standardPositions?: PaperTradePosition[];
   analysisScope?: 'standard' | 'sandbox';
-  cai?: CaiSnapshot;
   supabaseStatus?: SupabaseRuntimeStatus;
   webhookConfigured?: boolean;
   dataDir?: string;
@@ -282,7 +277,7 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
       detail: sb.isolatedPreview
         ? 'Preview AI Studio đang chạy độc lập cục bộ (.data/*.json), tách hoàn toàn khỏi Supabase Production trên Render.'
         : sb.schemaReady
-          ? `Đã kết nối Supabase (${sb.urlHost ?? 'Postgres'}), đủ 11 bảng, Dual-Strategy & CAI học tách biệt.`
+          ? `Đã kết nối Supabase (${sb.urlHost ?? 'Postgres'}), đủ 9/9 bảng cốt lõi cho Dual-Strategy & Radar.`
           : sb.configured
             ? `Đã gắn SUPABASE_URL nhưng gặp lỗi schema/kết nối: ${sb.lastError ?? 'Chưa chạy sql/schema.sql'}`
             : 'Đang chạy chế độ tạm cục bộ (.data/*.json). Gắn SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY để lưu vĩnh viễn.',
@@ -483,7 +478,7 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
       id: 'optimize_tp_sensitivity',
       priority: ready ? 'high' : 'medium',
       title: `Hạ mục tiêu chốt lời (TP) từ +${analyzedPaperConfig.takeProfitPct}% xuống +${bestTpRow.tpPct}%`,
-      evidence: `Mô phỏng MFE trên ${closedTrades} lệnh cho thấy TP +${bestTpRow.tpPct}% đạt ${bestTpRow.estWinRatePct}% WR (${bestTpRow.estPnlSol > 0 ? '+' : ''}${bestTpRow.estPnlSol.toFixed(2)} SOL), tốt hơn mức hiện tại +${analyzedPaperConfig.takeProfitPct}% (${currentTpRow.estWinRatePct}% WR · ${currentTpRow.estPnlSol > 0 ? '+' : ''}${currentTpRow.estPnlSol.toFixed(2)} SOL).${isStandard ? ' (Standard Benchmark giữ cố định TP20/SL10 để CAI học chuẩn; nếu muốn thử TP này, chỉnh ở Sandbox)' : ''}`,
+      evidence: `Mô phỏng MFE trên ${closedTrades} lệnh cho thấy TP +${bestTpRow.tpPct}% đạt ${bestTpRow.estWinRatePct}% WR (${bestTpRow.estPnlSol > 0 ? '+' : ''}${bestTpRow.estPnlSol.toFixed(2)} SOL), tốt hơn mức hiện tại +${analyzedPaperConfig.takeProfitPct}% (${currentTpRow.estWinRatePct}% WR · ${currentTpRow.estPnlSol > 0 ? '+' : ''}${currentTpRow.estPnlSol.toFixed(2)} SOL).${isStandard ? ' (Standard Benchmark giữ cố định TP20/SL10 làm mốc chuẩn đối chứng; nếu muốn thử TP này, chỉnh ở Sandbox)' : ''}`,
       ...(isStandard
         ? {}
         : {
@@ -547,7 +542,6 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
     hunterSources,
     criteria,
     paper,
-    cai: input.cai,
     supabaseStatus: input.supabaseStatus,
     webhookConfigured: Boolean(input.webhookConfigured),
     dataDir: input.dataDir ?? path.resolve(process.cwd(), '.data'),
@@ -577,7 +571,6 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
   return {
     generatedAt: new Date().toISOString(),
     uptimeSec: Math.round(uptimeSec),
-    aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     analysisSource: scope,
     analysisSourceLabel: isStandard
       ? 'Standard Benchmark (TP20/SL10 · Dữ liệu chuẩn)'
@@ -601,345 +594,4 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
     forensics,
     architecture,
   };
-}
-
-export async function analyzeObserverWithGemini(
-  report: ObserverReport,
-  input: ObserverRuntimeInput,
-  question?: string
-): Promise<ObserverAiAnalysis> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const nowIso = new Date().toISOString();
-  if (!apiKey) {
-    return {
-      ok: false,
-      aiConfigured: false,
-      model: null,
-      generatedAt: nowIso,
-      summaryText: '',
-      error:
-        'Chưa gắn GEMINI_API_KEY trên máy chủ. Anh vẫn xem được toàn bộ bảng kiểm toán & đề xuất định lượng ở trên, hoặc thêm GEMINI_API_KEY vào Environment Variables của Render để bật phân tích AI.',
-    };
-  }
-
-  try {
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-
-    const scope: 'standard' | 'sandbox' =
-      report.analysisSource ?? (input.analysisScope === 'sandbox' ? 'sandbox' : 'standard');
-    const isStandard = scope === 'standard';
-    const analyzedConfig = isStandard
-      ? (input.standardSummary?.config ?? input.paper.config)
-      : input.paper.config;
-    const analyzedStats = isStandard
-      ? (input.standardSummary?.stats ?? input.paper.stats)
-      : input.paper.stats;
-    const analyzedPositions = isStandard
-      ? (input.standardPositions ?? input.standardSummary?.recentPositions ?? [])
-      : input.paper.positions;
-
-    const contextPayload = {
-      activeAnalysisSource: scope,
-      analysisSourceRule: isStandard
-        ? 'Các bảng cohorts, forensics và recentClosedTrades dưới đây lấy 100% từ Standard Benchmark (TP20/SL10 cố định), tách rời hoàn toàn khỏi Sandbox.'
-        : 'Các bảng cohorts, forensics và recentClosedTrades dưới đây lấy 100% từ Sandbox, tách rời hoàn toàn khỏi Standard Benchmark.',
-      systemArchitectureBlueprint: {
-        stack: 'SV2 Modular Express + WebSocket (/ws?since=) + React/Vite + Supabase Postgres (Dual-Strategy) + AI Studio Free (@google/genai)',
-        storageMode: input.supabaseStatus?.storageMode ?? 'local_fallback',
-        layers: report.architecture?.stages,
-        constraints: 'Quota-first pipeline: quét On-chain/Dex/TG trước (30s), chỉ bắn tỉa X /status/ cho ca qua phễu, Paper poll 5s + OHLCV backfill, Dual-Strategy tách Standard Benchmark TP20/SL10 làm nguồn học sạch cho CAI.',
-      },
-      standardBenchmark: input.standardSummary
-        ? {
-            config: input.standardSummary.config,
-            stats: input.standardSummary.stats,
-          }
-        : undefined,
-      sandboxBenchmark: {
-        config: input.paper.config,
-        stats: input.paper.stats,
-      },
-      livePipelineTelemetry: {
-        tokenFunnel: report.architecture?.tokenFunnel,
-        kolAndClusterGraph: report.architecture?.kolAndClusterGraph,
-        hunterSources: report.architecture?.sources,
-        persistenceAndEnv: report.architecture?.persistenceAndEnv,
-      },
-      health: {
-        overallHealth: report.overallHealth,
-        complianceScore: report.complianceScore,
-        uptimeSec: report.uptimeSec,
-        auditChecks: report.auditChecks,
-      },
-      criteria: input.criteria,
-      paperConfig: analyzedConfig,
-      paperStats: analyzedStats,
-      sampleReadiness: report.sampleReadiness,
-      forensics: report.forensics,
-      cohorts: report.cohorts,
-      caiSummary: input.cai
-        ? {
-            modelVersion: input.cai.modelVersion,
-            minScore: input.cai.config.minScore,
-            backtest: input.cai.backtest,
-            livePickedCount: input.cai.calls.length,
-          }
-        : undefined,
-      recentClosedTrades: analyzedPositions
-        .filter((p) => p.status !== 'open')
-        .slice(0, 30)
-        .map((p) => ({
-          symbol: p.symbol,
-          caller: p.caller,
-          entryMc: p.entryMc,
-          entryHolders: p.entryHolders,
-          entryAgeHours: Number((p.entryAgeMinutes / 60).toFixed(1)),
-          interactions: p.interactions,
-          gmgnSmartMoney: p.gmgnSmartMoneyCount,
-          gmgnKol: p.gmgnKolCount,
-          gmgnBundler: p.gmgnBundlerRate,
-          status: p.status,
-          netPnlPct: p.netPnlPct,
-          mfePct: p.maxPeakPct,
-          maePct: p.maxDrawdownPct,
-        })),
-    };
-
-    const promptText = question?.trim()
-      ? `Câu hỏi của người vận hành (nguồn đang phân tích: ${scope}): "${question.trim()}"\n\nDữ liệu toàn bộ cấu trúc 6 tầng & định lượng SolPulse Radar:\n${JSON.stringify(contextPayload)}`
-      : `Hãy đọc sâu toàn bộ cấu trúc 6 tầng của SolPulse Radar trên nguồn dữ liệu sạch "${scope}" và phân tích toàn diện: (1) Đánh giá đường ống dữ liệu từ Nguồn săn -> Anti-Bot/Union-Find -> Phễu 5 cổng Radar (chỉ rõ điểm nghẽn cổng nào rớt/pending nhiều nhất & độ phủ GMGN/FxTwitter), (2) Chẩn đoán gốc rễ lệnh cắt lỗ (slBreakdown) & độ nhạy TP/SL, (3) Đọc tổ hợp 2D thắng mạnh / bẫy thua, (4) Chỉ ra rủi ro kiến trúc/hạ tầng trong persistenceAndEnv, và (5) Đề xuất 2–3 nâng cấp hoặc chỉnh thông số cụ thể ngay trong giới hạn hệ thống.\n\nDữ liệu thực tế:\n${JSON.stringify(contextPayload)}`;
-
-    const systemInstruction =
-      'Bạn là Kiến trúc sư trưởng & Quant Lead của SolPulse Radar V2 (SV2) trên Solana. Bạn nắm toàn bộ cấu trúc 6 tầng (server/ingest/pipeline.ts, server/hunter.ts, rollingIndex.ts, evaluator.ts, liveFetcher.ts, gmgn.ts, engine/strategyManager.ts, paperTrader.ts, caiEngine.ts, forensics.ts, db/repository.ts, observer.ts). Trả lời hoàn toàn bằng tiếng Việt, sắc bén, đối chiếu cả điểm nghẽn kiến trúc lẫn số liệu MFE/MAE & tổ hợp 2D. Phân biệt rạch ròi Standard Benchmark và Sandbox theo activeAnalysisSource. Tuyệt đối không bịa số liệu.';
-
-    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
-    let lastErrMessage = '';
-
-    for (let i = 0; i < candidateModels.length; i += 1) {
-      const modelName = candidateModels[i];
-      try {
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents: promptText,
-          config: { systemInstruction },
-        });
-        return {
-          ok: true,
-          aiConfigured: true,
-          model: modelName,
-          generatedAt: new Date().toISOString(),
-          summaryText: response.text?.trim() || 'Không có nội dung phản hồi từ mô hình.',
-        };
-      } catch (modelErr) {
-        lastErrMessage = modelErr instanceof Error ? modelErr.message : String(modelErr);
-        const isTransient =
-          lastErrMessage.includes('503') ||
-          lastErrMessage.includes('429') ||
-          lastErrMessage.includes('UNAVAILABLE') ||
-          lastErrMessage.toLowerCase().includes('high demand') ||
-          lastErrMessage.toLowerCase().includes('overloaded');
-        if (isTransient && i < candidateModels.length - 1) {
-          await new Promise((r) => setTimeout(r, 800));
-          continue;
-        }
-        break;
-      }
-    }
-
-    const isBusy =
-      lastErrMessage.includes('503') ||
-      lastErrMessage.includes('UNAVAILABLE') ||
-      lastErrMessage.toLowerCase().includes('high demand');
-    const isRateLimit =
-      lastErrMessage.includes('429') ||
-      lastErrMessage.includes('RESOURCE_EXHAUSTED') ||
-      lastErrMessage.toLowerCase().includes('quota');
-
-    const friendlyError = isBusy
-      ? 'Máy chủ Google Gemini đang quá tải lượt truy cập tạm thời (503). Anh đợi khoảng 10–30 giây rồi bấm "Phân tích chiến lược" lại nhé.'
-      : isRateLimit
-        ? 'Đã chạm giới hạn lượt gọi miễn phí trong phút của Gemini (429). Anh đợi khoảng 1 phút rồi thử lại nhé.'
-        : lastErrMessage || 'Lỗi gọi Gemini API từ máy chủ.';
-
-    return {
-      ok: false,
-      aiConfigured: true,
-      model: 'gemini-4-hydrogen',
-      generatedAt: new Date().toISOString(),
-      summaryText: '',
-      error: friendlyError,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      aiConfigured: true,
-      model: 'gemini-4-hydrogen',
-      generatedAt: new Date().toISOString(),
-      summaryText: '',
-      error: err instanceof Error ? err.message : 'Lỗi gọi Gemini API từ máy chủ.',
-    };
-  }
-}
-
-export async function analyzeCaiWithGemini(
-  cai: CaiSnapshot,
-  positions: PaperTradePosition[],
-  question?: string,
-  architecture?: SystemArchitectureSnapshot
-): Promise<ObserverAiAnalysis> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const nowIso = new Date().toISOString();
-  if (!apiKey) {
-    return {
-      ok: false,
-      aiConfigured: false,
-      model: null,
-      generatedAt: nowIso,
-      summaryText: '',
-      error:
-        'Chưa gắn GEMINI_API_KEY trên máy chủ. Toàn bộ bộ não định lượng & bộ lọc tự học CAI vẫn chạy 100% tự động; nếu muốn bật thêm phần giải thích bằng Gemini AI thì gắn GEMINI_API_KEY vào Environment Variables trên Render.',
-    };
-  }
-
-  try {
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-
-    const winners = positions
-      .filter((p) => p.status === 'tp_hit')
-      .slice(0, 25)
-      .map((p) => ({
-        symbol: p.symbol,
-        caller: p.caller,
-        entryMc: p.entryMc,
-        entryHolders: p.entryHolders,
-        ageH: Number((p.entryAgeMinutes / 60).toFixed(1)),
-        interactions: p.interactions,
-        gmgnSmartMoney: p.gmgnSmartMoneyCount,
-        gmgnKol: p.gmgnKolCount,
-        gmgnBundler: p.gmgnBundlerRate,
-        mfePct: p.maxPeakPct,
-      }));
-
-    const losersSample = positions
-      .filter((p) => p.status === 'sl_hit')
-      .slice(0, 25)
-      .map((p) => ({
-        symbol: p.symbol,
-        caller: p.caller,
-        entryMc: p.entryMc,
-        entryHolders: p.entryHolders,
-        ageH: Number((p.entryAgeMinutes / 60).toFixed(1)),
-        interactions: p.interactions,
-        gmgnSmartMoney: p.gmgnSmartMoneyCount,
-        gmgnKol: p.gmgnKolCount,
-        gmgnBundler: p.gmgnBundlerRate,
-        mfePct: p.maxPeakPct,
-        maePct: p.maxDrawdownPct,
-      }));
-
-    const payload = {
-      modelVersion: cai.modelVersion,
-      trainedTradesCount: cai.trainedTradesCount,
-      baselineWinRatePct: cai.baselineWinRatePct,
-      minScoreThreshold: cai.config.minScore,
-      backtest: cai.backtest,
-      forensics: cai.forensics,
-      upstreamArchitecture: architecture
-        ? {
-            tokenFunnel: architecture.tokenFunnel,
-            kolAndClusterGraph: architecture.kolAndClusterGraph,
-            structuralRisks: architecture.persistenceAndEnv.structuralRisks,
-          }
-        : undefined,
-      learnedPatterns: cai.learnedPatterns,
-      liveCandidates: cai.liveCandidates.slice(0, 12).map((c) => ({
-        symbol: c.symbol,
-        mc: c.liveMc,
-        holders: c.holders,
-        score: c.evaluation.score,
-        winProbPct: c.evaluation.winProbPct,
-        verdict: c.evaluation.verdict,
-        reasons: c.evaluation.matchedReasons,
-        risks: c.evaluation.riskFlags,
-      })),
-      winners,
-      losersSample,
-    };
-
-    const promptText = question?.trim()
-      ? `Câu hỏi về Module CAI: "${question.trim()}"\n\nDữ liệu CAI, forensics & cấu trúc thượng nguồn SolPulse:\n${JSON.stringify(payload)}`
-      : `Dựa trên dữ liệu CAI (bao gồm forensics đa biến 2D, cấu trúc phễu thượng nguồn upstreamArchitecture, độ phủ GMGN/X, tập thắng winners và tập thua losersSample), hãy đúc kết sâu sắc: (1) Công thức đa biến 2D tạo ra nhóm kèo chốt lời, (2) Nguyên nhân lệnh cắt lỗ thất bại & bẫy 2D cần né, (3) Điểm nghẽn thượng nguồn nào ảnh hưởng đến chất lượng kèo vào CAI (ví dụ thiếu GMGN/X engagement hay co-blast), và (4) Đánh giá ngưỡng ${cai.config.minScore}/100.\n\nDữ liệu CAI:\n${JSON.stringify(payload)}`;
-
-    const systemInstruction =
-      'Bạn là kiến trúc sư định lượng của Module CAI trong SolPulse Radar. Phân tích cả mô hình CAI (7 chiều 1D + 2D combos), MFE/MAE và ảnh hưởng từ phễu 5 cổng thượng nguồn. Trả lời bằng tiếng Việt sắc nét và bám chặt số liệu JSON.';
-
-    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
-    let lastErrMessage = '';
-
-    for (let i = 0; i < candidateModels.length; i += 1) {
-      const modelName = candidateModels[i];
-      try {
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents: promptText,
-          config: { systemInstruction },
-        });
-        return {
-          ok: true,
-          aiConfigured: true,
-          model: modelName,
-          generatedAt: new Date().toISOString(),
-          summaryText: response.text?.trim() || 'Không có nội dung phản hồi từ mô hình.',
-        };
-      } catch (modelErr) {
-        lastErrMessage = modelErr instanceof Error ? modelErr.message : String(modelErr);
-        const isTransient =
-          lastErrMessage.includes('503') ||
-          lastErrMessage.includes('429') ||
-          lastErrMessage.includes('UNAVAILABLE') ||
-          lastErrMessage.toLowerCase().includes('high demand') ||
-          lastErrMessage.toLowerCase().includes('overloaded');
-        if (isTransient && i < candidateModels.length - 1) {
-          await new Promise((r) => setTimeout(r, 800));
-          continue;
-        }
-        break;
-      }
-    }
-
-    return {
-      ok: false,
-      aiConfigured: true,
-      model: 'gemini-4-hydrogen',
-      generatedAt: new Date().toISOString(),
-      summaryText: '',
-      error:
-        lastErrMessage.includes('503') || lastErrMessage.toLowerCase().includes('high demand')
-          ? 'Máy chủ Google Gemini đang quá tải tạm thời (503). Anh thử bấm lại sau 10–30 giây nhé.'
-          : lastErrMessage || 'Lỗi gọi Gemini API từ máy chủ.',
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      aiConfigured: true,
-      model: 'gemini-4-hydrogen',
-      generatedAt: new Date().toISOString(),
-      summaryText: '',
-      error: err instanceof Error ? err.message : 'Lỗi gọi Gemini API từ máy chủ.',
-    };
-  }
 }

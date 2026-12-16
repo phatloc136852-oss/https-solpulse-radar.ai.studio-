@@ -7,23 +7,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WsGateway } from './server/api/wsGateway.ts';
 import {
-  CaiLearningEngine,
-  type PendingPreTradeApproval,
-} from './server/caiEngine.ts';
-import {
-  evaluatePreTradeWithGemini,
-  hasGeminiApiKey,
-  runGeminiBrainReflection,
-} from './server/caiGemini.ts';
-import {
   getSupabaseStatus,
   verifySupabaseConnectionAndSchema,
 } from './server/db/client.ts';
 import {
-  getRecentCaiDecisions,
   hydrateBootStateFromDb,
-  recordCaiDecision,
-  saveCaiStateToDb,
   saveCriteriaToDb,
   saveMonidBudgetToDb,
   syncCustomHunterSourcesToDb,
@@ -66,8 +54,6 @@ import {
   setMonidBudgetSyncHandler,
 } from './server/monid.ts';
 import {
-  analyzeCaiWithGemini,
-  analyzeObserverWithGemini,
   buildObserverReport,
 } from './server/observer.ts';
 import { RollingCAIndex } from './server/rollingIndex.ts';
@@ -90,11 +76,6 @@ const PAPER_POLL_INTERVAL_MS = 5_000;
 const DATA_DIR = path.resolve(__dirname, '.data');
 const INDEX_STATE_PATH = path.join(DATA_DIR, 'live_ca_index_state.json');
 const HUNTER_SOURCES_PATH = path.join(DATA_DIR, 'hunter_sources.json');
-const CAI_STATE_PATH = path.join(DATA_DIR, 'cai_state.json');
-
-const PRE_TRADE_GATE_COOLDOWN_MS = 15 * 60_000;
-const AUTO_AI_LEARN_COOLDOWN_MS = 20 * 60_000;
-const CAI_DB_CHECKPOINT_INTERVAL_MS = 180_000; // 3m checkpoint for open CAI price ticks (matches Paper Trader)
 
 // Server-authoritative state
 const tokenStore = new Map<string, MonitoredToken>();
@@ -104,7 +85,6 @@ const alertedMints = new Set<string>();
 const alertsHistory: PushAlertEvent[] = [];
 
 const strategyManager = new DualStrategyManager(DATA_DIR);
-const caiEngine = new CaiLearningEngine(CAI_STATE_PATH);
 const rollingIndex = new RollingCAIndex({
   windowMinutes: 90,
   tightMinutes: 5,
@@ -119,14 +99,6 @@ let criteria: FilterCriteria = { ...DEFAULT_FILTER_CRITERIA };
 let sourceTitle = 'SV2 Real-time (GMGN · DexScreener · GeckoTerminal · Telegram · X)';
 let isPaperPolling = false;
 let webhookUrl: string | null = null;
-
-const preTradeGateCooldownByMint = new Map<string, number>();
-const preTradeInFlightMints = new Set<string>();
-let isCaiAiLearning = false;
-let lastAutoAiLearnMs = 0;
-let closedTradesSinceAiLearn = 0;
-let lastGeminiTrainedSignature = '';
-let lastCaiDbWriteMs = 0;
 
 function isAllowedWebhookUrl(raw: string): boolean {
   try {
@@ -207,38 +179,7 @@ function timingSafeSecretEquals(provided: string, expected: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-function retrainCaiFromStandardBenchmark(options?: {
-  bumpVersion?: boolean;
-  skipAutoCalibrate?: boolean;
-}): void {
-  const stdSummary = strategyManager.getStandardSummary();
-  const stdPositions = strategyManager.standardTrader.getPositions();
-  caiEngine.retrain(
-    stdPositions,
-    stdSummary.config.stopLossPct,
-    stdSummary.config.takeProfitPct,
-    stdSummary.config.slippageFeePct,
-    stdSummary.config.buyAmountSol,
-    stdSummary.config.maxHoldHours,
-    options
-  );
-}
 
-function persistCaiSnapshot(force = true): void {
-  const nowMs = Date.now();
-  if (!force && nowMs - lastCaiDbWriteMs < CAI_DB_CHECKPOINT_INTERVAL_MS) {
-    return;
-  }
-  const snap = caiEngine.getSnapshot();
-  if (snap.memory) {
-    lastCaiDbWriteMs = nowMs;
-    void saveCaiStateToDb({
-      config: snap.config,
-      memory: snap.memory,
-      calls: snap.calls,
-    });
-  }
-}
 
 let wsGateway: WsGateway | null = null;
 function broadcast(message: WsServerMessage): void {
@@ -252,136 +193,6 @@ strategyManager.setOnAsyncReconcile(() => {
   });
 });
 
-async function processPendingPreTradeApprovals(pending: PendingPreTradeApproval[]): Promise<void> {
-  if (pending.length === 0) return;
-  const nowMs = Date.now();
-  if (preTradeGateCooldownByMint.size > 150) {
-    for (const [k, until] of preTradeGateCooldownByMint.entries()) {
-      if (nowMs >= until) preTradeGateCooldownByMint.delete(k);
-    }
-  }
-  let changed = false;
-
-  for (const item of pending) {
-    const mint = item.token.mint;
-    if (preTradeInFlightMints.has(mint)) continue;
-    const cooldownUntil = preTradeGateCooldownByMint.get(mint) ?? 0;
-    if (nowMs < cooldownUntil) continue;
-
-    preTradeInFlightMints.add(mint);
-    preTradeGateCooldownByMint.set(mint, nowMs + PRE_TRADE_GATE_COOLDOWN_MS);
-    try {
-      const memory = caiEngine.getLongTermMemory();
-      const decision = await evaluatePreTradeWithGemini(item.token, item.evaluation, memory);
-
-      await recordCaiDecision({
-        id: `dec-${mint.slice(0, 6)}-${Date.now()}`,
-        mint,
-        symbol: item.token.symbol,
-        decision: decision.approved ? 'enter' : 'skip',
-        confidence: decision.confidence,
-        gateSource: decision.gateSource,
-        reasons: [
-          decision.note,
-          ...decision.riskTags,
-          ...item.evaluation.matchedReasons.slice(0, 2),
-        ].filter(Boolean),
-        modelVersion: `v${memory.modelVersion}`,
-        decidedAt: new Date().toISOString(),
-      });
-
-      const opened = caiEngine.commitPreTradeDecision(
-        item.token,
-        item.evaluation,
-        item.earlyUnlocked,
-        decision
-      );
-      if (opened) {
-        broadcast({ type: 'cai:called', payload: opened });
-      }
-      changed = true;
-    } finally {
-      preTradeInFlightMints.delete(mint);
-    }
-  }
-
-  if (changed) {
-    persistCaiSnapshot();
-    broadcast({ type: 'cai:updated', payload: caiEngine.getSnapshot() });
-  }
-}
-
-async function triggerCaiGeminiBrainLearning(force = false): Promise<boolean> {
-  if (isCaiAiLearning || !hasGeminiApiKey()) return false;
-  const currentSnap = caiEngine.getSnapshot();
-  const sig = `${currentSnap.trainedTradesCount}:${currentSnap.modelVersion}`;
-  if (!force && sig === lastGeminiTrainedSignature) {
-    closedTradesSinceAiLearn = 0;
-    return false;
-  }
-  isCaiAiLearning = true;
-  try {
-    const stdPositions = strategyManager.standardTrader.getPositions();
-    const res = await runGeminiBrainReflection(currentSnap, stdPositions);
-    caiEngine.applyGeminiBrainUpdate(res.ok ? res.patch : null, stdPositions, {
-      error: res.ok ? null : res.error,
-    });
-    lastAutoAiLearnMs = Date.now();
-    closedTradesSinceAiLearn = 0;
-    const updatedSnap = caiEngine.getSnapshot();
-    lastGeminiTrainedSignature = `${updatedSnap.trainedTradesCount}:${updatedSnap.modelVersion}`;
-    persistCaiSnapshot();
-    return true;
-  } finally {
-    isCaiAiLearning = false;
-  }
-}
-
-function syncCaiAndBroadcast(forceBroadcast = false, forcePersist = false): void {
-  const deferPreTradeGate =
-    hasGeminiApiKey() && caiEngine.getConfig().preTradeAiGate !== false;
-  const stdPositions = strategyManager.standardTrader.getPositions();
-  const { newlyCalled, pendingPreTradeApprovals, updated } =
-    caiEngine.syncLiveTokensAndPositions(
-      tokenStore.values(),
-      stdPositions,
-      deferPreTradeGate
-    );
-  for (const callEv of newlyCalled) {
-    broadcast({ type: 'cai:called', payload: callEv });
-    void recordCaiDecision({
-      id: `dec-${callEv.mint.slice(0, 6)}-${Date.now()}`,
-      mint: callEv.mint,
-      symbol: callEv.symbol,
-      decision: 'enter',
-      confidence: Number((callEv.winProbPct / 100).toFixed(2)),
-      gateSource: 'quant_math',
-      reasons: callEv.matchedReasons.slice(0, 4),
-      modelVersion: `v${caiEngine.getSnapshot().modelVersion}`,
-      decidedAt: callEv.calledAt,
-    });
-  }
-  if (newlyCalled.length > 0 || forcePersist) {
-    persistCaiSnapshot(true);
-  } else if (updated) {
-    persistCaiSnapshot(false);
-  }
-  if (forceBroadcast || updated || newlyCalled.length > 0) {
-    broadcast({ type: 'cai:updated', payload: caiEngine.getSnapshot() });
-  }
-  if (pendingPreTradeApprovals.length > 0) {
-    void processPendingPreTradeApprovals(pendingPreTradeApprovals);
-  }
-}
-
-function getCaiReentryContextForToken(tok: MonitoredToken) {
-  return {
-    score: caiEngine.evaluateToken(tok).score,
-    minScore: caiEngine.getConfig().minScore,
-    modelReady: caiEngine.isModelReady(),
-  };
-}
-
 const pipeline = new IngestPipeline({
   tokenStore,
   kolStore,
@@ -393,9 +204,7 @@ const pipeline = new IngestPipeline({
   getCriteria: () => criteria,
   getHunterSources: () => hunterSources,
   saveHunterSourcesLocal: (srcs) => saveHunterSources(HUNTER_SOURCES_PATH, srcs),
-  getCaiReentryContext: getCaiReentryContextForToken,
   dispatchAlert: dispatchExternalAlert,
-  syncCaiAndBroadcast,
   broadcast,
   setSourceTitle: (t) => {
     sourceTitle = t;
@@ -410,8 +219,6 @@ function buildSnapshot(): RadarSnapshot {
     alerts: alertsHistory.slice(0, 100),
     hunterSources,
     paperTrading: strategyManager.getSandboxSnapshotWithBenchmark(),
-    cai: caiEngine.getSnapshot(),
-    caiDecisions: getRecentCaiDecisions(25),
     supabaseStatus: getSupabaseStatus(),
     criteria,
     isScanning: pipeline.isScanning,
@@ -427,59 +234,21 @@ function buildSnapshot(): RadarSnapshot {
 async function runPaperPollCycle(): Promise<void> {
   if (isPaperPolling) return;
   const strategyOpenMints = strategyManager.getOpenMints();
-  const caiOpenMints = caiEngine.getOpenMints();
-  const combinedMints = Array.from(new Set([...strategyOpenMints, ...caiOpenMints]));
-  if (combinedMints.length === 0) return;
+  if (strategyOpenMints.length === 0) return;
 
   isPaperPolling = true;
   try {
-    const dexPairs = await fetchDexScreenerBatch(combinedMints);
-    let caiUpdated = false;
-    let caiClosedAny = false;
-    let paperUpdated = false;
-    let standardClosedDelta = 0;
-
+    const dexPairs = await fetchDexScreenerBatch(strategyOpenMints);
     if (dexPairs.size > 0) {
-      if (strategyOpenMints.length > 0) {
-        const pollRes = await strategyManager.pollAndCloseOpenPositions(
-          dexPairs,
-          (pairAddr, agg) => fetchPoolOhlcvCandles(pairAddr, agg, 1000)
-        );
-        paperUpdated = pollRes.sandboxChanged || pollRes.standardChanged;
-        standardClosedDelta = pollRes.standardClosedCountDelta;
-      }
-
-      if (caiOpenMints.length > 0) {
-        const caiPollRes = await caiEngine.updateOpenCallsWithBackfill(
-          dexPairs,
-          (pairAddr, agg) => fetchPoolOhlcvCandles(pairAddr, agg, 1000)
-        );
-        caiUpdated = caiPollRes.updated;
-        caiClosedAny = caiPollRes.closedAny;
-      }
-
-      if (paperUpdated) {
+      const pollRes = await strategyManager.pollAndCloseOpenPositions(
+        dexPairs,
+        (pairAddr, agg) => fetchPoolOhlcvCandles(pairAddr, agg, 1000)
+      );
+      if (pollRes.sandboxChanged || pollRes.standardChanged) {
         broadcast({
           type: 'paper:updated',
           payload: strategyManager.getSandboxSnapshotWithBenchmark(),
         });
-      }
-
-      // CAI learns STRICTLY from the immutable Standard Benchmark (TP20/SL10)
-      if (standardClosedDelta > 0 && caiEngine.getConfig().autoRetrainOnClose) {
-        retrainCaiFromStandardBenchmark();
-        closedTradesSinceAiLearn += standardClosedDelta;
-        if (
-          closedTradesSinceAiLearn >= 5 &&
-          Date.now() - lastAutoAiLearnMs >= AUTO_AI_LEARN_COOLDOWN_MS &&
-          hasGeminiApiKey()
-        ) {
-          await triggerCaiGeminiBrainLearning();
-        }
-      }
-
-      if (paperUpdated || caiUpdated || caiClosedAny || standardClosedDelta > 0) {
-        syncCaiAndBroadcast(true, caiClosedAny || standardClosedDelta > 0);
       }
     }
   } finally {
@@ -503,12 +272,6 @@ async function bootHydrateState(): Promise<void> {
           const rawCloudCriteria = bundle.criteria as Partial<FilterCriteria>;
           criteria = { ...DEFAULT_FILTER_CRITERIA, ...rawCloudCriteria };
           let upgradedCriteria = false;
-          const cloudCutoffMs = Date.parse(bundle.caiMemory?.regimeCutoffIso || '') || 0;
-          const cleanUpgradeFloorMs = Date.parse('2026-12-14T09:30:00.000Z');
-          if (cloudCutoffMs < cleanUpgradeFloorMs && criteria.mcMin < 100_000) {
-            criteria.mcMin = 100_000;
-            upgradedCriteria = true;
-          }
           if (
             typeof rawCloudCriteria.minSmartMoney !== 'number' ||
             typeof rawCloudCriteria.minGmgnKol !== 'number'
@@ -528,24 +291,6 @@ async function bootHydrateState(): Promise<void> {
           standardPositions: bundle.standardPositions,
           sandboxPositions: bundle.sandboxPositions,
         });
-
-        if (bundle.caiConfig || bundle.caiMemory || bundle.caiCalls.length > 0) {
-          const stdPositions = strategyManager.standardTrader.getPositions();
-          const stdConf = strategyManager.getStandardSummary().config;
-          caiEngine.syncTradeParams({
-            stopLossPct: stdConf.stopLossPct,
-            takeProfitPct: stdConf.takeProfitPct,
-            slippageFeePct: stdConf.slippageFeePct,
-            buyAmountSol: stdConf.buyAmountSol,
-            maxHoldHours: stdConf.maxHoldHours,
-          });
-          caiEngine.mergeFromCloud(
-            bundle.caiConfig,
-            bundle.caiCalls,
-            stdPositions,
-            bundle.caiMemory
-          );
-        }
 
         for (const alert of bundle.recentAlerts) {
           if (!alertsHistory.some((a) => a.id === alert.id)) {
@@ -568,11 +313,6 @@ async function bootHydrateState(): Promise<void> {
     } catch (err) {
       console.error('SV2 Supabase boot hydration warning:', err);
     }
-  }
-
-  retrainCaiFromStandardBenchmark({ bumpVersion: false, skipAutoCalibrate: true });
-  if (sbStatus.schemaReady) {
-    persistCaiSnapshot();
   }
 }
 
@@ -609,11 +349,6 @@ async function startServer() {
       standard: strategyManager.getStandardSummary(),
       sandbox: strategyManager.getSandboxSnapshotWithBenchmark(),
     });
-  });
-
-  app.get('/api/cai/decisions', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ decisions: getRecentCaiDecisions(30) });
   });
 
   app.get('/api/alerts', (req, res) => {
@@ -1381,7 +1116,6 @@ async function startServer() {
     strategyManager.reconcileActiveSignals(tokenStore.values(), alertsHistory);
     const snapshot = strategyManager.getSandboxSnapshotWithBenchmark();
     broadcast({ type: 'paper:updated', payload: snapshot });
-    // Note: sandbox config changes DO NOT touch CAI's standard benchmark training!
     res.json({ ok: true, paperTrading: snapshot });
   });
 
@@ -1394,7 +1128,6 @@ async function startServer() {
     const opened = result.sandboxOpened;
     if (opened > 0 || result.standardOpened > 0) {
       broadcast({ type: 'paper:updated', payload: snapshot });
-      syncCaiAndBroadcast(true);
     }
     res.json({ ok: true, opened, paperTrading: snapshot });
   });
@@ -1421,109 +1154,6 @@ async function startServer() {
     res.json({ ok: true, paperTrading: snapshot });
   });
 
-  app.get('/api/cai', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    syncCaiAndBroadcast(false);
-    res.json(caiEngine.getSnapshot());
-  });
-
-  app.post('/api/cai/retrain', async (_req, res) => {
-    retrainCaiFromStandardBenchmark();
-    await triggerCaiGeminiBrainLearning();
-    persistCaiSnapshot();
-    syncCaiAndBroadcast(true);
-    res.json({ ok: true, cai: caiEngine.getSnapshot() });
-  });
-
-  app.post('/api/cai/config', (req, res) => {
-    const body = req.body as Record<string, unknown>;
-    const patch = {
-      enabled: typeof body?.enabled === 'boolean' ? body.enabled : undefined,
-      minScore: typeof body?.minScore === 'number' ? body.minScore : undefined,
-      autoRetrainOnClose:
-        typeof body?.autoRetrainOnClose === 'boolean' ? body.autoRetrainOnClose : undefined,
-      autoCalibrateOnRetrain:
-        typeof body?.autoCalibrateOnRetrain === 'boolean'
-          ? body.autoCalibrateOnRetrain
-          : undefined,
-      preTradeAiGate:
-        typeof body?.preTradeAiGate === 'boolean' ? body.preTradeAiGate : undefined,
-    };
-    const stdSummary = strategyManager.getStandardSummary();
-    caiEngine.syncTradeParams({
-      stopLossPct: stdSummary.config.stopLossPct,
-      takeProfitPct: stdSummary.config.takeProfitPct,
-      slippageFeePct: stdSummary.config.slippageFeePct,
-      buyAmountSol: stdSummary.config.buyAmountSol,
-      maxHoldHours: stdSummary.config.maxHoldHours,
-    });
-    caiEngine.updateConfig(patch, strategyManager.standardTrader.getPositions());
-    persistCaiSnapshot();
-    syncCaiAndBroadcast(true);
-    res.json({ ok: true, cai: caiEngine.getSnapshot() });
-  });
-
-  app.post('/api/cai/calls/:id/close', async (req, res) => {
-    const id = req.params.id;
-    if (!id || id.length > 128) {
-      res.status(400).json({ error: 'ID kèo CAI không hợp lệ.' });
-      return;
-    }
-
-    const existing = caiEngine.getSnapshot().calls.find((c) => c.id === id);
-    if (!existing || existing.outcomeStatus !== 'open') {
-      res.status(404).json({ error: 'Không tìm thấy kèo CAI đang mở.' });
-      return;
-    }
-
-    const stdSummary = strategyManager.getStandardSummary();
-    caiEngine.syncTradeParams({
-      stopLossPct: stdSummary.config.stopLossPct,
-      takeProfitPct: stdSummary.config.takeProfitPct,
-      slippageFeePct: stdSummary.config.slippageFeePct,
-      buyAmountSol: stdSummary.config.buyAmountSol,
-      maxHoldHours: stdSummary.config.maxHoldHours,
-    });
-
-    let liveQuote: { priceUsd?: number | null; marketCap?: number | null } | null = null;
-    try {
-      const pairs = await fetchDexScreenerBatch([existing.mint]);
-      const pair = pairs.get(existing.mint);
-      const parsedPrice = pair?.priceUsd ? Number.parseFloat(pair.priceUsd) : Number.NaN;
-      if (Number.isFinite(parsedPrice) && parsedPrice > 0) {
-        liveQuote = {
-          priceUsd: parsedPrice,
-          marketCap: pair?.marketCap ?? pair?.fdv ?? null,
-        };
-      }
-    } catch {
-      // Fall back to tokenStore
-    }
-    if (!liveQuote) {
-      const tok = tokenStore.get(existing.mint);
-      if (tok && tok.priceUsd && tok.priceUsd > 0) {
-        liveQuote = { priceUsd: tok.priceUsd, marketCap: tok.liveMc ?? null };
-      }
-    }
-
-    const closed = caiEngine.manualCloseCall(id, liveQuote);
-    if (!closed) {
-      res.status(404).json({ error: 'Không tìm thấy kèo CAI đang mở.' });
-      return;
-    }
-
-    persistCaiSnapshot();
-    syncCaiAndBroadcast(true);
-    res.json({ ok: true, call: closed, cai: caiEngine.getSnapshot() });
-  });
-
-  app.post('/api/cai/reset', (_req, res) => {
-    caiEngine.resetCalls();
-    persistCaiSnapshot();
-    syncCaiAndBroadcast(true);
-    res.json({ ok: true, cai: caiEngine.getSnapshot() });
-  });
-
   const getObserverInput = (scope: 'standard' | 'sandbox' = 'standard') => ({
     uptimeSec: process.uptime(),
     lastScanAt: pipeline.lastScanAt,
@@ -1537,42 +1167,15 @@ async function startServer() {
     standardSummary: strategyManager.getStandardSummary(),
     standardPositions: strategyManager.standardTrader.getPositions(),
     analysisScope: scope,
-    cai: caiEngine.getSnapshot(),
     supabaseStatus: getSupabaseStatus(),
     webhookConfigured: Boolean(webhookUrl || process.env.TELEGRAM_BOT_TOKEN?.trim()),
     dataDir: DATA_DIR,
-  });
-
-  app.post('/api/cai/analyze', async (req, res) => {
-    const question =
-      typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 500) : '';
-    retrainCaiFromStandardBenchmark();
-    syncCaiAndBroadcast(false);
-    const caiSnap = caiEngine.getSnapshot();
-    const obsReport = buildObserverReport(getObserverInput('standard'));
-    const analysis = await analyzeCaiWithGemini(
-      caiSnap,
-      strategyManager.standardTrader.getPositions(),
-      question,
-      obsReport.architecture
-    );
-    res.json({ cai: caiSnap, analysis });
   });
 
   app.get('/api/observer', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const scope = req.query.scope === 'sandbox' ? 'sandbox' : 'standard';
     res.json(buildObserverReport(getObserverInput(scope)));
-  });
-
-  app.post('/api/observer/analyze', async (req, res) => {
-    const question =
-      typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 500) : '';
-    const scope = req.body?.scope === 'sandbox' ? 'sandbox' : 'standard';
-    const input = getObserverInput(scope);
-    const report = buildObserverReport(input);
-    const analysis = await analyzeObserverWithGemini(report, input, question);
-    res.json({ report, analysis });
   });
 
   const server = http.createServer(app);

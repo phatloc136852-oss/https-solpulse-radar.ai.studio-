@@ -1,21 +1,19 @@
 import {
   Activity,
   AlertTriangle,
-  BrainCircuit,
+  BarChart3,
   Check,
   CheckCircle2,
   Copy,
   Layers,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   TrendingUp,
   XCircle,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   FilterCriteria,
-  ObserverAiAnalysis,
   ObserverCohortDimension,
   ObserverRecommendation,
   ObserverReport,
@@ -29,13 +27,6 @@ interface ObserverViewProps {
   onApplyCriteriaPatch: (patch: Partial<FilterCriteria>) => Promise<void>;
   onApplyPaperConfigPatch: (patch: Partial<PaperTradeConfig>) => Promise<void>;
 }
-
-const QUICK_QUESTIONS = [
-  'Đọc sâu toàn bộ cấu trúc 6 tầng của SolPulse để tìm điểm nghẽn và lỗi thiết kế',
-  'Tổng hợp toàn bộ vận hành hiện tại và đề xuất tối ưu bộ lọc',
-  'Hệ thống kiểm thử có đang tuân thủ đúng quy tắc TP/SL và 5 cổng lọc không?',
-  'Phân khúc MC, Tuổi và Holders nào đang có Win-Rate tốt nhất?',
-];
 
 function formatDuration(sec: number): string {
   if (sec < 60) return `${sec} giây`;
@@ -90,10 +81,6 @@ export function ObserverView({
   const [appliedNotice, setAppliedNotice] = useState<string | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
 
-  const [question, setQuestion] = useState('');
-  const [analyzingAi, setAnalyzingAi] = useState(false);
-  const [aiAnalysis, setAiAnalysis] = useState<ObserverAiAnalysis | null>(null);
-
   const fetchReport = useCallback(
     async (scopeOverride?: 'standard' | 'sandbox') => {
       const targetScope = scopeOverride ?? analysisSource;
@@ -141,35 +128,6 @@ export function ObserverView({
       await fetchReport();
     } finally {
       setApplyingId(null);
-    }
-  };
-
-  const handleAnalyzeWithAi = async (customQuestion?: string) => {
-    const q = (customQuestion ?? question).trim();
-    setAnalyzingAi(true);
-    try {
-      const res = await fetch('/api/observer/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: q || undefined, scope: analysisSource }),
-      });
-      const data = (await res.json()) as {
-        report?: ObserverReport;
-        analysis?: ObserverAiAnalysis;
-      };
-      if (data.report) setReport(data.report);
-      if (data.analysis) setAiAnalysis(data.analysis);
-    } catch {
-      setAiAnalysis({
-        ok: false,
-        aiConfigured: Boolean(report?.aiConfigured),
-        model: null,
-        generatedAt: new Date().toISOString(),
-        summaryText: '',
-        error: 'Không kết nối được tới /api/observer/analyze.',
-      });
-    } finally {
-      setAnalyzingAi(false);
     }
   };
 
@@ -226,7 +184,7 @@ export function ObserverView({
       const arch = report.architecture;
       lines.push(
         '',
-        '--- KIẾN TRÚC ĐƯỜNG ỐNG 6 TẦNG & PHỄU 5 CỔNG ---',
+        '--- KIẾN TRÚC ĐƯỜNG ỐNG 5 TẦNG & PHỄU 5 CỔNG ---',
         ...arch.stages.map(
           (s) => `[Tầng ${s.order}] ${s.name} (${s.modulePath}): ${s.note} [${s.health.toUpperCase()}]`
         ),
@@ -272,13 +230,13 @@ export function ObserverView({
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <div className="flex items-center gap-2.5">
-            <BrainCircuit className="h-5 w-5 text-emerald-400 shrink-0" />
+            <BarChart3 className="h-5 w-5 text-emerald-400 shrink-0" />
             <h1 className="font-display text-xl font-bold text-slate-50">
-              Bộ não Quan sát &amp; Cố vấn Chiến lược
+              Thống kê Định lượng &amp; Chẩn đoán Hệ thống
             </h1>
           </div>
           <p className="mt-1 text-sm text-slate-400 max-w-3xl">
-            Kiểm chứng độ ổn định máy chủ, đối chiếu tính tuân thủ 5 cổng lọc &amp; TP/SL của kiểm thử, đồng thời tổng hợp hiệu suất từng phân khúc CA để đề xuất tinh chỉnh bộ lọc.
+            Kiểm chứng độ ổn định máy chủ, đối chiếu tính tuân thủ 5 cổng lọc &amp; TP/SL của kiểm thử, phân tích MFE/MAE và đề xuất tinh chỉnh bộ lọc dựa trên số liệu thật.
           </p>
         </div>
 
@@ -876,11 +834,11 @@ export function ObserverView({
               <div className="flex items-center gap-2">
                 <Layers className="h-4 w-4 text-emerald-400" />
                 <h2 className="font-display text-sm font-semibold text-slate-100">
-                  Cấu trúc Hệ thống SolPulse (6 Tầng) &amp; Phễu 5 Cổng Thời gian thực
+                  Cấu trúc Hệ thống SolPulse (5 Tầng) &amp; Phễu 5 Cổng Thời gian thực
                 </h2>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Bộ não đọc trực tiếp kiến trúc từng module máy chủ, phễu loại kèo ở 5 cổng, mạng lưới KOL/Cluster và độ phủ dữ liệu API.
+                Đọc trực tiếp kiến trúc từng module máy chủ, phễu loại kèo ở 5 cổng, mạng lưới KOL/Cluster và độ phủ dữ liệu API.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-tabular">
@@ -892,15 +850,6 @@ export function ObserverView({
                 }`}
               >
                 GMGN {report.architecture.persistenceAndEnv.gmgnApiKeyConfigured ? 'OK' : 'Thiếu key'}
-              </span>
-              <span
-                className={`rounded border px-2 py-0.5 ${
-                  report.architecture.persistenceAndEnv.geminiApiKeyConfigured
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                    : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-                }`}
-              >
-                Gemini {report.architecture.persistenceAndEnv.geminiApiKeyConfigured ? 'OK' : 'Chưa gắn'}
               </span>
             </div>
           </div>
@@ -1058,83 +1007,6 @@ export function ObserverView({
         </section>
       )}
 
-      {/* AI Strategy Synthesis */}
-      <section className="rounded-lg border border-white/10 bg-[#111723] p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-emerald-400" />
-            <h2 className="font-display text-sm font-semibold text-slate-100">
-              Tổng hợp &amp; Hỏi đáp Chiến lược bằng AI
-            </h2>
-          </div>
-          <span className="text-xs text-slate-400">
-            {report?.aiConfigured
-              ? 'AI tổng hợp (AI Studio Free) đã sẵn sàng trên máy chủ'
-              : 'Chế độ định lượng cục bộ (gắn GEMINI_API_KEY miễn phí từ AI Studio để bật AI)'}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap gap-2 mb-3">
-          {QUICK_QUESTIONS.map((q) => (
-            <button
-              key={q}
-              type="button"
-              disabled={analyzingAi}
-              onClick={() => {
-                setQuestion(q);
-                void handleAnalyzeWithAi(q);
-              }}
-              className="rounded-md border border-white/10 bg-[#0B0F17] px-2.5 py-1.5 text-xs text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50 transition-colors text-left"
-            >
-              {q}
-            </button>
-          ))}
-        </div>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleAnalyzeWithAi();
-          }}
-          className="flex flex-col sm:flex-row gap-2.5"
-        >
-          <input
-            type="text"
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Đặt câu hỏi cụ thể cho bộ não AI (để trống nếu muốn tổng hợp toàn diện)..."
-            className="flex-1 rounded-lg border border-white/10 bg-[#0B0F17] px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={analyzingAi}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60 shrink-0 transition-colors"
-          >
-            <Sparkles className={`h-3.5 w-3.5 ${analyzingAi ? 'animate-spin' : ''}`} />
-            <span>{analyzingAi ? 'Đang phân tích...' : 'Phân tích chiến lược'}</span>
-          </button>
-        </form>
-
-        {aiAnalysis && (
-          <div className="mt-4 rounded-lg border border-white/10 bg-[#0B0F17]/80 p-4">
-            {aiAnalysis.ok ? (
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-2 text-[11px] text-slate-400">
-                  <span>Phân tích dựa trên số liệu thực tế lúc {formatTimeAgo(aiAnalysis.generatedAt)}</span>
-                  {aiAnalysis.model && <span className="font-mono-tabular">{aiAnalysis.model}</span>}
-                </div>
-                <div className="whitespace-pre-wrap text-xs text-slate-200 leading-relaxed">
-                  {aiAnalysis.summaryText}
-                </div>
-              </div>
-            ) : (
-              <div className="text-xs text-amber-200 leading-relaxed">
-                {aiAnalysis.error || 'Chưa thực hiện được phân tích AI.'}
-              </div>
-            )}
-          </div>
-        )}
-      </section>
     </div>
   );
 }

@@ -12,12 +12,11 @@ const translations: Record<Language, Record<string, string>> = {
   vi: {
     // TopBar
     'topbar.radar': 'Radar',
-    'topbar.cai': 'Module CAI',
     'topbar.kols': 'KOL & Anti-Bot',
     'topbar.paper': 'Kiểm thử 1 SOL',
     'topbar.alerts': 'Thông báo',
     'topbar.sources': 'Nguồn dữ liệu',
-    'topbar.observer': 'Cố vấn AI',
+    'topbar.observer': 'Thống kê & Chẩn đoán',
     'topbar.supabase_db': 'Supabase DB',
     'topbar.supabase_preview': 'Preview Độc Lập',
     'topbar.supabase_missing': 'Thiếu bảng SQL',
@@ -78,16 +77,6 @@ const translations: Record<Language, Record<string, string>> = {
     'radar.sort_engagement': 'Tương tác X cao nhất',
     'radar.sort_age': 'Tuổi mới nhất',
 
-    // CaiModuleView
-    'cai.title': 'Bộ não CAI (Deep Learning Core)',
-    'cai.subtitle': 'Học tự động từ kết quả chốt lời / cắt lỗ thực tế, tối ưu trọng số và thẩm định lệnh trước khi vào.',
-    'cai.status_active': 'CAI đang hoạt động',
-    'cai.status_paused': 'Đang tạm dừng',
-    'cai.min_score': 'Ngưỡng điểm tối thiểu',
-    'cai.retrain': 'Huấn luyện lại ngay',
-    'cai.reset': 'Đặt lại lệnh CAI',
-    'cai.config': 'Cấu hình CAI',
-
     // KolDirectory
     'kol.title': 'Thư viện KOL & Phân tích Chống Bot',
     'kol.subtitle': 'Phân tích hành vi, tần suất đăng bài, chỉ số tương tác và phát hiện mạng lưới co-blast.',
@@ -122,19 +111,17 @@ const translations: Record<Language, Record<string, string>> = {
     'sources.add_kw': 'Thêm từ khóa DexScreener',
 
     // ObserverView
-    'observer.title': 'Cố vấn AI & Giám sát Kiến trúc Hệ thống',
-    'observer.subtitle': 'Đánh giá toàn diện 6 tầng kiến trúc, phân tích định lượng MFE/MAE và tư vấn chiến lược từ Google Gemini.',
-    'observer.analyze': 'Phân tích chiến lược',
+    'observer.title': 'Thống kê Định lượng & Chẩn đoán Hệ thống',
+    'observer.subtitle': 'Kiểm toán 5 tầng kiến trúc, phân tích định lượng MFE/MAE, độ nhạy TP/SL và tổ hợp đa biến 2D.',
   },
   en: {
     // TopBar
     'topbar.radar': 'Radar',
-    'topbar.cai': 'CAI Module',
     'topbar.kols': 'KOL & Anti-Bot',
     'topbar.paper': 'Paper Trading (1 SOL)',
     'topbar.alerts': 'Alerts',
     'topbar.sources': 'Data Sources',
-    'topbar.observer': 'AI Advisor',
+    'topbar.observer': 'Analytics & Diagnostics',
     'topbar.supabase_db': 'Supabase DB',
     'topbar.supabase_preview': 'Isolated Preview',
     'topbar.supabase_missing': 'Missing SQL Tables',
@@ -195,16 +182,6 @@ const translations: Record<Language, Record<string, string>> = {
     'radar.sort_engagement': 'Highest X Engagement',
     'radar.sort_age': 'Newest Age',
 
-    // CaiModuleView
-    'cai.title': 'CAI Deep Learning Core',
-    'cai.subtitle': 'Automatically learns from actual TP/SL outcomes, optimizes weights, and pre-screens signals.',
-    'cai.status_active': 'CAI Active',
-    'cai.status_paused': 'Paused',
-    'cai.min_score': 'Min Score Threshold',
-    'cai.retrain': 'Retrain Now',
-    'cai.reset': 'Reset CAI Calls',
-    'cai.config': 'CAI Configuration',
-
     // KolDirectory
     'kol.title': 'KOL Library & Anti-Bot Analytics',
     'kol.subtitle': 'Behavior analysis, posting cadence, interaction metrics, and co-blast cluster detection.',
@@ -239,9 +216,8 @@ const translations: Record<Language, Record<string, string>> = {
     'sources.add_kw': 'Add DexScreener Keyword',
 
     // ObserverView
-    'observer.title': 'AI Advisor & System Architecture Monitor',
-    'observer.subtitle': 'Comprehensive 6-layer architectural audit, MFE/MAE quantitative analysis, and Google Gemini strategy advisory.',
-    'observer.analyze': 'Analyze Strategy',
+    'observer.title': 'Quantitative Analytics & Diagnostics',
+    'observer.subtitle': 'Comprehensive 5-layer pipeline audit, MFE/MAE quantitative forensics, TP sensitivity, and 2D factor analysis.',
   },
 };
 

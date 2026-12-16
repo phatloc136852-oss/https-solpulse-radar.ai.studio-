@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
-  CaiSnapshot,
   CoordinatedClusterPair,
   FilterCriteria,
   GateFunnelStat,
@@ -24,7 +23,6 @@ export interface ArchitectureInspectionInput {
   hunterSources: KolHunterSource[];
   criteria: FilterCriteria;
   paper: PaperTradeSnapshot;
-  cai?: CaiSnapshot;
   supabaseStatus?: SupabaseRuntimeStatus;
   webhookConfigured: boolean;
   dataDir: string;
@@ -76,7 +74,6 @@ export function buildSystemArchitectureSnapshot(
     hunterSources,
     criteria,
     paper,
-    cai,
     supabaseStatus,
     webhookConfigured,
     dataDir,
@@ -259,7 +256,6 @@ export function buildSystemArchitectureSnapshot(
 
   // 4. Env & Persistence Footprint + Structural Risk Audit
   const gmgnApiKeyConfigured = hasGmgnApiKey();
-  const geminiApiKeyConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
   const xSearchApiConfigured = Boolean(
     process.env.MONID_API_KEY?.trim() ||
       process.env.APIFY_API_TOKEN?.trim() ||
@@ -270,7 +266,6 @@ export function buildSystemArchitectureSnapshot(
   const trackedFiles = [
     'paper_trades_standard.json',
     'paper_trades_sandbox.json',
-    'cai_state.json',
     'live_ca_index_state.json',
     'hunter_sources.json',
     'monid_budget.json',
@@ -301,11 +296,11 @@ export function buildSystemArchitectureSnapshot(
 
   if (!gmgnApiKeyConfigured) {
     structuralRisks.push(
-      'Thiếu GMGN_API_KEY nên 2 nguồn săn GMGN đang tắt và CAI bị thiếu 3 biến đầu vào quan trọng (Smart Money, Bundler %, KOL GMGN).'
+      'Thiếu GMGN_API_KEY nên 2 nguồn săn GMGN đang tắt và Cổng 3 thiếu chỉ số Smart Money / Bundler % / KOL GMGN.'
     );
   } else if (totalMonitored >= 8 && gmgnCoveragePct < 45) {
     structuralRisks.push(
-      `Độ phủ dữ liệu GMGN trên các CA đang theo dõi mới đạt ${gmgnCoveragePct}% (do server giới hạn 2 lookup GMGN mới / chu kỳ 15s và cache 5 phút), có thể làm một số kèo vào CAI thiếu chỉ số Bundler/Smart Money lúc mở.`
+      `Độ phủ dữ liệu GMGN trên các CA đang theo dõi mới đạt ${gmgnCoveragePct}% (do server giới hạn 2 lookup GMGN mới / chu kỳ 15s và cache 5 phút), có thể làm một số kèo vào kiểm thử thiếu chỉ số Bundler/Smart Money lúc mở.`
     );
   }
 
@@ -360,15 +355,7 @@ export function buildSystemArchitectureSnapshot(
     );
   }
 
-  if (!geminiApiKeyConfigured) {
-    structuralRisks.push(
-      'Chưa cấu hình GEMINI_API_KEY trên máy chủ nên các phân tích định lượng chạy cục bộ 100%, chưa bật lớp Cổng Duyệt Cuối & Tự Học bằng Google AI Studio Free.'
-    );
-  }
-
-  // 5. Build 6-Layer Pipeline Stage Map
-  const caiPickedLive = cai?.liveCandidates.filter((c) => c.evaluation.verdict === 'cai_call').length ?? 0;
-
+  // 5. Build 5-Layer Pipeline Stage Map
   const stages: PipelineStageMetric[] = [
     {
       id: 'layer_1_hunter',
@@ -415,35 +402,23 @@ export function buildSystemArchitectureSnapshot(
       name: 'Dual-Strategy Engine (Standard + Sandbox)',
       modulePath: 'server/engine/strategyManager.ts · paperTrader.ts',
       cadence: '5 giây / vòng + checkpoint 3p',
-      summary: `Chạy song song Standard Benchmark (TP20/SL10 cố định) & Sandbox (${paper.config.triggerMode === 'five_gates' ? '5/5 Radar' : 'All Alerts'}), tính trượt giá LP thực tế.`,
+      summary: `Chạy song song Standard Benchmark (TP20/SL10 cố định) & Sandbox (${paper.config.triggerMode === 'five_gates' ? '5/5 Radar' : 'All Alerts'}), kèm chốt chặn an toàn (chống xả, LP mỏng, Bundler >25%).`,
       inputCount: paper.stats.totalTrades,
       outputCount: paper.stats.closedTrades,
       health: paper.config.enabled ? 'active' : 'bottleneck',
       note: `Sandbox ${paper.stats.openTrades} mở (${paper.stats.tpHits} TP / ${paper.stats.slHits} SL) · Benchmark ${paper.standard?.stats.closedTrades ?? 0} đã đóng`,
     },
     {
-      id: 'layer_5_cai_brain',
+      id: 'layer_5_observer_storage',
       order: 5,
-      name: 'Bộ não CAI Tự học 2D & Cổng AI Studio Free',
-      modulePath: 'server/caiEngine.ts · caiGemini.ts',
-      cadence: 'Học từ Standard Benchmark + Pre-Trade Gate',
-      summary: `Empirical Bayes 7 chiều 1D + 2D combos học sạch trên Standard Benchmark, lọc hậu 5 cổng ≥ ${cai?.config.minScore ?? 52} điểm + Gemini Free Gate.`,
-      inputCount: matched,
-      outputCount: caiPickedLive,
-      health: cai?.config.enabled ? 'active' : 'bottleneck',
-      note: `v${cai?.modelVersion ?? 0} (${cai?.trainedTradesCount ?? 0} lệnh chuẩn) · ${caiPickedLive}/${matched} kèo 5/5 được CAI chọn`,
-    },
-    {
-      id: 'layer_6_observer_storage',
-      order: 6,
-      name: 'WsGateway, Supabase Postgres & Cố vấn SV2',
-      modulePath: 'server/api/wsGateway.ts · db/repository.ts · observer.ts',
+      name: 'WsGateway, Supabase Postgres & Chẩn đoán Định lượng',
+      modulePath: 'server/api/wsGateway.ts · db/repository.ts · forensics.ts',
       cadence: 'Real-time /ws?since= + Supabase DB',
-      summary: 'Đẩy delta/catch-up qua WsGateway, lưu bền vững 11 bảng Supabase (hoặc .data/*.json dự phòng) và phát Telegram/Webhook khi tắt màn hình.',
+      summary: 'Đẩy delta/catch-up qua WsGateway, lưu bền vững 9 bảng Supabase (hoặc .data/*.json dự phòng), phân tích MFE/MAE & tổ hợp 2D thuần toán học.',
       inputCount: localFiles.filter((f) => f.exists).length,
       outputCount: localFiles.length,
       health: !supabaseStatus?.schemaReady ? 'bottleneck' : 'active',
-      note: `${supabaseStatus?.schemaReady ? 'Supabase Postgres OK' : 'Chế độ tạm .data'} · Gemini ${geminiApiKeyConfigured ? 'Bật' : 'Chưa gắn key'}`,
+      note: `${supabaseStatus?.schemaReady ? 'Supabase Postgres OK' : 'Chế độ tạm .data'} · Định lượng 100%`,
     },
   ];
 
@@ -482,7 +457,6 @@ export function buildSystemArchitectureSnapshot(
     sources,
     persistenceAndEnv: {
       gmgnApiKeyConfigured,
-      geminiApiKeyConfigured,
       xSearchApiConfigured,
       webhookConfigured,
       localFiles,

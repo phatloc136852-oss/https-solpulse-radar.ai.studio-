@@ -13,8 +13,6 @@ const REQUIRED_TABLES = [
   'alerts',
   'strategies',
   'paper_trades',
-  'cai_decisions',
-  'cai_memory',
   'app_settings',
 ] as const;
 
