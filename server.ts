@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import compression from 'compression';
 import express from 'express';
 import crypto from 'node:crypto';
 import http from 'node:http';
@@ -93,6 +94,7 @@ const CAI_STATE_PATH = path.join(DATA_DIR, 'cai_state.json');
 
 const PRE_TRADE_GATE_COOLDOWN_MS = 15 * 60_000;
 const AUTO_AI_LEARN_COOLDOWN_MS = 20 * 60_000;
+const CAI_DB_CHECKPOINT_INTERVAL_MS = 180_000; // 3m checkpoint for open CAI price ticks (matches Paper Trader)
 
 // Server-authoritative state
 const tokenStore = new Map<string, MonitoredToken>();
@@ -124,6 +126,7 @@ let isCaiAiLearning = false;
 let lastAutoAiLearnMs = 0;
 let closedTradesSinceAiLearn = 0;
 let lastGeminiTrainedSignature = '';
+let lastCaiDbWriteMs = 0;
 
 function isAllowedWebhookUrl(raw: string): boolean {
   try {
@@ -221,9 +224,14 @@ function retrainCaiFromStandardBenchmark(options?: {
   );
 }
 
-function persistCaiSnapshot(): void {
+function persistCaiSnapshot(force = true): void {
+  const nowMs = Date.now();
+  if (!force && nowMs - lastCaiDbWriteMs < CAI_DB_CHECKPOINT_INTERVAL_MS) {
+    return;
+  }
   const snap = caiEngine.getSnapshot();
   if (snap.memory) {
+    lastCaiDbWriteMs = nowMs;
     void saveCaiStateToDb({
       config: snap.config,
       memory: snap.memory,
@@ -247,6 +255,11 @@ strategyManager.setOnAsyncReconcile(() => {
 async function processPendingPreTradeApprovals(pending: PendingPreTradeApproval[]): Promise<void> {
   if (pending.length === 0) return;
   const nowMs = Date.now();
+  if (preTradeGateCooldownByMint.size > 150) {
+    for (const [k, until] of preTradeGateCooldownByMint.entries()) {
+      if (nowMs >= until) preTradeGateCooldownByMint.delete(k);
+    }
+  }
   let changed = false;
 
   for (const item of pending) {
@@ -324,7 +337,7 @@ async function triggerCaiGeminiBrainLearning(force = false): Promise<boolean> {
   }
 }
 
-function syncCaiAndBroadcast(forceBroadcast = false): void {
+function syncCaiAndBroadcast(forceBroadcast = false, forcePersist = false): void {
   const deferPreTradeGate =
     hasGeminiApiKey() && caiEngine.getConfig().preTradeAiGate !== false;
   const stdPositions = strategyManager.standardTrader.getPositions();
@@ -348,8 +361,10 @@ function syncCaiAndBroadcast(forceBroadcast = false): void {
       decidedAt: callEv.calledAt,
     });
   }
-  if (updated || newlyCalled.length > 0) {
-    persistCaiSnapshot();
+  if (newlyCalled.length > 0 || forcePersist) {
+    persistCaiSnapshot(true);
+  } else if (updated) {
+    persistCaiSnapshot(false);
   }
   if (forceBroadcast || updated || newlyCalled.length > 0) {
     broadcast({ type: 'cai:updated', payload: caiEngine.getSnapshot() });
@@ -464,7 +479,7 @@ async function runPaperPollCycle(): Promise<void> {
       }
 
       if (paperUpdated || caiUpdated || caiClosedAny || standardClosedDelta > 0) {
-        syncCaiAndBroadcast(true);
+        syncCaiAndBroadcast(true, caiClosedAny || standardClosedDelta > 0);
       }
     }
   } finally {
@@ -565,6 +580,7 @@ async function startServer() {
   await bootHydrateState();
 
   const app = express();
+  app.use(compression({ threshold: 1024 }));
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/radar', (_req, res) => {
@@ -1588,8 +1604,10 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use('/assets', express.static(path.join(distDir, 'assets'), { maxAge: '7d', immutable: true }));
+    app.use(express.static(distDir, { index: false, maxAge: '1h' }));
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

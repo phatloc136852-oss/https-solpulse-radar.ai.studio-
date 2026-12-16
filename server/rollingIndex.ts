@@ -170,6 +170,40 @@ export class RollingCAIndex {
     if (this.persistPath) this.save();
   }
 
+  public pruneStale(nowMs = Date.now()): number {
+    const cutoff = nowMs - this.windowMs;
+    let removed = 0;
+
+    for (const [ca, events] of this.byCa.entries()) {
+      const fresh = events.filter((e) => e.tsMs >= cutoff);
+      if (fresh.length === 0) {
+        this.byCa.delete(ca);
+        this.latestSignals.delete(ca);
+        removed += 1;
+      } else if (fresh.length !== events.length) {
+        this.byCa.set(ca, fresh);
+      }
+    }
+
+    while (this.alertedCa.size > 1000) {
+      const oldest = this.alertedCa.values().next().value;
+      if (!oldest) break;
+      this.alertedCa.delete(oldest);
+    }
+
+    if (this.pairTightCas.size > 1500) {
+      const entries = Array.from(this.pairTightCas.entries()).sort(
+        (a, b) => b[1].size - a[1].size
+      );
+      this.pairTightCas = new Map(entries.slice(0, 1200));
+    }
+
+    if (removed > 0 && this.persistPath) {
+      this.save();
+    }
+    return removed;
+  }
+
   private classify(spreadMs: number, nAccounts: number): SignalTier {
     if (nAccounts < 2) return 'single_account';
     if (spreadMs <= this.tightMs) return 'co_blast';

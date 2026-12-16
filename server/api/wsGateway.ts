@@ -1,34 +1,75 @@
+import crypto from 'node:crypto';
 import type http from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { PushAlertEvent, RadarSnapshot, WsServerMessage } from '../../src/shared/types.ts';
 
+function computeTokensPayloadDigest(
+  payload: Extract<WsServerMessage, { type: 'tokens:updated' }>['payload']
+): string {
+  const normalizedTokens = payload.tokens.map((t) => ({
+    ...t,
+    lastUpdatedAt: '',
+    liveAgeMinutes:
+      typeof t.liveAgeMinutes === 'number' ? Math.round(t.liveAgeMinutes) : t.liveAgeMinutes,
+  }));
+  return crypto
+    .createHash('sha1')
+    .update(
+      JSON.stringify({
+        tokens: normalizedTokens,
+        clusters: payload.clusters ?? [],
+        isScanning: payload.isScanning,
+      })
+    )
+    .digest('hex');
+}
+
 export class WsGateway {
   private wss: WebSocketServer;
+  private lastHashByType = new Map<string, string>();
 
   constructor(options: {
     getSnapshot: () => RadarSnapshot;
     getAlertsSince: (sinceIso: string) => PushAlertEvent[];
   }) {
-    this.wss = new WebSocketServer({ noServer: true });
+    this.wss = new WebSocketServer({
+      noServer: true,
+      perMessageDeflate: {
+        zlibDeflateOptions: { chunkSize: 1024, memLevel: 7, level: 6 },
+        zlibInflateOptions: { chunkSize: 10 * 1024 },
+        clientNoContextTakeover: true,
+        serverNoContextTakeover: true,
+        serverMaxWindowBits: 10,
+        concurrencyLimit: 10,
+        threshold: 1024,
+      },
+    });
 
     this.wss.on('connection', (ws, req) => {
-      const snapshotMsg: WsServerMessage = {
-        type: 'snapshot',
-        payload: options.getSnapshot(),
-      };
-      ws.send(JSON.stringify(snapshotMsg));
+      let noSnapshot = false;
+      let since: string | null = null;
 
       try {
         const url = new URL(req.url || '/ws', 'http://localhost');
-        const since = url.searchParams.get('since');
-        if (since) {
-          const missed = options.getAlertsSince(since);
-          for (const alert of missed.slice(0, 20)) {
-            ws.send(JSON.stringify({ type: 'alert:triggered', payload: alert } satisfies WsServerMessage));
-          }
-        }
+        noSnapshot = url.searchParams.get('noSnapshot') === '1';
+        since = url.searchParams.get('since');
       } catch {
         // Ignore invalid query string
+      }
+
+      if (!noSnapshot) {
+        const snapshotMsg: WsServerMessage = {
+          type: 'snapshot',
+          payload: options.getSnapshot(),
+        };
+        ws.send(JSON.stringify(snapshotMsg));
+      }
+
+      if (since) {
+        const missed = options.getAlertsSince(since);
+        for (const alert of missed.slice(0, 20)) {
+          ws.send(JSON.stringify({ type: 'alert:triggered', payload: alert } satisfies WsServerMessage));
+        }
       }
     });
   }
@@ -40,7 +81,52 @@ export class WsGateway {
   }
 
   public broadcast(message: WsServerMessage): void {
-    const serialized = JSON.stringify(message);
+    let hasOpenClient = false;
+    for (const client of this.wss.clients) {
+      if (client.readyState === WebSocket.OPEN) {
+        hasOpenClient = true;
+        break;
+      }
+    }
+    if (!hasOpenClient) {
+      this.lastHashByType.clear();
+      return;
+    }
+
+    let outbound: WsServerMessage = message;
+
+    if (message.type === 'tokens:updated') {
+      const digest = computeTokensPayloadDigest(message.payload);
+      if (this.lastHashByType.get('tokens:updated') === digest) {
+        outbound = {
+          type: 'scan:status',
+          payload: {
+            isScanning: message.payload.isScanning,
+            lastScanAt: message.payload.lastScanAt,
+            nextScanAt: message.payload.nextScanAt,
+          },
+        };
+      } else {
+        this.lastHashByType.set('tokens:updated', digest);
+      }
+    } else if (
+      message.type === 'kols:updated' ||
+      message.type === 'paper:updated' ||
+      message.type === 'cai:updated' ||
+      message.type === 'hunter:updated' ||
+      message.type === 'scan:status'
+    ) {
+      const digest = crypto
+        .createHash('sha1')
+        .update(JSON.stringify(message.payload))
+        .digest('hex');
+      if (this.lastHashByType.get(message.type) === digest) {
+        return;
+      }
+      this.lastHashByType.set(message.type, digest);
+    }
+
+    const serialized = JSON.stringify(outbound);
     for (const client of this.wss.clients) {
       if (client.readyState === WebSocket.OPEN) {
         client.send(serialized);

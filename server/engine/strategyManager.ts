@@ -268,7 +268,10 @@ export class DualStrategyManager {
       for (const p of this.standardTrader.getPositions()) {
         const justClosed = prevOpenStd.has(p.id) && p.status !== 'open';
         const lastWrite = this.lastCheckpointWriteMs.get(p.id) ?? 0;
-        if (justClosed || (p.status === 'open' && nowMs - lastWrite >= CHECKPOINT_INTERVAL_MS)) {
+        if (justClosed) {
+          this.lastCheckpointWriteMs.delete(p.id);
+          void upsertPaperTradeToDb(p, this.standardStrategyId, 'standard');
+        } else if (p.status === 'open' && nowMs - lastWrite >= CHECKPOINT_INTERVAL_MS) {
           this.lastCheckpointWriteMs.set(p.id, nowMs);
           void upsertPaperTradeToDb(p, this.standardStrategyId, 'standard');
         }
@@ -279,11 +282,23 @@ export class DualStrategyManager {
       for (const p of this.sandboxTrader.getPositions()) {
         const justClosed = prevOpenSbx.has(p.id) && p.status !== 'open';
         const lastWrite = this.lastCheckpointWriteMs.get(p.id) ?? 0;
-        if (justClosed || (p.status === 'open' && nowMs - lastWrite >= CHECKPOINT_INTERVAL_MS)) {
+        if (justClosed) {
+          this.lastCheckpointWriteMs.delete(p.id);
+          void upsertPaperTradeToDb(p, this.sandboxStrategyId, 'sandbox');
+        } else if (p.status === 'open' && nowMs - lastWrite >= CHECKPOINT_INTERVAL_MS) {
           this.lastCheckpointWriteMs.set(p.id, nowMs);
           void upsertPaperTradeToDb(p, this.sandboxStrategyId, 'sandbox');
         }
       }
+    }
+
+    for (const [key, until] of this.dbCooldownUntilMs.entries()) {
+      if (nowMs >= until) this.dbCooldownUntilMs.delete(key);
+    }
+    while (this.lastCheckpointWriteMs.size > 500) {
+      const oldest = this.lastCheckpointWriteMs.keys().next().value;
+      if (!oldest) break;
+      this.lastCheckpointWriteMs.delete(oldest);
     }
 
     const nextStdClosed = this.standardTrader.computeStats().closedTrades;

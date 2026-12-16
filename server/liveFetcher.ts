@@ -148,7 +148,17 @@ export function applyDexPairToToken(token: MonitoredToken, pair: DexPair | undef
   };
 }
 
+const WEBSITE_LORE_CACHE_TTL_MS = 60 * 60_000;
+const WEBSITE_LORE_CACHE_MAX_SIZE = 250;
 const websiteLoreCache = new Map<string, { lore: string; cachedAtMs: number }>();
+
+export function pruneExpiredLiveFetcherCaches(nowMs = Date.now()): void {
+  for (const [k, v] of websiteLoreCache.entries()) {
+    if (nowMs - v.cachedAtMs >= WEBSITE_LORE_CACHE_TTL_MS) {
+      websiteLoreCache.delete(k);
+    }
+  }
+}
 
 /**
  * Uses TinyFetch (direct TinyFish or Monid fallback) to extract clean Markdown lore from the token's official site.
@@ -160,7 +170,7 @@ export async function fetchTokenWebsiteLore(
   if (!websiteUrl || !websiteUrl.startsWith('http') || !hasAnyTinyFishCapability()) return null;
 
   const cached = websiteLoreCache.get(mint);
-  if (cached && Date.now() - cached.cachedAtMs < 60 * 60_000) {
+  if (cached && Date.now() - cached.cachedAtMs < WEBSITE_LORE_CACHE_TTL_MS) {
     return cached.lore;
   }
 
@@ -175,6 +185,14 @@ export async function fetchTokenWebsiteLore(
       .slice(0, 360);
 
     if (clean.length > 20) {
+      if (websiteLoreCache.size >= WEBSITE_LORE_CACHE_MAX_SIZE) {
+        pruneExpiredLiveFetcherCaches();
+        while (websiteLoreCache.size >= WEBSITE_LORE_CACHE_MAX_SIZE) {
+          const oldest = websiteLoreCache.keys().next().value;
+          if (!oldest) break;
+          websiteLoreCache.delete(oldest);
+        }
+      }
       websiteLoreCache.set(mint, { lore: clean, cachedAtMs: Date.now() });
       return clean;
     }

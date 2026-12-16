@@ -210,6 +210,10 @@ export function hydrateMonidBudgetState(cloud: Partial<MonidBudgetState> | null 
   saveMonidBudgetState(monidBudgetState, false);
 }
 
+const PROFILE_CACHE_MAX_SIZE = 300;
+const SEARCH_CACHE_MAX_SIZE = 150;
+const TINYFISH_CACHE_MAX_SIZE = 150;
+
 interface ProfileCacheItem {
   data: MonidProfileResult;
   cachedAtMs: number;
@@ -221,6 +225,18 @@ interface SearchCacheItem {
   cachedAtMs: number;
 }
 const searchCache = new Map<string, SearchCacheItem>();
+
+export function pruneExpiredMonidCaches(nowMs = Date.now()): void {
+  for (const [k, v] of profileCache.entries()) {
+    if (nowMs - v.cachedAtMs >= PROFILE_CACHE_TTL_MS) profileCache.delete(k);
+  }
+  for (const [k, v] of searchCache.entries()) {
+    if (nowMs - v.cachedAtMs >= SEARCH_CACHE_TTL_MS) searchCache.delete(k);
+  }
+  for (const [k, v] of tinyfishCache.entries()) {
+    if (nowMs - v.cachedAtMs >= TINYFISH_CACHE_TTL_MS) tinyfishCache.delete(k);
+  }
+}
 
 export function hasMonidApiKey(): boolean {
   return Boolean(process.env.MONID_API_KEY?.trim());
@@ -640,6 +656,14 @@ export async function searchXWithMonid(
     };
   });
 
+  if (searchCache.size >= SEARCH_CACHE_MAX_SIZE) {
+    pruneExpiredMonidCaches();
+    while (searchCache.size >= SEARCH_CACHE_MAX_SIZE) {
+      const oldest = searchCache.keys().next().value;
+      if (!oldest) break;
+      searchCache.delete(oldest);
+    }
+  }
   searchCache.set(cleanQuery, { tweets, cachedAtMs: Date.now() });
   return tweets;
 }
@@ -703,6 +727,14 @@ export async function fetchProfileWithMonid(
     website: output.website ?? null,
   };
 
+  if (profileCache.size >= PROFILE_CACHE_MAX_SIZE) {
+    pruneExpiredMonidCaches();
+    while (profileCache.size >= PROFILE_CACHE_MAX_SIZE) {
+      const oldest = profileCache.keys().next().value;
+      if (!oldest) break;
+      profileCache.delete(oldest);
+    }
+  }
   profileCache.set(cleanHandle.toLowerCase(), { data: result, cachedAtMs: Date.now() });
   return result;
 }
@@ -830,6 +862,14 @@ export async function searchWebWithTinyFish(
             siteName: r.site_name,
             date: r.date,
           }));
+          if (tinyfishCache.size >= TINYFISH_CACHE_MAX_SIZE) {
+            pruneExpiredMonidCaches();
+            while (tinyfishCache.size >= TINYFISH_CACHE_MAX_SIZE) {
+              const oldest = tinyfishCache.keys().next().value;
+              if (!oldest) break;
+              tinyfishCache.delete(oldest);
+            }
+          }
           tinyfishCache.set(cleanQuery, { results, cachedAtMs: Date.now() });
           return results;
         }

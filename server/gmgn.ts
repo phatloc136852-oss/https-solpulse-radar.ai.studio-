@@ -65,7 +65,28 @@ export interface GmgnCalloutEntry {
   currentHoldingUsd: number | null;
 }
 
+const TOKEN_SNAPSHOT_CACHE_MAX_SIZE = 300;
 const tokenSnapshotCache = new Map<string, GmgnTokenSnapshot>();
+
+export function pruneExpiredGmgnCaches(nowMs = Date.now()): void {
+  for (const [k, v] of tokenSnapshotCache.entries()) {
+    if (nowMs - v.fetchedAtMs > CACHE_TTL_MS) {
+      tokenSnapshotCache.delete(k);
+    }
+  }
+}
+
+function setBoundedGmgnSnapshot(mint: string, snap: GmgnTokenSnapshot): void {
+  if (tokenSnapshotCache.size >= TOKEN_SNAPSHOT_CACHE_MAX_SIZE) {
+    pruneExpiredGmgnCaches();
+    while (tokenSnapshotCache.size >= TOKEN_SNAPSHOT_CACHE_MAX_SIZE) {
+      const oldest = tokenSnapshotCache.keys().next().value;
+      if (!oldest) break;
+      tokenSnapshotCache.delete(oldest);
+    }
+  }
+  tokenSnapshotCache.set(mint, snap);
+}
 
 function getGmgnKeyFromEnv(): string | undefined {
   const existing = process.env.GMGN_API_KEY?.trim();
@@ -417,7 +438,7 @@ export async function fetchGmgnSolanaRank(criteria: FilterCriteria): Promise<{
       twitterRaw: item.twitter_username?.trim() || null,
       fetchedAtMs: nowMs,
     };
-    tokenSnapshotCache.set(mint, snap);
+    setBoundedGmgnSnapshot(mint, snap);
     snapshots.push(snap);
   }
 
@@ -601,6 +622,6 @@ export async function fetchGmgnTokenInfoCached(mint: string): Promise<GmgnTokenS
     twitterRaw: d.link?.twitter_username?.trim() || null,
     fetchedAtMs: Date.now(),
   };
-  tokenSnapshotCache.set(mint, snap);
+  setBoundedGmgnSnapshot(mint, snap);
   return snap;
 }

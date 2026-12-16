@@ -159,24 +159,18 @@ export default function App() {
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
 
-    const loadInitial = async () => {
-      try {
-        const res = await fetch('/api/radar');
-        if (!res.ok) return;
-        const data = (await res.json()) as RadarSnapshot;
-        if (!cancelled) applySnapshot(data);
-      } catch {
-        // WebSocket will deliver snapshot once connected
-      }
-    };
-
-    const connectWs = () => {
+    const connectWs = (skipInitialSnapshot = false) => {
       if (cancelled) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const sinceQuery = latestAlertIsoRef.current
-        ? `?since=${encodeURIComponent(latestAlertIsoRef.current)}`
-        : '';
-      ws = new WebSocket(`${proto}//${window.location.host}/ws${sinceQuery}`);
+      const params = new URLSearchParams();
+      if (latestAlertIsoRef.current) {
+        params.set('since', latestAlertIsoRef.current);
+      }
+      if (skipInitialSnapshot) {
+        params.set('noSnapshot', '1');
+      }
+      const queryStr = params.toString();
+      ws = new WebSocket(`${proto}//${window.location.host}/ws${queryStr ? `?${queryStr}` : ''}`);
 
       ws.onopen = () => {
         if (!cancelled) setWsConnected(true);
@@ -249,7 +243,7 @@ export default function App() {
       ws.onclose = () => {
         if (cancelled) return;
         setWsConnected(false);
-        reconnectTimer = window.setTimeout(connectWs, 2500);
+        reconnectTimer = window.setTimeout(() => connectWs(false), 2500);
       };
 
       ws.onerror = () => {
@@ -257,8 +251,26 @@ export default function App() {
       };
     };
 
-    void loadInitial();
-    connectWs();
+    const start = async () => {
+      let loadedViaHttp = false;
+      try {
+        const res = await fetch('/api/radar', { signal: AbortSignal.timeout(5000) });
+        if (res.ok) {
+          const data = (await res.json()) as RadarSnapshot;
+          if (!cancelled) {
+            applySnapshot(data);
+            loadedViaHttp = true;
+          }
+        }
+      } catch {
+        // WebSocket will deliver snapshot if HTTP initial fetch fails or times out
+      }
+      if (!cancelled) {
+        connectWs(loadedViaHttp);
+      }
+    };
+
+    void start();
 
     return () => {
       cancelled = true;

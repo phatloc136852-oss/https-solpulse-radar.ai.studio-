@@ -33,6 +33,7 @@ import {
   getGmgnCachedSnapshot,
   hasGmgnApiKey,
   isGmgnInCooldown,
+  pruneExpiredGmgnCaches,
 } from '../gmgn.ts';
 import {
   getApifyTelemetryTarget,
@@ -56,11 +57,13 @@ import {
   fetchFxTwitterPost,
   fetchFxTwitterProfile,
   fetchTokenHoldersAndRisk,
+  pruneExpiredLiveFetcherCaches,
 } from '../liveFetcher.ts';
 import {
   getMonidBlockStatusMessage,
   getMonidTelemetryTarget,
   hasMonidApiKey,
+  pruneExpiredMonidCaches,
 } from '../monid.ts';
 import type { CaiReentryContext } from '../paperTrader.ts';
 import { parseXCallMarkdown } from '../parser.ts';
@@ -137,6 +140,7 @@ export class IngestPipeline {
   public lastHuntAt: string | null = null;
   public scanCycleCount = 0;
   private bgCursor = 0;
+  private lastCachePruneAtMs = 0;
 
   constructor(deps: IngestPipelineDeps) {
     this.deps = deps;
@@ -200,8 +204,16 @@ export class IngestPipeline {
             const hKey = c.handle.toLowerCase();
             let hMap = this.deps.archivedRoiByHandle.get(hKey);
             if (!hMap) {
+              if (this.deps.archivedRoiByHandle.size >= 500) {
+                const oldestHandle = this.deps.archivedRoiByHandle.keys().next().value;
+                if (oldestHandle) this.deps.archivedRoiByHandle.delete(oldestHandle);
+              }
               hMap = new Map<string, ArchivedCallRoi>();
               this.deps.archivedRoiByHandle.set(hKey, hMap);
+            }
+            if (!hMap.has(mint) && hMap.size >= 120) {
+              const oldestMint = hMap.keys().next().value;
+              if (oldestMint) hMap.delete(oldestMint);
             }
             hMap.set(mint, {
               mint,
@@ -217,6 +229,16 @@ export class IngestPipeline {
       this.deps.alertedMints.delete(mint);
       pruned += 1;
     }
+
+    const nowMs = Date.now();
+    if (nowMs - this.lastCachePruneAtMs >= 5 * 60_000) {
+      this.lastCachePruneAtMs = nowMs;
+      this.deps.rollingIndex.pruneStale(nowMs);
+      pruneExpiredMonidCaches(nowMs);
+      pruneExpiredGmgnCaches(nowMs);
+      pruneExpiredLiveFetcherCaches(nowMs);
+    }
+
     return pruned;
   }
 
