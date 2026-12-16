@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { FilterCriteria, KolProfile, MonitoredToken, OverallStatus } from '../shared/types';
-import { formatAge, formatUsd, getDebotAppUrl, getDebotLinkProps, shortenMint } from '../utils/format';
+import { formatAge, formatTimeAgo, formatUsd, getDebotAppUrl, getDebotLinkProps, shortenMint } from '../utils/format';
 import { useLanguage } from '../utils/i18n';
 
 interface RadarTableProps {
@@ -278,6 +278,7 @@ export function RadarTable({
             <thead>
               <tr className="border-b border-white/10 bg-[#0E131E] text-slate-400 font-medium">
                 <th className="py-3 pl-4 pr-3">{t('radar.th_token')}</th>
+                <th className="px-3 py-3 text-right">{t('radar.th_mcat')}</th>
                 <th className="px-3 py-3 text-right">{t('radar.th_mc')}</th>
                 <th className="px-3 py-3 text-right">{t('radar.th_lp')}</th>
                 <th className="px-3 py-3 text-right">{t('radar.th_age')}</th>
@@ -291,7 +292,7 @@ export function RadarTable({
             <tbody className="divide-y divide-white/[0.06]">
               {filteredTokens.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-14 text-center text-slate-400">
+                  <td colSpan={10} className="py-14 text-center text-slate-400">
                     <p className="text-sm font-medium text-slate-300">
                       {mcQualifiedTokens.length === 0
                         ? 'Đang chủ động săn CA & KOL mới đạt ngưỡng Market Cap...'
@@ -390,6 +391,20 @@ export function RadarTable({
                               )}
                             </div>
                           </div>
+                        </div>
+                      </td>
+
+                      {/* MC lúc bắt & TG phát hiện (MC/AT) */}
+                      <td className="px-3 py-2.5 text-right font-mono-tabular">
+                        <div className="font-semibold text-slate-200">
+                          {formatUsd(token.logMc ?? token.calls[0]?.mcAtCall ?? null)}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {token.calls[0]?.calledAt
+                            ? formatTimeAgo(token.calls[0].calledAt)
+                            : token.logAgeMinutes !== null
+                              ? `${Math.round(token.logAgeMinutes)}p trước`
+                              : '—'}
                         </div>
                       </td>
 
