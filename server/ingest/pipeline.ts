@@ -554,7 +554,7 @@ export class IngestPipeline {
       if (!pair) continue;
 
       const pairMc = pair.marketCap ?? pair.fdv ?? null;
-      if (!this.isMcQualified(pairMc)) continue;
+      if (!this.isWithinPruneBuffer(pairMc)) continue;
 
       const dbSourceName =
         cand.discoveredVia === 'gmgn_kol_feed' || cand.discoveredVia === 'gmgn_smart_rank'

@@ -152,10 +152,32 @@ const WEBSITE_LORE_CACHE_TTL_MS = 60 * 60_000;
 const WEBSITE_LORE_CACHE_MAX_SIZE = 250;
 const websiteLoreCache = new Map<string, { lore: string; cachedAtMs: number }>();
 
+export interface TokenHoldersAndRisk {
+  holders: number | null;
+  holdersSource: 'rugcheck' | 'geckoterminal' | null;
+  top10Pct: number | null;
+  lpLockedPct: number | null;
+  rugScore: number | null;
+  imageUrl: string | null;
+}
+
+const HOLDERS_RISK_CACHE_TTL_MS = 4 * 60_000;
+const HOLDERS_RISK_MISS_TTL_MS = 45_000;
+const HOLDERS_RISK_CACHE_MAX_SIZE = 400;
+const holdersRiskCache = new Map<
+  string,
+  { data: TokenHoldersAndRisk; cachedAtMs: number; ttlMs: number }
+>();
+
 export function pruneExpiredLiveFetcherCaches(nowMs = Date.now()): void {
   for (const [k, v] of websiteLoreCache.entries()) {
     if (nowMs - v.cachedAtMs >= WEBSITE_LORE_CACHE_TTL_MS) {
       websiteLoreCache.delete(k);
+    }
+  }
+  for (const [k, v] of holdersRiskCache.entries()) {
+    if (nowMs - v.cachedAtMs >= v.ttlMs) {
+      holdersRiskCache.delete(k);
     }
   }
 }
@@ -224,14 +246,13 @@ interface GeckoTokenInfo {
   };
 }
 
-export async function fetchTokenHoldersAndRisk(mint: string): Promise<{
-  holders: number | null;
-  holdersSource: 'rugcheck' | 'geckoterminal' | null;
-  top10Pct: number | null;
-  lpLockedPct: number | null;
-  rugScore: number | null;
-  imageUrl: string | null;
-}> {
+export async function fetchTokenHoldersAndRisk(mint: string): Promise<TokenHoldersAndRisk> {
+  const nowMs = Date.now();
+  const cached = holdersRiskCache.get(mint);
+  if (cached && nowMs - cached.cachedAtMs < cached.ttlMs) {
+    return cached.data;
+  }
+
   const rug = await fetchJsonWithTimeout<RugCheckReport>(
     `https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(mint)}/report`
   );
@@ -275,7 +296,7 @@ export async function fetchTokenHoldersAndRisk(mint: string): Promise<{
     imageUrl = gecko?.data?.attributes?.image_url || null;
   }
 
-  return {
+  const result: TokenHoldersAndRisk = {
     holders,
     holdersSource,
     top10Pct,
@@ -283,6 +304,23 @@ export async function fetchTokenHoldersAndRisk(mint: string): Promise<{
     rugScore: typeof rug?.score === 'number' ? rug.score : null,
     imageUrl,
   };
+
+  if (holdersRiskCache.size >= HOLDERS_RISK_CACHE_MAX_SIZE) {
+    pruneExpiredLiveFetcherCaches();
+    while (holdersRiskCache.size >= HOLDERS_RISK_CACHE_MAX_SIZE) {
+      const oldest = holdersRiskCache.keys().next().value;
+      if (!oldest) break;
+      holdersRiskCache.delete(oldest);
+    }
+  }
+  const hasUsefulData = result.holders !== null || result.rugScore !== null;
+  holdersRiskCache.set(mint, {
+    data: result,
+    cachedAtMs: Date.now(),
+    ttlMs: hasUsefulData ? HOLDERS_RISK_CACHE_TTL_MS : HOLDERS_RISK_MISS_TTL_MS,
+  });
+
+  return result;
 }
 
 interface FxUserResponse {
