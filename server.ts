@@ -12,6 +12,7 @@ import {
 } from './server/db/client.ts';
 import {
   hydrateBootStateFromDb,
+  saveApifyBudgetToDb,
   saveCriteriaToDb,
   saveMonidBudgetToDb,
   syncCustomHunterSourcesToDb,
@@ -29,9 +30,11 @@ import {
 import {
   hasApifyKey,
   hasMonidSearchKey,
+  hydrateApifyBudgetState,
   loadHunterSources,
   normalizeTelegramSlug,
   saveHunterSources,
+  setApifyBudgetSyncHandler,
 } from './server/hunter.ts';
 import { hasGmgnApiKey } from './server/gmgn.ts';
 import { type HuntedSignalCandidate } from './server/hunter.ts';
@@ -262,11 +265,17 @@ async function bootHydrateState(): Promise<void> {
     setMonidBudgetSyncHandler((state) => {
       void saveMonidBudgetToDb(state);
     });
+    setApifyBudgetSyncHandler((state) => {
+      void saveApifyBudgetToDb(state);
+    });
     try {
       const bundle = await hydrateBootStateFromDb();
       if (bundle) {
         if (bundle.monidBudget) {
           hydrateMonidBudgetState(bundle.monidBudget);
+        }
+        if (bundle.apifyBudget) {
+          hydrateApifyBudgetState(bundle.apifyBudget);
         }
         if (bundle.criteria) {
           const rawCloudCriteria = bundle.criteria as Partial<FilterCriteria>;

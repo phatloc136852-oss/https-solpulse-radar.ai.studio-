@@ -655,7 +655,8 @@ export class PaperTradingEngine {
             break;
           } else if (c.tsMs >= maxHoldDeadlineMs) {
             const closePct = Number((((c.close - pos.entryPriceUsd) / pos.entryPriceUsd) * 100).toFixed(2));
-            const netPct = Number((closePct - this.config.slippageFeePct).toFixed(2));
+            const slip = pos.entrySlippagePct ?? this.config.slippageFeePct;
+            const netPct = Number((closePct - slip).toFixed(2));
             pos.status = 'timeout';
             pos.closedAt = new Date(maxHoldDeadlineMs).toISOString();
             pos.exitPriceUsd = c.close;

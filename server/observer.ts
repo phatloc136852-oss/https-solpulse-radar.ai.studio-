@@ -322,18 +322,27 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
       },
       {
         label: 'Bundler < 12%',
-        match: (p) => p.gmgnBundlerRate !== null && p.gmgnBundlerRate < 0.12,
+        match: (p) => {
+          if (p.gmgnBundlerRate === null || !Number.isFinite(p.gmgnBundlerRate)) return false;
+          const pct = p.gmgnBundlerRate <= 1 ? p.gmgnBundlerRate * 100 : p.gmgnBundlerRate;
+          return pct < 12;
+        },
       },
       {
         label: 'Bundler 12%–20%',
-        match: (p) =>
-          p.gmgnBundlerRate !== null &&
-          p.gmgnBundlerRate >= 0.12 &&
-          p.gmgnBundlerRate <= 0.2,
+        match: (p) => {
+          if (p.gmgnBundlerRate === null || !Number.isFinite(p.gmgnBundlerRate)) return false;
+          const pct = p.gmgnBundlerRate <= 1 ? p.gmgnBundlerRate * 100 : p.gmgnBundlerRate;
+          return pct >= 12 && pct <= 20;
+        },
       },
       {
         label: 'Bundler > 20%',
-        match: (p) => p.gmgnBundlerRate !== null && p.gmgnBundlerRate > 0.2,
+        match: (p) => {
+          if (p.gmgnBundlerRate === null || !Number.isFinite(p.gmgnBundlerRate)) return false;
+          const pct = p.gmgnBundlerRate <= 1 ? p.gmgnBundlerRate * 100 : p.gmgnBundlerRate;
+          return pct > 20;
+        },
       },
       { label: 'KOL GMGN ≥ 8', match: (p) => (p.gmgnKolCount ?? -1) >= 8 },
       {

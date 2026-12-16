@@ -38,7 +38,7 @@ const APIFY_SNIPER_HIT_COOLDOWN_MS = 24 * 60 * 60_000;
 const APIFY_SNIPER_FAIL_COOLDOWN_MS = 90 * 60_000;
 const APIFY_BUDGET_PATH = path.resolve(process.cwd(), '.data', 'apify_budget.json');
 
-interface ApifyBudgetState {
+export interface ApifyBudgetState {
   dayKey: string;
   tweetsUsed: number;
   lastRunMs: number;
@@ -92,7 +92,13 @@ function loadApifyBudgetState(): ApifyBudgetState {
   return { dayKey: today, tweetsUsed: 0, lastRunMs: 0, queryCursor: 0, snipedMints: {} };
 }
 
-function saveApifyBudgetState(state: ApifyBudgetState): void {
+let apifyBudgetSyncHook: ((state: ApifyBudgetState) => void) | null = null;
+
+export function setApifyBudgetSyncHandler(cb: ((state: ApifyBudgetState) => void) | null): void {
+  apifyBudgetSyncHook = cb;
+}
+
+function saveApifyBudgetState(state: ApifyBudgetState, syncDb = true): void {
   try {
     const dir = path.dirname(APIFY_BUDGET_PATH);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -103,9 +109,43 @@ function saveApifyBudgetState(state: ApifyBudgetState): void {
   } catch {
     // non-fatal
   }
+  if (syncDb && apifyBudgetSyncHook) {
+    try {
+      apifyBudgetSyncHook({
+        ...state,
+        snipedMints: { ...state.snipedMints },
+      });
+    } catch {
+      // Non-fatal DB sync error
+    }
+  }
 }
 
 let apifyBudgetState: ApifyBudgetState = loadApifyBudgetState();
+
+export function hydrateApifyBudgetState(cloud: Partial<ApifyBudgetState> | null | undefined): void {
+  if (!cloud || typeof cloud !== 'object') return;
+  const nowMs = Date.now();
+  const today = getUtcDayKey();
+  const sameDay = cloud.dayKey === today;
+
+  const cloudSniped = pruneSnipedMints(cloud.snipedMints, nowMs);
+  const mergedSniped = pruneSnipedMints(apifyBudgetState.snipedMints, nowMs);
+  for (const [mint, unlockAt] of Object.entries(cloudSniped)) {
+    mergedSniped[mint] = Math.max(mergedSniped[mint] ?? 0, unlockAt);
+  }
+
+  apifyBudgetState = {
+    dayKey: today,
+    tweetsUsed: sameDay
+      ? Math.max(apifyBudgetState.tweetsUsed, Number(cloud.tweetsUsed) || 0)
+      : apifyBudgetState.tweetsUsed,
+    lastRunMs: Math.max(apifyBudgetState.lastRunMs, Number(cloud.lastRunMs) || 0),
+    queryCursor: Math.max(apifyBudgetState.queryCursor, Number(cloud.queryCursor) || 0),
+    snipedMints: mergedSniped,
+  };
+  saveApifyBudgetState(apifyBudgetState, false);
+}
 
 export function hasMonidSearchKey(): boolean {
   return Boolean(
@@ -1372,7 +1412,10 @@ export async function runApifySniperSource(
     const primaryHandle = target.handles.find((h) => /^[A-Za-z0-9_]{1,30}$/.test(h));
     if (primaryHandle && cleanSym.length >= 2) {
       sniperTerms.push(`(from:${primaryHandle} (${cleanSym} OR solana OR pump))`);
-    } else if (cleanSym.length >= 3) {
+    } else if (
+      cleanSym.length >= 4 &&
+      !/^(meme|coin|pump|token|pepe|solana|crypto|doge|trump)$/i.test(cleanSym)
+    ) {
       sniperTerms.push(`($${cleanSym} (solana OR pump.fun OR dexscreener))`);
     }
     // Tentatively mark short fail cooldown (90m); promoted to 24h below if tweets are found

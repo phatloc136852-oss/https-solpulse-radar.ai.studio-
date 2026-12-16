@@ -11,6 +11,7 @@ import {
   DEFAULT_PAPER_TRADE_CONFIG,
   DEFAULT_STANDARD_PAPER_CONFIG,
 } from '../../src/shared/types.ts';
+import type { ApifyBudgetState } from '../hunter.ts';
 import type { MonidBudgetState } from '../monid.ts';
 import { getSupabaseClient, getSupabaseStatus } from './client.ts';
 
@@ -850,9 +851,27 @@ export async function saveMonidBudgetToDb(budget: MonidBudgetState): Promise<voi
   }
 }
 
+export async function saveApifyBudgetToDb(budget: ApifyBudgetState): Promise<void> {
+  const sb = isDbReady();
+  if (!sb) return;
+  try {
+    await sb.from('app_settings').upsert(
+      {
+        key: 'apify_budget_state',
+        value: budget,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'key' }
+    );
+  } catch {
+    // Non-fatal
+  }
+}
+
 export interface BootHydrationBundle {
   criteria: FilterCriteria | null;
   monidBudget: Partial<MonidBudgetState> | null;
+  apifyBudget: Partial<ApifyBudgetState> | null;
   standardStrategy: StrategyRecord | null;
   sandboxStrategy: StrategyRecord | null;
   standardPositions: PaperTradePosition[];
@@ -872,6 +891,7 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
   const [
     criteriaRes,
     monidBudgetRes,
+    apifyBudgetRes,
     stdStrat,
     sbxStrat,
     stdTradesRes,
@@ -882,6 +902,7 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
   ] = await Promise.all([
     sb.from('app_settings').select('value').eq('key', 'radar_criteria').maybeSingle(),
     sb.from('app_settings').select('value').eq('key', 'monid_budget_state').maybeSingle(),
+    sb.from('app_settings').select('value').eq('key', 'apify_budget_state').maybeSingle(),
     getActiveStrategyRecord('standard'),
     getActiveStrategyRecord('sandbox'),
     sb
@@ -937,6 +958,7 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
   return {
     criteria: (criteriaRes.data?.value as FilterCriteria | undefined) ?? null,
     monidBudget: (monidBudgetRes.data?.value as Partial<MonidBudgetState> | undefined) ?? null,
+    apifyBudget: (apifyBudgetRes.data?.value as Partial<ApifyBudgetState> | undefined) ?? null,
     standardStrategy: stdStrat,
     sandboxStrategy: sbxStrat,
     standardPositions: extractPayloads<PaperTradePosition>(stdTradesRes.data),

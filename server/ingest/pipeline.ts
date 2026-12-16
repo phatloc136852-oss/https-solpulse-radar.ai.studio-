@@ -138,6 +138,8 @@ export class IngestPipeline {
   public scanCycleCount = 0;
   private bgCursor = 0;
   private lastCachePruneAtMs = 0;
+  private tweetEngagementFetchedAtMs = new Map<string, number>();
+  private static readonly TWEET_REFRESH_INTERVAL_MS = 3 * 60_000;
 
   constructor(deps: IngestPipelineDeps) {
     this.deps = deps;
@@ -234,6 +236,11 @@ export class IngestPipeline {
       pruneExpiredMonidCaches(nowMs);
       pruneExpiredGmgnCaches(nowMs);
       pruneExpiredLiveFetcherCaches(nowMs);
+      for (const [tweetId, ts] of this.tweetEngagementFetchedAtMs.entries()) {
+        if (nowMs - ts >= 30 * 60_000) {
+          this.tweetEngagementFetchedAtMs.delete(tweetId);
+        }
+      }
     }
 
     return pruned;
@@ -940,84 +947,103 @@ export class IngestPipeline {
           ),
         }));
 
-      await Promise.all(
-        enabledSources.map(async (src) => {
-          const breakerName = src.builtIn ? src.id : src.kind;
-          if (!forceXSearch && isSourceCircuitOpen(breakerName)) {
-            src.status = 'error';
-            src.lastError = `Circuit Breaker đang mở tạm (tự thử lại sau)`;
-            return;
-          }
+      const runSingleSource = async (
+        src: KolHunterSource,
+        sniperTargetsForSrc: Gate5SniperTarget[]
+      ): Promise<void> => {
+        const breakerName = src.builtIn ? src.id : src.kind;
+        if (!forceXSearch && isSourceCircuitOpen(breakerName)) {
+          src.status = 'error';
+          src.lastError = `Circuit Breaker đang mở tạm (tự thử lại sau)`;
+          return;
+        }
 
-          let result: {
-            candidates: HuntedSignalCandidate[];
-            error: string | null;
-            needsKey?: boolean;
-            skipped?: boolean;
-          } = { candidates: [], error: null };
+        let result: {
+          candidates: HuntedSignalCandidate[];
+          error: string | null;
+          needsKey?: boolean;
+          skipped?: boolean;
+        } = { candidates: [], error: null };
 
-          if (src.kind === 'gmgn_smart_rank') {
-            result = await runGmgnRankHunterSource(src.id, criteria);
-          } else if (src.kind === 'gmgn_kol_feed') {
-            result = await runGmgnCalloutHunterSource(src.id);
-          } else if (src.kind === 'dex_x_feed') {
-            result = await runDexXFeedSource(src.id);
-          } else if (src.kind === 'gecko_solana_feed') {
-            result = await runGeckoSolanaFeedSource(src.id);
-          } else if (src.kind === 'dex_keyword_search') {
-            result = await runDexKeywordSource(src.id, src.target);
-          } else if (src.kind === 'telegram_channel') {
-            result = await runTelegramChannelSource(src.id, src.target);
-          } else if (src.kind === 'x_search_api') {
-            result = await runXSearchApiSource(
-              src.id,
-              src.target,
-              forceXSearch,
-              gate5SniperTargets
-            );
-            if (monidKeyPresent) {
-              src.target = getMonidTelemetryTarget(gate5SniperTargets.length === 0);
-            }
-          } else if (src.kind === 'apify_x_sniper') {
-            result = await runApifySniperSource(src.id, forceXSearch, gate5SniperTargets);
-            src.target = getApifyTelemetryTarget();
+        if (src.kind === 'gmgn_smart_rank') {
+          result = await runGmgnRankHunterSource(src.id, criteria);
+        } else if (src.kind === 'gmgn_kol_feed') {
+          result = await runGmgnCalloutHunterSource(src.id);
+        } else if (src.kind === 'dex_x_feed') {
+          result = await runDexXFeedSource(src.id);
+        } else if (src.kind === 'gecko_solana_feed') {
+          result = await runGeckoSolanaFeedSource(src.id);
+        } else if (src.kind === 'dex_keyword_search') {
+          result = await runDexKeywordSource(src.id, src.target);
+        } else if (src.kind === 'telegram_channel') {
+          result = await runTelegramChannelSource(src.id, src.target);
+        } else if (src.kind === 'x_search_api') {
+          result = await runXSearchApiSource(
+            src.id,
+            src.target,
+            forceXSearch,
+            sniperTargetsForSrc
+          );
+          if (monidKeyPresent) {
+            src.target = getMonidTelemetryTarget(sniperTargetsForSrc.length === 0);
           }
+        } else if (src.kind === 'apify_x_sniper') {
+          result = await runApifySniperSource(src.id, forceXSearch, sniperTargetsForSrc);
+          src.target = getApifyTelemetryTarget();
+        }
 
-          if (!result.skipped) {
-            src.lastRunAt = nowIso;
-          }
-          if (result.needsKey) {
-            src.status = 'needs_key';
-            src.enabled = false;
-            src.lastError = result.error;
-            src.consecutiveErrors = 0;
-            src.circuitOpenUntil = null;
-          } else if (result.error) {
-            const cb = await markSourceError(breakerName, result.error);
-            src.status = 'error';
-            src.lastError = result.error;
-            src.consecutiveErrors = cb.consecutiveErrors;
-            src.circuitOpenUntil = cb.circuitOpenUntil;
-          } else if (result.skipped && src.kind === 'x_search_api' && monidKeyPresent) {
-            src.target = getMonidTelemetryTarget(gate5SniperTargets.length === 0);
-            const blockMsg = getMonidBlockStatusMessage();
-            if (blockMsg) {
-              src.status = 'idle';
-              src.lastError = blockMsg;
-            } else {
-              src.status = 'active';
-              src.lastError = null;
-            }
-          } else if (!result.skipped) {
-            await markSourceSuccess(breakerName);
+        if (!result.skipped) {
+          src.lastRunAt = nowIso;
+        }
+        if (result.needsKey) {
+          src.status = 'needs_key';
+          src.enabled = false;
+          src.lastError = result.error;
+          src.consecutiveErrors = 0;
+          src.circuitOpenUntil = null;
+        } else if (result.error) {
+          const cb = await markSourceError(breakerName, result.error);
+          src.status = 'error';
+          src.lastError = result.error;
+          src.consecutiveErrors = cb.consecutiveErrors;
+          src.circuitOpenUntil = cb.circuitOpenUntil;
+        } else if (result.skipped && src.kind === 'x_search_api' && monidKeyPresent) {
+          src.target = getMonidTelemetryTarget(sniperTargetsForSrc.length === 0);
+          const blockMsg = getMonidBlockStatusMessage();
+          if (blockMsg) {
+            src.status = 'idle';
+            src.lastError = blockMsg;
+          } else {
             src.status = 'active';
             src.lastError = null;
-            src.consecutiveErrors = 0;
-            src.circuitOpenUntil = null;
           }
-          allCandidates.push(...result.candidates);
-        })
-      );
+        } else if (!result.skipped) {
+          await markSourceSuccess(breakerName);
+          src.status = 'active';
+          src.lastError = null;
+          src.consecutiveErrors = 0;
+          src.circuitOpenUntil = null;
+        }
+        allCandidates.push(...result.candidates);
+      };
+
+      const primarySources = enabledSources.filter((s) => s.kind !== 'apify_x_sniper');
+      const apifySources = enabledSources.filter((s) => s.kind === 'apify_x_sniper');
+
+      // Run free/GMGN/Monid sources first so Apify only fills genuine Gate 5 gaps
+      await Promise.all(primarySources.map((src) => runSingleSource(src, gate5SniperTargets)));
+
+      if (apifySources.length > 0) {
+        const resolvedTweetMints = new Set(
+          allCandidates
+            .filter((c) => c.tweetId && /^\d+$/.test(c.tweetId))
+            .map((c) => c.mint)
+        );
+        const remainingApifyTargets = gate5SniperTargets.filter(
+          (t) => !resolvedTweetMints.has(t.mint)
+        );
+        await Promise.all(apifySources.map((src) => runSingleSource(src, remainingApifyTargets)));
+      }
 
       const summary = await this.ingestHuntedCandidates(allCandidates);
       for (const src of hunterSources) {
@@ -1206,8 +1232,15 @@ export class IngestPipeline {
               if (!tok.imageUrl && onChain.imageUrl) tok.imageUrl = onChain.imageUrl;
             }
 
+            const nowTweetCheckMs = Date.now();
             const callsToFetch = tok.calls
-              .filter((c) => /^\d+$/.test(c.tweetId) && (!c.engagementLoaded || isPriority))
+              .filter((c) => {
+                if (!/^\d+$/.test(c.tweetId)) return false;
+                if (!c.engagementLoaded) return true;
+                if (!isPriority) return false;
+                const lastFetchedMs = this.tweetEngagementFetchedAtMs.get(c.tweetId) ?? 0;
+                return nowTweetCheckMs - lastFetchedMs >= IngestPipeline.TWEET_REFRESH_INTERVAL_MS;
+              })
               .sort((a, b) => {
                 if (a.engagementLoaded !== b.engagementLoaded) {
                   return a.engagementLoaded ? 1 : -1;
@@ -1221,6 +1254,7 @@ export class IngestPipeline {
               .slice(0, 2);
 
             for (const call of callsToFetch) {
+              this.tweetEngagementFetchedAtMs.set(call.tweetId, Date.now());
               const { updatedCall, authorData } = await fetchFxTwitterPost(call);
               const idx = tok.calls.findIndex((c) => c.tweetId === call.tweetId);
               if (idx !== -1) {

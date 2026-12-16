@@ -52,9 +52,11 @@ export function extractComboTags(input: {
   }
 
   if (typeof input.gmgnBundlerRate === 'number' && Number.isFinite(input.gmgnBundlerRate)) {
-    if (input.gmgnBundlerRate < 0.12) {
+    const bundlerPct =
+      input.gmgnBundlerRate <= 1 ? input.gmgnBundlerRate * 100 : input.gmgnBundlerRate;
+    if (bundlerPct < 12) {
       tags.push({ dim: 'bundler', key: 'bnd_lt_12', label: 'Bundler < 12%' });
-    } else if (input.gmgnBundlerRate <= 0.2) {
+    } else if (bundlerPct <= 20) {
       tags.push({ dim: 'bundler', key: 'bnd_12_20', label: 'Bundler 12%–20%' });
     } else {
       tags.push({ dim: 'bundler', key: 'bnd_gt_20', label: 'Bundler > 20%' });
