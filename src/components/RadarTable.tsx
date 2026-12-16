@@ -586,26 +586,6 @@ export function RadarTable({
                               <ExternalLink className="h-3 w-3" />
                             </a>
                           )}
-                          <a
-                            href={`https://gmgn.ai/sol/token/${token.mint}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-0.5 text-slate-400 hover:text-amber-400 transition-colors"
-                            title="Mở GMGN"
-                          >
-                            <span>GMGN</span>
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                          <a
-                            href={token.dexUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-0.5 text-slate-400 hover:text-emerald-400 transition-colors"
-                            title="Mở DexScreener"
-                          >
-                            <span>Dex</span>
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
                         </div>
                       </td>
                     </tr>

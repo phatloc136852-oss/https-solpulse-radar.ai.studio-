@@ -68,7 +68,7 @@ const translations: Record<Language, Record<string, string>> = {
     'radar.th_age': 'Tuổi token',
     'radar.th_holders': 'Holders',
     'radar.th_caller': 'KOL gọi & Tương tác X',
-    'radar.th_signal': 'Tín hiệu đa nguồn',
+    'radar.th_signal': 'THDN',
     'radar.th_gates': 'Kiểm tra 5 cổng',
     'radar.th_links': 'Liên kết',
     'radar.sort_priority': 'Ưu tiên đạt chuẩn',
