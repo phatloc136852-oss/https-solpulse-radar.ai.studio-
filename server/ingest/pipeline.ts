@@ -139,10 +139,61 @@ export class IngestPipeline {
   private bgCursor = 0;
   private lastCachePruneAtMs = 0;
   private tweetEngagementFetchedAtMs = new Map<string, number>();
+  private seenRawEventKeys = new Set<string>();
+  private lastTokenDbSync = new Map<string, { atMs: number; stateHash: string }>();
+  private lastStaleKolRefreshAtMs = 0;
+  private lastHunterSourcesSyncDigest = '';
+  private lastHunterSourcesSyncAtMs = 0;
   private static readonly TWEET_REFRESH_INTERVAL_MS = 3 * 60_000;
+  private static readonly TOKEN_DB_SYNC_INTERVAL_MS = 2 * 60_000;
+  private static readonly STALE_KOL_TTL_MS = 12 * 60 * 60_000;
+  private static readonly STALE_KOL_BATCH_INTERVAL_MS = 2 * 60_000;
 
   constructor(deps: IngestPipelineDeps) {
     this.deps = deps;
+  }
+
+  private computeTokenDbStateHash(tok: MonitoredToken): string {
+    return [
+      tok.holders ?? '',
+      tok.gmgnSmartDegenCount ?? '',
+      tok.gmgnRenownedCount ?? '',
+      tok.rugScore ?? '',
+      tok.lpLockedPct ?? '',
+      tok.gates.overallStatus,
+      tok.gates.passCount,
+      tok.totalCallCount,
+      tok.signal.tier,
+    ].join('|');
+  }
+
+  private markTokenDbSynced(tok: MonitoredToken, atMs = Date.now()): void {
+    if (this.lastTokenDbSync.size > 500) {
+      const oldest = this.lastTokenDbSync.keys().next().value;
+      if (oldest) this.lastTokenDbSync.delete(oldest);
+    }
+    this.lastTokenDbSync.set(tok.mint, {
+      atMs,
+      stateHash: this.computeTokenDbStateHash(tok),
+    });
+  }
+
+  private syncTokenToDbIfNeeded(tok: MonitoredToken, force = false): void {
+    const nowMs = Date.now();
+    const stateHash = this.computeTokenDbStateHash(tok);
+    const prev = this.lastTokenDbSync.get(tok.mint);
+    if (!force && prev) {
+      const elapsed = nowMs - prev.atMs;
+      const changed = prev.stateHash !== stateHash;
+      if (!changed && elapsed < IngestPipeline.TOKEN_DB_SYNC_INTERVAL_MS) {
+        return;
+      }
+      if (changed && elapsed < 30_000 && tok.gates.overallStatus !== 'matched') {
+        return;
+      }
+    }
+    this.markTokenDbSynced(tok, nowMs);
+    void upsertTokenRecord(tok);
   }
 
   public isMcQualified(mc: number | null): boolean {
@@ -226,6 +277,7 @@ export class IngestPipeline {
 
       this.deps.tokenStore.delete(mint);
       this.deps.alertedMints.delete(mint);
+      this.lastTokenDbSync.delete(mint);
       pruned += 1;
     }
 
@@ -239,6 +291,11 @@ export class IngestPipeline {
       for (const [tweetId, ts] of this.tweetEngagementFetchedAtMs.entries()) {
         if (nowMs - ts >= 30 * 60_000) {
           this.tweetEngagementFetchedAtMs.delete(tweetId);
+        }
+      }
+      for (const [mint, syncInfo] of this.lastTokenDbSync.entries()) {
+        if (!this.deps.tokenStore.has(mint) && nowMs - syncInfo.atMs >= 10 * 60_000) {
+          this.lastTokenDbSync.delete(mint);
         }
       }
     }
@@ -363,6 +420,7 @@ export class IngestPipeline {
 
     if (pendingAlerts.length > 0) {
       for (const item of pendingAlerts) {
+        this.syncTokenToDbIfNeeded(item.token, true);
         const opened = await this.emitAlertAndPaperTrade(item.alert, item.token);
         if (opened) paperUpdated = true;
       }
@@ -578,17 +636,25 @@ export class IngestPipeline {
         ? `${cand.mint}:${cand.tweetId}`
         : `${cand.mint}:${cand.sourceId}:${cand.handle.toLowerCase()}`;
 
-      await insertRawEvent({
-        source: dbSourceName,
-        sourceEventId,
-        mint: cand.mint,
-        payload: {
-          sourceId: cand.sourceId,
-          handle: cand.handle,
-          tweetUrl: cand.tweetUrl,
-          mc: pairMc,
-        },
-      });
+      const rawEventKey = `${dbSourceName}:${sourceEventId}`;
+      if (!this.seenRawEventKeys.has(rawEventKey)) {
+        if (this.seenRawEventKeys.size >= 3000) {
+          const oldestKey = this.seenRawEventKeys.values().next().value;
+          if (oldestKey) this.seenRawEventKeys.delete(oldestKey);
+        }
+        this.seenRawEventKeys.add(rawEventKey);
+        await insertRawEvent({
+          source: dbSourceName,
+          sourceEventId,
+          mint: cand.mint,
+          payload: {
+            sourceId: cand.sourceId,
+            handle: cand.handle,
+            tweetUrl: cand.tweetUrl,
+            mc: pairMc,
+          },
+        });
+      }
 
       const stat = perSourceStats.get(cand.sourceId) ?? { kols: 0, cas: 0 };
       const nowIso = new Date().toISOString();
@@ -727,6 +793,7 @@ export class IngestPipeline {
 
         const bsr = computeTokenBuySellRatio(tok);
 
+        this.markTokenDbSynced(tok);
         await upsertTokenRecord(tok);
         await insertTokenCallRecord({
           mint: cand.mint,
@@ -1056,7 +1123,27 @@ export class IngestPipeline {
 
       this.lastHuntAt = nowIso;
       this.deps.saveHunterSourcesLocal(hunterSources);
-      void syncCustomHunterSourcesToDb(hunterSources);
+      const customSourcesDigest = JSON.stringify(
+        hunterSources
+          .filter((s) => !s.builtIn)
+          .map((s) => ({
+            id: s.id,
+            enabled: s.enabled,
+            label: s.label,
+            target: s.target,
+            kols: s.discoveredKolsCount,
+            cas: s.discoveredCasCount,
+          }))
+      );
+      const nowHuntSyncMs = Date.now();
+      if (
+        customSourcesDigest !== this.lastHunterSourcesSyncDigest ||
+        nowHuntSyncMs - this.lastHunterSourcesSyncAtMs >= 10 * 60_000
+      ) {
+        this.lastHunterSourcesSyncDigest = customSourcesDigest;
+        this.lastHunterSourcesSyncAtMs = nowHuntSyncMs;
+        void syncCustomHunterSourcesToDb(hunterSources);
+      }
 
       if (summary.addedTokens > 0 || summary.addedCalls > 0 || summary.addedKols > 0) {
         this.deps.broadcast({
@@ -1120,27 +1207,53 @@ export class IngestPipeline {
 
       this.archiveAndPruneOutOfRangeTokens();
 
-      const staleKols = Array.from(this.deps.kolStore.values()).filter((k) => {
-        if (!k.lastCheckedAt) return true;
-        return Date.now() - Date.parse(k.lastCheckedAt) > 10 * 60_000;
-      });
+      const nowKolCheckMs = Date.now();
+      const uncheckedKols = Array.from(this.deps.kolStore.values()).filter((k) => !k.lastCheckedAt);
+      const dueStaleKols =
+        uncheckedKols.length > 0
+          ? uncheckedKols
+          : nowKolCheckMs - this.lastStaleKolRefreshAtMs >= IngestPipeline.STALE_KOL_BATCH_INTERVAL_MS
+            ? Array.from(this.deps.kolStore.values()).filter(
+                (k) => nowKolCheckMs - Date.parse(k.lastCheckedAt || '') > IngestPipeline.STALE_KOL_TTL_MS
+              )
+            : [];
 
-      if (staleKols.length > 0) {
-        const batch = staleKols.slice(0, 12);
+      if (dueStaleKols.length > 0) {
+        this.lastStaleKolRefreshAtMs = nowKolCheckMs;
+        const batch = dueStaleKols.slice(0, uncheckedKols.length > 0 ? 10 : 4);
+        const prevByHandle = new Map(batch.map((k) => [k.handle, k]));
         const refreshed = await Promise.all(batch.map((k) => fetchFxTwitterProfile(k.handle, k)));
+        let anyKolMaterialChange = false;
         for (const k of refreshed) {
+          const prev = prevByHandle.get(k.handle);
           const clusteredWith = this.deps.rollingIndex.getClusteredPeersFor(k.handle);
           const evaluated = evaluateKolBotScore(
             { ...k, clusteredWith },
             criteria.minFollowers
           );
           this.deps.kolStore.set(k.handle, evaluated);
-          void upsertKolRecord(evaluated);
+
+          const materialChanged =
+            !prev ||
+            !prev.lastCheckedAt ||
+            prev.followers !== evaluated.followers ||
+            prev.following !== evaluated.following ||
+            prev.verified !== evaluated.verified ||
+            prev.verdict !== evaluated.verdict ||
+            prev.botScore !== evaluated.botScore ||
+            prev.description !== evaluated.description;
+
+          if (materialChanged) {
+            anyKolMaterialChange = true;
+            void upsertKolRecord(evaluated);
+          }
         }
-        this.deps.broadcast({
-          type: 'kols:updated',
-          payload: { kols: this.getSortedKols(), clusters: this.getClusters() },
-        });
+        if (anyKolMaterialChange) {
+          this.deps.broadcast({
+            type: 'kols:updated',
+            payload: { kols: this.getSortedKols(), clusters: this.getClusters() },
+          });
+        }
       }
 
       const tokensArr = Array.from(this.deps.tokenStore.values());
@@ -1299,7 +1412,7 @@ export class IngestPipeline {
             tok.lastUpdatedAt = new Date().toISOString();
             this.deps.tokenStore.set(tok.mint, tok);
             if (isPriority) {
-              void upsertTokenRecord(tok);
+              this.syncTokenToDbIfNeeded(tok);
             }
           })
         );

@@ -3,6 +3,30 @@ import type http from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { PushAlertEvent, RadarSnapshot, WsServerMessage } from '../../src/shared/types.ts';
 
+function computeTokensStructuralDigest(
+  payload: Extract<WsServerMessage, { type: 'tokens:updated' }>['payload']
+): string {
+  const structural = payload.tokens.map((t) => ({
+    m: t.mint,
+    g: t.gates.overallStatus,
+    p: t.gates.passCount,
+    h: t.holders,
+    sm: t.gmgnSmartDegenCount ?? null,
+    gk: t.gmgnRenownedCount ?? null,
+    c: t.totalCallCount,
+    s: t.signal.tier,
+  }));
+  return crypto
+    .createHash('sha1')
+    .update(
+      JSON.stringify({
+        structural,
+        clusters: payload.clusters ?? [],
+      })
+    )
+    .digest('hex');
+}
+
 function computeTokensPayloadDigest(
   payload: Extract<WsServerMessage, { type: 'tokens:updated' }>['payload']
 ): string {
@@ -27,6 +51,9 @@ function computeTokensPayloadDigest(
 export class WsGateway {
   private wss: WebSocketServer;
   private lastHashByType = new Map<string, string>();
+  private lastStructuralTokensHash = '';
+  private lastFullTokensBroadcastAtMs = 0;
+  private static readonly PRICE_ONLY_WS_INTERVAL_MS = 45_000;
 
   constructor(options: {
     getSnapshot: () => RadarSnapshot;
@@ -90,14 +117,25 @@ export class WsGateway {
     }
     if (!hasOpenClient) {
       this.lastHashByType.clear();
+      this.lastStructuralTokensHash = '';
+      this.lastFullTokensBroadcastAtMs = 0;
       return;
     }
 
     let outbound: WsServerMessage = message;
 
     if (message.type === 'tokens:updated') {
-      const digest = computeTokensPayloadDigest(message.payload);
-      if (this.lastHashByType.get('tokens:updated') === digest) {
+      const nowMs = Date.now();
+      const structuralDigest = computeTokensStructuralDigest(message.payload);
+      const fullDigest = computeTokensPayloadDigest(message.payload);
+      const structuralChanged = structuralDigest !== this.lastStructuralTokensHash;
+      const fullChanged = fullDigest !== this.lastHashByType.get('tokens:updated');
+
+      const shouldSendFull =
+        structuralChanged ||
+        (fullChanged && nowMs - this.lastFullTokensBroadcastAtMs >= WsGateway.PRICE_ONLY_WS_INTERVAL_MS);
+
+      if (!shouldSendFull) {
         outbound = {
           type: 'scan:status',
           payload: {
@@ -107,7 +145,9 @@ export class WsGateway {
           },
         };
       } else {
-        this.lastHashByType.set('tokens:updated', digest);
+        this.lastStructuralTokensHash = structuralDigest;
+        this.lastHashByType.set('tokens:updated', fullDigest);
+        this.lastFullTokensBroadcastAtMs = nowMs;
       }
     } else if (
       message.type === 'kols:updated' ||
