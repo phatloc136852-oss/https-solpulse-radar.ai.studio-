@@ -14,7 +14,9 @@ import {
   hydrateBootStateFromDb,
   saveApifyBudgetToDb,
   saveCriteriaToDb,
+  saveFomoBudgetToDb,
   saveMonidBudgetToDb,
+  saveRedditBudgetToDb,
   syncCustomHunterSourcesToDb,
   upsertKolRecord,
   upsertTokenRecord,
@@ -56,6 +58,17 @@ import {
   hydrateMonidBudgetState,
   setMonidBudgetSyncHandler,
 } from './server/monid.ts';
+import {
+  hasRedditMonidApiKey,
+  hydrateRedditBudgetState,
+  setRedditBudgetSyncHandler,
+} from './server/reddit.ts';
+import {
+  hasFomoApiKey,
+  hydrateFomoBudgetState,
+  setFomoBudgetSyncHandler,
+  syncFomoAccountCredits,
+} from './server/fomo.ts';
 import {
   buildObserverReport,
 } from './server/observer.ts';
@@ -268,6 +281,12 @@ async function bootHydrateState(): Promise<void> {
     setApifyBudgetSyncHandler((state) => {
       void saveApifyBudgetToDb(state);
     });
+    setRedditBudgetSyncHandler((state) => {
+      void saveRedditBudgetToDb(state);
+    });
+    setFomoBudgetSyncHandler((state) => {
+      void saveFomoBudgetToDb(state);
+    });
     try {
       const bundle = await hydrateBootStateFromDb();
       if (bundle) {
@@ -276,6 +295,12 @@ async function bootHydrateState(): Promise<void> {
         }
         if (bundle.apifyBudget) {
           hydrateApifyBudgetState(bundle.apifyBudget);
+        }
+        if (bundle.redditBudget) {
+          hydrateRedditBudgetState(bundle.redditBudget);
+        }
+        if (bundle.fomoBudget) {
+          hydrateFomoBudgetState(bundle.fomoBudget);
         }
         if (bundle.criteria) {
           const rawCloudCriteria = bundle.criteria as Partial<FilterCriteria>;
@@ -323,6 +348,7 @@ async function bootHydrateState(): Promise<void> {
       console.error('SV2 Supabase boot hydration warning:', err);
     }
   }
+  void syncFomoAccountCredits();
 }
 
 async function startServer() {
@@ -900,6 +926,18 @@ async function startServer() {
     if ((src.kind === 'gmgn_smart_rank' || src.kind === 'gmgn_kol_feed') && !hasGmgnApiKey()) {
       res.status(400).json({
         error: 'Cần thêm GMGN_API_KEY vào biến môi trường server.',
+      });
+      return;
+    }
+    if (src.kind === 'reddit_feed' && !hasRedditMonidApiKey()) {
+      res.status(400).json({
+        error: 'Cần thêm MONID_REDDIT_API_KEY vào biến môi trường server.',
+      });
+      return;
+    }
+    if (src.kind === 'fomo_feed' && !hasFomoApiKey()) {
+      res.status(400).json({
+        error: 'Cần thêm FOMO_API_KEY vào biến môi trường server.',
       });
       return;
     }

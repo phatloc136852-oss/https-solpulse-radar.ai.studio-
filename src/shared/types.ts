@@ -57,6 +57,8 @@ export type DiscoverySourceKind =
   | 'gmgn_smart_rank'
   | 'telegram_channel'
   | 'x_search_api'
+  | 'reddit_feed'
+  | 'fomo_feed'
   | 'manual';
 
 export type HunterSourceKind =
@@ -67,7 +69,9 @@ export type HunterSourceKind =
   | 'gmgn_smart_rank'
   | 'telegram_channel'
   | 'x_search_api'
-  | 'apify_x_sniper';
+  | 'apify_x_sniper'
+  | 'reddit_feed'
+  | 'fomo_feed';
 
 export interface KolHunterSource {
   id: string;
@@ -83,6 +87,27 @@ export interface KolHunterSource {
   discoveredCasCount: number;
   consecutiveErrors?: number;
   circuitOpenUntil?: string | null;
+}
+
+export interface FomoKolVerification {
+  status: 'verified' | 'not_found';
+  fomoHandle?: string | null;
+  solWallet?: string | null;
+  evmWallet?: string | null;
+  pnlUsd?: number | null;
+  volumeUsd?: number | null;
+  avgHoldSeconds?: number | null;
+  resolvedAt: string;
+  boughtMints?: Record<string, { at: string; text?: string | null }>;
+  checkedMintsAt?: Record<string, number>;
+}
+
+export interface TokenFomoVerification {
+  handle: string;
+  verdict: 'self_bought' | 'no_buy_found' | 'no_fomo_profile';
+  solWallet?: string | null;
+  checkedAt: string;
+  detail: string;
 }
 
 export interface KolProfile {
@@ -113,6 +138,7 @@ export interface KolProfile {
   avgMultiplier: number | null;
   bestMultiplier: number | null;
   bestSymbol: string | null;
+  fomo?: FomoKolVerification | null;
 }
 
 export interface XCallPost {
@@ -197,7 +223,10 @@ export interface MonitoredToken {
     | 'hunter_dex'
     | 'hunter_gmgn'
     | 'hunter_tg'
-    | 'hunter_x';
+    | 'hunter_x'
+    | 'hunter_reddit'
+    | 'hunter_fomo';
+  fomoVerification?: TokenFomoVerification | null;
   lastUpdatedAt: string | null;
   gates: GateCheckResult;
 }

@@ -42,13 +42,16 @@ import {
   runApifySniperSource,
   runDexKeywordSource,
   runDexXFeedSource,
+  runFomoHunterSource,
   runGeckoSolanaFeedSource,
   runGmgnCalloutHunterSource,
   runGmgnRankHunterSource,
+  runRedditHunterSource,
   runTelegramChannelSource,
   runXSearchApiSource,
   type Gate5SniperTarget,
   type HuntedSignalCandidate,
+  type HuntedSignalCandidateWithFomo,
 } from '../hunter.ts';
 import {
   applyDexPairToToken,
@@ -65,6 +68,16 @@ import {
   hasMonidApiKey,
   pruneExpiredMonidCaches,
 } from '../monid.ts';
+import {
+  getRedditBlockStatusMessage,
+  getRedditTelemetryTarget,
+  hasRedditMonidApiKey,
+} from '../reddit.ts';
+import {
+  getFomoTelemetryTarget,
+  hasFomoApiKey,
+  verifyKolAndMintWithFomo,
+} from '../fomo.ts';
 import { parseXCallMarkdown } from '../parser.ts';
 import type { RollingCAIndex } from '../rollingIndex.ts';
 
@@ -90,8 +103,10 @@ function isMetadataProjectOrNewsProfile(
   cand: HuntedSignalCandidate,
   tokenSymbol: string
 ): boolean {
+  if (cand.discoveredVia === 'reddit_feed') return true;
   const lower = cand.handle.replace(/^@/, '').trim().toLowerCase();
   if (!lower) return true;
+  if (lower.startsWith('rd_') || lower === 'fomotrending' || lower === 'fomotrader') return true;
   if (NON_KOL_PROJECT_NEWS_HANDLES.has(lower)) return true;
   if (cand.tweetId) return false;
   if (
@@ -587,7 +602,7 @@ export class IngestPipeline {
     return { addedTokens, addedCalls, multiCallAlerts };
   }
 
-  public async ingestHuntedCandidates(candidates: HuntedSignalCandidate[]): Promise<{
+  public async ingestHuntedCandidates(candidates: HuntedSignalCandidateWithFomo[]): Promise<{
     addedKols: number;
     addedTokens: number;
     addedCalls: number;
@@ -611,7 +626,7 @@ export class IngestPipeline {
       return bHasTweet - aHasTweet;
     });
 
-    const newHandlesToAudit = new Map<string, HuntedSignalCandidate>();
+    const newHandlesToAudit = new Map<string, HuntedSignalCandidateWithFomo>();
     const minFollowers = this.deps.getCriteria().minFollowers;
 
     for (const cand of ordered) {
@@ -630,7 +645,11 @@ export class IngestPipeline {
               ? 'geckoterminal'
               : cand.discoveredVia === 'x_search_api'
                 ? 'x_search'
-                : 'dexscreener';
+                : cand.discoveredVia === 'reddit_feed'
+                  ? 'reddit'
+                  : cand.discoveredVia === 'fomo_feed'
+                    ? 'fomo'
+                    : 'dexscreener';
 
       const sourceEventId = cand.tweetId
         ? `${cand.mint}:${cand.tweetId}`
@@ -669,7 +688,11 @@ export class IngestPipeline {
               ? 'hunter_tg'
               : cand.discoveredVia === 'x_search_api'
                 ? 'hunter_x'
-                : 'hunter_dex';
+                : cand.discoveredVia === 'reddit_feed'
+                  ? 'hunter_reddit'
+                  : cand.discoveredVia === 'fomo_feed'
+                    ? 'hunter_fomo'
+                    : 'hunter_dex';
 
         tok = {
           mint: cand.mint,
@@ -769,11 +792,16 @@ export class IngestPipeline {
           views: hasMetrics ? (cand.views ?? 0) : null,
           totalInteractions: hasMetrics ? likes + retweets + replies : null,
           delayMinutes: null,
-          logVerdict: cand.tweetId
-            ? 'hunter_tweet'
-            : isMetadataProjectOrNewsProfile(cand, tok.symbol)
-              ? 'token_social_profile'
-              : 'hunter_profile',
+          logVerdict:
+            cand.discoveredVia === 'reddit_feed'
+              ? 'reddit_post'
+              : cand.discoveredVia === 'fomo_feed' && cand.handle === 'FomoTrending'
+                ? 'fomo_trending'
+                : cand.tweetId
+                  ? 'hunter_tweet'
+                  : isMetadataProjectOrNewsProfile(cand, tok.symbol)
+                    ? 'token_social_profile'
+                    : 'hunter_profile',
           logScore: null,
           engagementLoaded: hasMetrics,
         };
@@ -845,45 +873,72 @@ export class IngestPipeline {
       this.deps.tokenStore.set(cand.mint, tok);
 
       const skipAsProjectOrNewsProfile = isMetadataProjectOrNewsProfile(cand, tok.symbol);
-      if (!skipAsProjectOrNewsProfile && !this.deps.kolStore.has(cand.handle)) {
-        const newKol: KolProfile = {
-          handle: cand.handle,
-          name: cand.authorName || cand.handle,
-          avatarUrl: cand.authorAvatar || null,
-          followers: cand.authorFollowers ?? null,
-          following: cand.authorFollowing ?? null,
-          tweetsCount: null,
-          joinedAt: cand.authorJoined || null,
-          verified: Boolean(cand.authorVerified),
-          description: cand.authorBio || '',
-          callsInLog: 1,
-          uniqueTokensCalled: 1,
-          avgCallIntervalMinutes: null,
-          clusteredWith: this.deps.rollingIndex.getClusteredPeersFor(cand.handle),
-          botScore: 25,
-          botReasons: ['Mới phát hiện · Đang kiểm tra hồ sơ X...'],
-          verdict: 'suspect',
-          manualOverride: null,
-          lastCheckedAt: cand.authorFollowers !== undefined ? nowIso : null,
-          discoveredVia: cand.discoveredVia,
-          discoveredAt: nowIso,
-          trackedCallsWithMc: 0,
-          winningCalls: 0,
-          x2Calls: 0,
-          winRatePct: null,
-          avgMultiplier: null,
-          bestMultiplier: null,
-          bestSymbol: null,
-        };
-        const scoredKol = evaluateKolBotScore(newKol, minFollowers);
-        this.deps.kolStore.set(cand.handle, scoredKol);
-        void upsertKolRecord(scoredKol);
+      if (!skipAsProjectOrNewsProfile) {
+        const existingKol = this.deps.kolStore.get(cand.handle);
+        if (!existingKol) {
+          const fomoSeed =
+            cand.fomoSolWallet
+              ? {
+                  status: 'verified' as const,
+                  fomoHandle: cand.handle,
+                  solWallet: cand.fomoSolWallet,
+                  pnlUsd: cand.fomoPnlUsd ?? null,
+                  resolvedAt: nowIso,
+                }
+              : null;
+          const newKol: KolProfile = {
+            handle: cand.handle,
+            name: cand.authorName || cand.handle,
+            avatarUrl: cand.authorAvatar || null,
+            followers: cand.authorFollowers ?? null,
+            following: cand.authorFollowing ?? null,
+            tweetsCount: null,
+            joinedAt: cand.authorJoined || null,
+            verified: Boolean(cand.authorVerified),
+            description: cand.authorBio || '',
+            callsInLog: 1,
+            uniqueTokensCalled: 1,
+            avgCallIntervalMinutes: null,
+            clusteredWith: this.deps.rollingIndex.getClusteredPeersFor(cand.handle),
+            botScore: 25,
+            botReasons: ['Mới phát hiện · Đang kiểm tra hồ sơ X...'],
+            verdict: 'suspect',
+            manualOverride: null,
+            lastCheckedAt: cand.authorFollowers !== undefined ? nowIso : null,
+            discoveredVia: cand.discoveredVia,
+            discoveredAt: nowIso,
+            trackedCallsWithMc: 0,
+            winningCalls: 0,
+            x2Calls: 0,
+            winRatePct: null,
+            avgMultiplier: null,
+            bestMultiplier: null,
+            bestSymbol: null,
+            fomo: fomoSeed,
+          };
+          const scoredKol = evaluateKolBotScore(newKol, minFollowers);
+          this.deps.kolStore.set(cand.handle, scoredKol);
+          void upsertKolRecord(scoredKol);
 
-        if (cand.authorFollowers === undefined) {
-          newHandlesToAudit.set(cand.handle, cand);
+          if (cand.authorFollowers === undefined) {
+            newHandlesToAudit.set(cand.handle, cand);
+          }
+          addedKols += 1;
+          stat.kols += 1;
+        } else if (cand.fomoSolWallet && !existingKol.fomo) {
+          const upgraded: KolProfile = {
+            ...existingKol,
+            fomo: {
+              status: 'verified',
+              fomoHandle: cand.handle,
+              solWallet: cand.fomoSolWallet,
+              pnlUsd: cand.fomoPnlUsd ?? null,
+              resolvedAt: nowIso,
+            },
+          };
+          this.deps.kolStore.set(cand.handle, upgraded);
+          void upsertKolRecord(upgraded);
         }
-        addedKols += 1;
-        stat.kols += 1;
       }
 
       perSourceStats.set(cand.sourceId, stat);
@@ -934,6 +989,8 @@ export class IngestPipeline {
       const monidReady = hasMonidSearchKey();
       const monidKeyPresent = hasMonidApiKey();
       const apifyReady = hasApifyKey();
+      const redditReady = hasRedditMonidApiKey();
+      const fomoReady = hasFomoApiKey();
       for (const src of hunterSources) {
         if (
           (src.kind === 'gmgn_smart_rank' || src.kind === 'gmgn_kol_feed') &&
@@ -959,11 +1016,25 @@ export class IngestPipeline {
             src.status = 'active';
             src.lastError = null;
           }
+        } else if (src.kind === 'reddit_feed') {
+          src.target = getRedditTelemetryTarget();
+          if (src.status === 'needs_key' && redditReady) {
+            src.enabled = true;
+            src.status = 'active';
+            src.lastError = null;
+          }
+        } else if (src.kind === 'fomo_feed') {
+          src.target = getFomoTelemetryTarget();
+          if (src.status === 'needs_key' && fomoReady) {
+            src.enabled = true;
+            src.status = 'active';
+            src.lastError = null;
+          }
         }
       }
 
       const enabledSources = hunterSources.filter((s) => s.enabled);
-      const allCandidates: HuntedSignalCandidate[] = [];
+      const allCandidates: HuntedSignalCandidateWithFomo[] = [];
       const nowIso = new Date().toISOString();
       const criteria = this.deps.getCriteria();
 
@@ -1026,7 +1097,7 @@ export class IngestPipeline {
         }
 
         let result: {
-          candidates: HuntedSignalCandidate[];
+          candidates: HuntedSignalCandidateWithFomo[];
           error: string | null;
           needsKey?: boolean;
           skipped?: boolean;
@@ -1057,6 +1128,12 @@ export class IngestPipeline {
         } else if (src.kind === 'apify_x_sniper') {
           result = await runApifySniperSource(src.id, forceXSearch, sniperTargetsForSrc);
           src.target = getApifyTelemetryTarget();
+        } else if (src.kind === 'reddit_feed') {
+          result = await runRedditHunterSource(src.id, forceXSearch);
+          src.target = getRedditTelemetryTarget();
+        } else if (src.kind === 'fomo_feed') {
+          result = await runFomoHunterSource(src.id, forceXSearch);
+          src.target = getFomoTelemetryTarget();
         }
 
         if (!result.skipped) {
@@ -1084,6 +1161,15 @@ export class IngestPipeline {
             src.status = 'active';
             src.lastError = null;
           }
+        } else if (result.skipped && src.kind === 'reddit_feed' && redditReady) {
+          src.target = getRedditTelemetryTarget();
+          const blockMsg = getRedditBlockStatusMessage();
+          src.status = blockMsg ? 'idle' : 'active';
+          src.lastError = blockMsg;
+        } else if (result.skipped && src.kind === 'fomo_feed' && fomoReady) {
+          src.target = getFomoTelemetryTarget();
+          src.status = 'active';
+          src.lastError = null;
         } else if (!result.skipped) {
           await markSourceSuccess(breakerName);
           src.status = 'active';
@@ -1419,6 +1505,47 @@ export class IngestPipeline {
       }
 
       await this.reevaluateAllAndCheckAlerts();
+
+      // FOMO Class 2: Only on 4-5 gate qualified tokens, verify X KOL real wallet & self-buy (permanently cached in DB)
+      if (hasFomoApiKey()) {
+        const candidatesToVerify = Array.from(this.deps.tokenStore.values())
+          .filter((t) => {
+            if (t.gates.passCount < 4) return false;
+            if (!t.bestCaller) return false;
+            if (t.fomoVerification && t.fomoVerification.verdict === 'self_bought') return false;
+            const k = this.deps.kolStore.get(t.bestCaller);
+            if (!k || k.verdict === 'bot') return false;
+            const lastMintCheckMs = k.fomo?.checkedMintsAt?.[t.mint] ?? 0;
+            if (t.fomoVerification && Date.now() - lastMintCheckMs < 30 * 60_000) return false;
+            return true;
+          })
+          .sort((a, b) => b.gates.passCount - a.gates.passCount);
+
+        const targetTok = candidatesToVerify[0];
+        if (targetTok && targetTok.bestCaller) {
+          const targetKol = this.deps.kolStore.get(targetTok.bestCaller);
+          if (targetKol) {
+            const fomoRes = await verifyKolAndMintWithFomo({
+              kol: targetKol,
+              token: targetTok,
+            });
+            if (fomoRes.kolChanged) {
+              this.deps.kolStore.set(targetKol.handle, fomoRes.updatedKol);
+              void upsertKolRecord(fomoRes.updatedKol);
+              this.deps.broadcast({
+                type: 'kols:updated',
+                payload: { kols: this.getSortedKols(), clusters: this.getClusters() },
+              });
+            }
+            if (fomoRes.verification) {
+              targetTok.fomoVerification = fomoRes.verification;
+              this.deps.tokenStore.set(targetTok.mint, targetTok);
+              this.syncTokenToDbIfNeeded(targetTok);
+            }
+          }
+        }
+      }
+
       this.scanCycleCount += 1;
       this.lastScanAt = new Date().toISOString();
       this.nextScanAt = new Date(Date.now() + SCAN_INTERVAL_MS).toISOString();

@@ -253,7 +253,9 @@ values
   ('telegram', 'telegram', 'social', 'telegram_channel', 'Telegram Alpha Public Channels', 'telegram', true, true, 30000),
   ('x_search', 'x_search', 'social', 'x_search_api', 'X Search Connector', 'x_search', true, true, 60000),
   ('manual', 'manual', 'social', 'x_search_api', 'Manual Entry', 'manual', true, true, 30000),
-  ('webhook-ingest', 'webhook-ingest', 'social', 'x_search_api', 'External Webhook Ingest', 'webhook-ingest', true, true, 30000)
+  ('webhook-ingest', 'webhook-ingest', 'social', 'x_search_api', 'External Webhook Ingest', 'webhook-ingest', true, true, 30000),
+  ('reddit', 'reddit', 'social', 'reddit_feed', 'Reddit Solana CA Hunter', 'reddit', true, true, 1320000),
+  ('fomo', 'fomo', 'social', 'fomo_feed', 'FOMO Solana CA & KOL Wallet', 'fomo', true, true, 1500000)
 on conflict (name) do nothing;
 
 insert into strategies (name, kind, version, params, is_active)

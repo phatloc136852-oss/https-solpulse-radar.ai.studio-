@@ -241,6 +241,43 @@ export function TokenInspector({
                 pass={token.gates.engagementPass}
               />
             </div>
+
+            {token.fomoVerification && (
+              <div className="mt-3 rounded-lg border border-white/10 bg-[#111723] px-4 py-3 text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-200">
+                    Kiểm chứng Ví KOL X qua FOMO
+                  </span>
+                  <span
+                    className={`font-semibold ${
+                      token.fomoVerification.verdict === 'self_bought'
+                        ? 'text-emerald-400'
+                        : token.fomoVerification.verdict === 'no_buy_found'
+                          ? 'text-amber-400'
+                          : 'text-slate-400'
+                    }`}
+                  >
+                    {token.fomoVerification.verdict === 'self_bought'
+                      ? 'Đã tự mua bằng ví thật'
+                      : token.fomoVerification.verdict === 'no_buy_found'
+                        ? 'Chưa thấy lệnh mua (nghi shill)'
+                        : 'Chưa dùng FOMO'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400">{token.fomoVerification.detail}</p>
+                {token.fomoVerification.solWallet && (
+                  <a
+                    href={`https://solscan.io/account/${token.fomoVerification.solWallet}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-mono-tabular text-sky-400 hover:underline"
+                  >
+                    <span>Ví Solana: {token.fomoVerification.solWallet}</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Multi-Call RollingCAIndex Breakdown */}

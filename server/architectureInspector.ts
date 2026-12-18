@@ -61,6 +61,8 @@ function matchTokenSourceToHunterKind(
   }
   if (source === 'hunter_tg') return kind === 'telegram_channel';
   if (source === 'hunter_x') return kind === 'x_search_api' || kind === 'apify_x_sniper';
+  if (source === 'hunter_reddit') return kind === 'reddit_feed';
+  if (source === 'hunter_fomo') return kind === 'fomo_feed';
   return false;
 }
 

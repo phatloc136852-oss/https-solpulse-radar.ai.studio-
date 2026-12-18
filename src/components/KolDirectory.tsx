@@ -34,6 +34,10 @@ function formatSourceLabel(via: DiscoverySourceKind): string {
       return 'Telegram Alpha';
     case 'x_search_api':
       return 'X Search';
+    case 'reddit_feed':
+      return 'Reddit';
+    case 'fomo_feed':
+      return 'FOMO';
     case 'manual':
       return 'Theo dõi tay';
     default:
@@ -235,6 +239,27 @@ export function KolDirectory({ kols, clusters, onOverrideKol }: KolDirectoryProp
                             <p className="text-[11px] text-slate-400 truncate max-w-[260px]">
                               {kol.description || kol.name}
                             </p>
+                            {kol.fomo?.status === 'verified' && kol.fomo.solWallet && (
+                              <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-mono-tabular text-emerald-400/90">
+                                <a
+                                  href={`https://solscan.io/account/${kol.fomo.solWallet}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="hover:underline inline-flex items-center gap-1"
+                                  title="Ví Solana thật xác thực từ FOMO"
+                                >
+                                  <span>
+                                    Ví FOMO: {kol.fomo.solWallet.slice(0, 4)}...{kol.fomo.solWallet.slice(-4)}
+                                  </span>
+                                  <ExternalLink className="h-2.5 w-2.5" />
+                                </a>
+                                {typeof kol.fomo.pnlUsd === 'number' && (
+                                  <span className="text-slate-400">
+                                    · PnL ${Math.round(kol.fomo.pnlUsd).toLocaleString('en-US')}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>

@@ -13,6 +13,8 @@ import {
 } from '../../src/shared/types.ts';
 import type { ApifyBudgetState } from '../hunter.ts';
 import type { MonidBudgetState } from '../monid.ts';
+import type { RedditMonidBudgetState } from '../reddit.ts';
+import type { FomoBudgetState } from '../fomo.ts';
 import { getSupabaseClient, getSupabaseStatus } from './client.ts';
 
 export type CallClass = 'fresh' | 'repeat_independent' | 'repeat_same_source';
@@ -264,6 +266,28 @@ export async function ensureDefaultSeeds(): Promise<void> {
       enabled: true,
       poll_interval_ms: 30_000,
     },
+    {
+      external_id: 'reddit',
+      name: 'reddit',
+      kind: 'social',
+      source_kind: 'reddit_feed',
+      label: 'Reddit Solana CA Hunter',
+      target: 'reddit',
+      built_in: true,
+      enabled: true,
+      poll_interval_ms: 1_320_000,
+    },
+    {
+      external_id: 'fomo',
+      name: 'fomo',
+      kind: 'social',
+      source_kind: 'fomo_feed',
+      label: 'FOMO Solana CA & KOL Wallet',
+      target: 'fomo',
+      built_in: true,
+      enabled: true,
+      poll_interval_ms: 1_500_000,
+    },
   ];
 
   await sb.from('hunter_sources').upsert(defaultSources, { onConflict: 'name', ignoreDuplicates: true });
@@ -341,6 +365,8 @@ export async function upsertTokenRecord(token: MonitoredToken): Promise<void> {
     dex_discovery: 'dexscreener',
     hunter_tg: 'telegram',
     hunter_x: 'x_search',
+    hunter_reddit: 'reddit',
+    hunter_fomo: 'fomo',
     manual: 'manual',
     log_file: 'manual',
   };
@@ -868,10 +894,46 @@ export async function saveApifyBudgetToDb(budget: ApifyBudgetState): Promise<voi
   }
 }
 
+export async function saveRedditBudgetToDb(budget: RedditMonidBudgetState): Promise<void> {
+  const sb = isDbReady();
+  if (!sb) return;
+  try {
+    await sb.from('app_settings').upsert(
+      {
+        key: 'reddit_monid_budget_state',
+        value: budget,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'key' }
+    );
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function saveFomoBudgetToDb(budget: FomoBudgetState): Promise<void> {
+  const sb = isDbReady();
+  if (!sb) return;
+  try {
+    await sb.from('app_settings').upsert(
+      {
+        key: 'fomo_budget_state',
+        value: budget,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'key' }
+    );
+  } catch {
+    // Non-fatal
+  }
+}
+
 export interface BootHydrationBundle {
   criteria: FilterCriteria | null;
   monidBudget: Partial<MonidBudgetState> | null;
   apifyBudget: Partial<ApifyBudgetState> | null;
+  redditBudget: Partial<RedditMonidBudgetState> | null;
+  fomoBudget: Partial<FomoBudgetState> | null;
   standardStrategy: StrategyRecord | null;
   sandboxStrategy: StrategyRecord | null;
   standardPositions: PaperTradePosition[];
@@ -892,6 +954,8 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
     criteriaRes,
     monidBudgetRes,
     apifyBudgetRes,
+    redditBudgetRes,
+    fomoBudgetRes,
     stdStrat,
     sbxStrat,
     stdTradesRes,
@@ -903,6 +967,8 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
     sb.from('app_settings').select('value').eq('key', 'radar_criteria').maybeSingle(),
     sb.from('app_settings').select('value').eq('key', 'monid_budget_state').maybeSingle(),
     sb.from('app_settings').select('value').eq('key', 'apify_budget_state').maybeSingle(),
+    sb.from('app_settings').select('value').eq('key', 'reddit_monid_budget_state').maybeSingle(),
+    sb.from('app_settings').select('value').eq('key', 'fomo_budget_state').maybeSingle(),
     getActiveStrategyRecord('standard'),
     getActiveStrategyRecord('sandbox'),
     sb
@@ -959,6 +1025,8 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
     criteria: (criteriaRes.data?.value as FilterCriteria | undefined) ?? null,
     monidBudget: (monidBudgetRes.data?.value as Partial<MonidBudgetState> | undefined) ?? null,
     apifyBudget: (apifyBudgetRes.data?.value as Partial<ApifyBudgetState> | undefined) ?? null,
+    redditBudget: (redditBudgetRes.data?.value as Partial<RedditMonidBudgetState> | undefined) ?? null,
+    fomoBudget: (fomoBudgetRes.data?.value as Partial<FomoBudgetState> | undefined) ?? null,
     standardStrategy: stdStrat,
     sandboxStrategy: sbxStrat,
     standardPositions: extractPayloads<PaperTradePosition>(stdTradesRes.data),

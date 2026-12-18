@@ -14,6 +14,16 @@ import {
   searchWebWithTinyFish,
   searchXWithMonid,
 } from './monid.ts';
+import {
+  fetchRedditSolanaPosts,
+  getRedditTelemetryTarget,
+  hasRedditMonidApiKey,
+} from './reddit.ts';
+import {
+  getFomoTelemetryTarget,
+  hasFomoApiKey,
+  pollFomoSolanaDiscovery,
+} from './fomo.ts';
 
 let monidSniperCursor = 0;
 const MONID_SNIPER_COOLDOWN_MS = 12 * 60_000;
@@ -322,6 +332,36 @@ export function getDefaultHunterSources(): KolHunterSource[] {
       discoveredKolsCount: 0,
       discoveredCasCount: 0,
     },
+    {
+      id: 'builtin-reddit-feed',
+      kind: 'reddit_feed',
+      label: 'Reddit Solana CA Hunter (Monid phụ)',
+      target: getRedditTelemetryTarget(),
+      builtIn: true,
+      enabled: hasRedditMonidApiKey(),
+      status: hasRedditMonidApiKey() ? 'active' : 'needs_key',
+      lastRunAt: null,
+      lastError: hasRedditMonidApiKey()
+        ? null
+        : 'Chưa cấu hình MONID_REDDIT_API_KEY trong biến môi trường server',
+      discoveredKolsCount: 0,
+      discoveredCasCount: 0,
+    },
+    {
+      id: 'builtin-fomo-feed',
+      kind: 'fomo_feed',
+      label: 'FOMO Solana CA & Kiểm chứng Ví KOL X',
+      target: getFomoTelemetryTarget(),
+      builtIn: true,
+      enabled: hasFomoApiKey(),
+      status: hasFomoApiKey() ? 'active' : 'needs_key',
+      lastRunAt: null,
+      lastError: hasFomoApiKey()
+        ? null
+        : 'Chưa cấu hình FOMO_API_KEY trong biến môi trường server',
+      discoveredKolsCount: 0,
+      discoveredCasCount: 0,
+    },
   ];
 }
 
@@ -396,6 +436,40 @@ export function loadHunterSources(persistPath: string): KolHunterSource[] {
               ? null
               : item.lastError
             : apifyMissingMsg,
+        });
+      } else if (item.id === 'builtin-reddit-feed') {
+        const hasReddit = hasRedditMonidApiKey();
+        const shouldAutoEnable =
+          hasReddit && (item.status === 'needs_key' ? true : item.enabled);
+        byId.set(item.id, {
+          ...item,
+          kind: 'reddit_feed',
+          label: 'Reddit Solana CA Hunter (Monid phụ)',
+          target: getRedditTelemetryTarget(),
+          enabled: shouldAutoEnable,
+          status: hasReddit ? (shouldAutoEnable ? 'active' : 'idle') : 'needs_key',
+          lastError: hasReddit
+            ? item.status === 'needs_key'
+              ? null
+              : item.lastError
+            : 'Chưa cấu hình MONID_REDDIT_API_KEY trong biến môi trường server',
+        });
+      } else if (item.id === 'builtin-fomo-feed') {
+        const hasFomo = hasFomoApiKey();
+        const shouldAutoEnable =
+          hasFomo && (item.status === 'needs_key' ? true : item.enabled);
+        byId.set(item.id, {
+          ...item,
+          kind: 'fomo_feed',
+          label: 'FOMO Solana CA & Kiểm chứng Ví KOL X',
+          target: getFomoTelemetryTarget(),
+          enabled: shouldAutoEnable,
+          status: hasFomo ? (shouldAutoEnable ? 'active' : 'idle') : 'needs_key',
+          lastError: hasFomo
+            ? item.status === 'needs_key'
+              ? null
+              : item.lastError
+            : 'Chưa cấu hình FOMO_API_KEY trong biến môi trường server',
         });
       } else {
         byId.set(item.id, item);
@@ -1812,6 +1886,101 @@ export async function runXSearchApiSource(
       }
     }
   }
+
+  return { candidates, error: null };
+}
+
+export interface HuntedSignalCandidateWithFomo extends HuntedSignalCandidate {
+  fomoSolWallet?: string | null;
+  fomoPnlUsd?: number | null;
+}
+
+export async function runRedditHunterSource(
+  sourceId: string,
+  force = false
+): Promise<{
+  candidates: HuntedSignalCandidateWithFomo[];
+  error: string | null;
+  needsKey?: boolean;
+  skipped?: boolean;
+}> {
+  const res = await fetchRedditSolanaPosts(force);
+  if (res.needsKey) {
+    return { candidates: [], error: res.error, needsKey: true };
+  }
+  if (res.skipped) {
+    return { candidates: [], error: null, skipped: true };
+  }
+  if (res.error) {
+    return { candidates: [], error: res.error };
+  }
+
+  const candidates: HuntedSignalCandidateWithFomo[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const post of res.posts) {
+    const combined = `${post.title} ${post.text} ${post.url} ${post.permalink}`;
+    const mints = extractSolanaMintsFromText(combined);
+    if (mints.length === 0) continue;
+
+    const cleanAuthor = post.author.replace(/[^A-Za-z0-9_]/g, '').slice(0, 24) || 'user';
+    const syntheticHandle = `rd_${cleanAuthor}`;
+
+    for (const mint of mints.slice(0, 3)) {
+      const key = `${mint}:${syntheticHandle.toLowerCase()}:${post.id}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
+      candidates.push({
+        mint,
+        handle: syntheticHandle,
+        tweetId: `reddit_${post.id}`,
+        tweetUrl: post.permalink,
+        calledAt: post.createdAtIso,
+        text: `[r/${post.subreddit}] ${post.title}`.slice(0, 280),
+        discoveredVia: 'reddit_feed',
+        sourceId,
+      });
+    }
+  }
+
+  return { candidates, error: null };
+}
+
+export async function runFomoHunterSource(
+  sourceId: string,
+  force = false
+): Promise<{
+  candidates: HuntedSignalCandidateWithFomo[];
+  error: string | null;
+  needsKey?: boolean;
+  skipped?: boolean;
+}> {
+  const res = await pollFomoSolanaDiscovery(force);
+  if (res.needsKey) {
+    return { candidates: [], error: res.error, needsKey: true };
+  }
+  if (res.skipped) {
+    return { candidates: [], error: res.error ?? null, skipped: true };
+  }
+  if (res.error && res.signals.length === 0) {
+    return { candidates: [], error: res.error };
+  }
+
+  const candidates: HuntedSignalCandidateWithFomo[] = res.signals.map((s) => ({
+    mint: s.mint,
+    symbolHint: s.symbolHint,
+    handle: s.handle,
+    tweetId: s.eventId,
+    tweetUrl: `https://x.com/${s.handle}`,
+    calledAt: s.calledAtIso,
+    text: s.text,
+    discoveredVia: 'fomo_feed',
+    sourceId,
+    authorFollowers: s.authorFollowers ?? undefined,
+    fomoSolWallet: s.solWallet ?? null,
+    fomoPnlUsd: s.pnlUsd ?? null,
+  }));
 
   return { candidates, error: null };
 }

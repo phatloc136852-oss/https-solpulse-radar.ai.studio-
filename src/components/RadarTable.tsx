@@ -507,7 +507,11 @@ export function RadarTable({
                               ) : null}
                             </div>
                             <div className="mt-0.5 text-[11px] text-slate-400 font-mono-tabular">
-                              {bestCall.engagementLoaded ? (
+                              {bestCall.logVerdict === 'reddit_post' ? (
+                                <span className="text-orange-300/90">Phát hiện qua Reddit</span>
+                              ) : bestCall.logVerdict === 'fomo_trending' ? (
+                                <span className="text-sky-300/90">Trending trên FOMO</span>
+                              ) : bestCall.engagementLoaded ? (
                                 <span
                                   className={
                                     token.gates.engagementPass ? 'text-emerald-400' : 'text-slate-400'
@@ -520,6 +524,23 @@ export function RadarTable({
                                 <span className="text-slate-500">Chờ đọc tương tác X...</span>
                               )}
                             </div>
+                            {token.fomoVerification && (
+                              <div className="mt-0.5 text-[11px] font-medium">
+                                {token.fomoVerification.verdict === 'self_bought' ? (
+                                  <span className="text-emerald-400">
+                                    ✓ Ví FOMO đã tự mua
+                                  </span>
+                                ) : token.fomoVerification.verdict === 'no_buy_found' ? (
+                                  <span className="text-amber-400">
+                                    ⚠ Có ví FOMO · Chưa thấy lệnh mua
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-500">
+                                    FOMO: Chưa có ví liên kết
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <span className="text-slate-500">Chưa có bài X</span>

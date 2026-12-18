@@ -307,9 +307,16 @@ export function evaluateTokenGates(
   let nonBotPass: boolean | null = null;
   const cleanSym = token.symbol.replace(/[^a-z0-9]/gi, '').toLowerCase();
   const isProjectPlaceholderCall = (call: MonitoredToken['calls'][number]): boolean => {
-    if (call.logVerdict === 'token_social_profile') return true;
+    if (
+      call.logVerdict === 'token_social_profile' ||
+      call.logVerdict === 'reddit_post' ||
+      call.logVerdict === 'fomo_trending'
+    ) {
+      return true;
+    }
     if (/^\d+$/.test(call.tweetId)) return false;
     const lower = call.handle.replace(/^@/, '').trim().toLowerCase();
+    if (lower.startsWith('rd_') || lower === 'fomotrending' || lower === 'webradar') return true;
     const cleanHandle = lower.replace(/[^a-z0-9]/g, '');
     if (cleanSym.length >= 3 && cleanHandle.includes(cleanSym)) return true;
     return /(?:_onsol|onsol|official|token|coin|memesol|solana)$/i.test(lower);
