@@ -422,10 +422,11 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     });
-    if (res.ok) {
-      const data = (await res.json()) as { paperTrading?: PaperTradeSnapshot };
-      if (data.paperTrading) setPaperTrading(data.paperTrading);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
     }
+    const data = (await res.json()) as { paperTrading?: PaperTradeSnapshot };
+    if (data.paperTrading) setPaperTrading(data.paperTrading);
   };
 
   const handleSeedPaperTrades = async (): Promise<{ opened: number }> => {

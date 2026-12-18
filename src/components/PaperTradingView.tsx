@@ -73,6 +73,7 @@ export function PaperTradingView({
   const [feeInput, setFeeInput] = useState(String(config.slippageFeePct));
   const [holdHoursInput, setHoldHoursInput] = useState(String(config.maxHoldHours));
   const [savingConfig, setSavingConfig] = useState(false);
+  const [configNotice, setConfigNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [seedNotice, setSeedNotice] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -140,17 +141,51 @@ export function PaperTradingView({
     };
   }, [positions]);
 
+  const parseNum = (raw: string): number => Number(raw.trim().replace(',', '.'));
+
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
+    setConfigNotice(null);
+
+    const buyAmount = parseNum(buyAmountInput);
+    const tp = parseNum(tpInput);
+    const sl = parseNum(slInput);
+    const fee = parseNum(feeInput);
+    const holdHours = parseNum(holdHoursInput);
+
+    if (!Number.isFinite(buyAmount) || buyAmount < 0.05 || buyAmount > 100) {
+      setConfigNotice({ ok: false, text: 'Vốn mỗi lệnh phải từ 0.05 đến 100 SOL.' });
+      return;
+    }
+    if (!Number.isFinite(tp) || tp < 1 || tp > 1000) {
+      setConfigNotice({ ok: false, text: 'Chốt lời (+% TP) phải từ 1% đến 1000%.' });
+      return;
+    }
+    if (!Number.isFinite(sl) || sl < 1 || sl > 95) {
+      setConfigNotice({ ok: false, text: 'Cắt lỗ (-% SL) phải từ 1% đến 95%.' });
+      return;
+    }
+    if (!Number.isFinite(fee) || fee < 0 || fee > 20) {
+      setConfigNotice({ ok: false, text: 'Trượt giá + phí phải từ 0% đến 20%.' });
+      return;
+    }
+    if (!Number.isFinite(holdHours) || holdHours < 1 || holdHours > 168) {
+      setConfigNotice({ ok: false, text: 'Thời gian giữ tối đa phải từ 1 đến 168 giờ.' });
+      return;
+    }
+
     setSavingConfig(true);
     try {
       await onUpdateConfig({
-        buyAmountSol: Number(buyAmountInput) || 1,
-        takeProfitPct: Number(tpInput) || 20,
-        stopLossPct: Number(slInput) || 10,
-        slippageFeePct: Number(feeInput) >= 0 ? Number(feeInput) : 0,
-        maxHoldHours: Number(holdHoursInput) || 24,
+        buyAmountSol: Number(buyAmount.toFixed(2)),
+        takeProfitPct: Number(tp.toFixed(1)),
+        stopLossPct: Number(sl.toFixed(1)),
+        slippageFeePct: Number(fee.toFixed(2)),
+        maxHoldHours: Math.round(holdHours),
       });
+      setConfigNotice({ ok: true, text: 'Đã lưu cấu hình mới và đồng bộ lên Supabase.' });
+    } catch {
+      setConfigNotice({ ok: false, text: 'Lưu cấu hình thất bại, vui lòng thử lại.' });
     } finally {
       setSavingConfig(false);
     }
@@ -358,6 +393,7 @@ export function PaperTradingView({
 
       {/* Config panel */}
       <form
+        noValidate
         onSubmit={(e) => void handleSaveConfig(e)}
         className="rounded-lg border border-white/10 bg-[#111723] p-4"
       >
@@ -401,7 +437,8 @@ export function PaperTradingView({
             <span className="text-[11px] font-medium text-slate-400">Vốn mỗi lệnh (SOL)</span>
             <input
               type="number"
-              step="0.1"
+              inputMode="decimal"
+              step="any"
               min="0.05"
               max="100"
               value={buyAmountInput}
@@ -414,7 +451,8 @@ export function PaperTradingView({
             <span className="text-[11px] font-medium text-slate-400">Chốt lời (+% TP)</span>
             <input
               type="number"
-              step="1"
+              inputMode="decimal"
+              step="any"
               min="1"
               max="1000"
               value={tpInput}
@@ -427,7 +465,8 @@ export function PaperTradingView({
             <span className="text-[11px] font-medium text-slate-400">Cắt lỗ (-% SL)</span>
             <input
               type="number"
-              step="1"
+              inputMode="decimal"
+              step="any"
               min="1"
               max="95"
               value={slInput}
@@ -440,7 +479,8 @@ export function PaperTradingView({
             <span className="text-[11px] font-medium text-slate-400">Trượt giá + phí (%)</span>
             <input
               type="number"
-              step="0.5"
+              inputMode="decimal"
+              step="any"
               min="0"
               max="20"
               value={feeInput}
@@ -453,6 +493,7 @@ export function PaperTradingView({
             <span className="text-[11px] font-medium text-slate-400">Giữ tối đa (giờ)</span>
             <input
               type="number"
+              inputMode="numeric"
               step="1"
               min="1"
               max="168"
@@ -472,6 +513,17 @@ export function PaperTradingView({
             </button>
           </div>
         </div>
+        {configNotice && (
+          <div
+            className={`mt-2.5 rounded border px-3 py-1.5 text-xs ${
+              configNotice.ok
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+            }`}
+          >
+            {configNotice.text}
+          </div>
+        )}
       </form>
 
       {/* Optimization insight strip (only when positions exist) */}
