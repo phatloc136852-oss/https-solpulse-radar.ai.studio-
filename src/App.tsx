@@ -232,7 +232,7 @@ export default function App() {
   useEffect(() => {
     const tick = () => {
       if (!nextScanAt) {
-        setSecondsToNext(15);
+        setSecondsToNext(30);
         return;
       }
       const diff = Math.max(0, Math.ceil((Date.parse(nextScanAt) - Date.now()) / 1000));

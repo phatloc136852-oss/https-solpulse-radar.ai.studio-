@@ -88,7 +88,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = process.env.RENDER ? Number(process.env.PORT) || 3000 : 3000;
-const PAPER_POLL_INTERVAL_MS = 5_000;
+const PAPER_POLL_INTERVAL_MS = 10_000;
 const DATA_DIR = path.resolve(__dirname, '.data');
 const INDEX_STATE_PATH = path.join(DATA_DIR, 'live_ca_index_state.json');
 const HUNTER_SOURCES_PATH = path.join(DATA_DIR, 'hunter_sources.json');

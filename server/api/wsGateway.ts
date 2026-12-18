@@ -53,7 +53,7 @@ export class WsGateway {
   private lastHashByType = new Map<string, string>();
   private lastStructuralTokensHash = '';
   private lastFullTokensBroadcastAtMs = 0;
-  private static readonly PRICE_ONLY_WS_INTERVAL_MS = 45_000;
+  private static readonly PRICE_ONLY_WS_INTERVAL_MS = 60_000;
 
   constructor(options: {
     getSnapshot: () => RadarSnapshot;

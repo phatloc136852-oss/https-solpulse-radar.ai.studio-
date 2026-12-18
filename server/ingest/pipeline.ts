@@ -82,8 +82,8 @@ import {
 import { parseXCallMarkdown } from '../parser.ts';
 import type { RollingCAIndex } from '../rollingIndex.ts';
 
-export const SCAN_INTERVAL_MS = 15_000;
-export const HUNTER_INTERVAL_MS = 30_000;
+export const SCAN_INTERVAL_MS = 30_000;
+export const HUNTER_INTERVAL_MS = 60_000;
 
 const NON_KOL_PROJECT_NEWS_HANDLES = new Set([
   'bitcoincom',
@@ -160,10 +160,10 @@ export class IngestPipeline {
   private lastStaleKolRefreshAtMs = 0;
   private lastHunterSourcesSyncDigest = '';
   private lastHunterSourcesSyncAtMs = 0;
-  private static readonly TWEET_REFRESH_INTERVAL_MS = 3 * 60_000;
-  private static readonly TOKEN_DB_SYNC_INTERVAL_MS = 2 * 60_000;
+  private static readonly TWEET_REFRESH_INTERVAL_MS = 5 * 60_000;
+  private static readonly TOKEN_DB_SYNC_INTERVAL_MS = 5 * 60_000;
   private static readonly STALE_KOL_TTL_MS = 12 * 60 * 60_000;
-  private static readonly STALE_KOL_BATCH_INTERVAL_MS = 2 * 60_000;
+  private static readonly STALE_KOL_BATCH_INTERVAL_MS = 4 * 60_000;
 
   constructor(deps: IngestPipelineDeps) {
     this.deps = deps;
@@ -204,7 +204,7 @@ export class IngestPipeline {
       if (!changed && elapsed < IngestPipeline.TOKEN_DB_SYNC_INTERVAL_MS) {
         return;
       }
-      if (changed && elapsed < 30_000 && tok.gates.overallStatus !== 'matched') {
+      if (changed && elapsed < 60_000 && tok.gates.overallStatus !== 'matched') {
         return;
       }
     }
@@ -1387,14 +1387,15 @@ export class IngestPipeline {
 
       const bgBatch: MonitoredToken[] = [];
       if (tokensArr.length > 0) {
-        for (let i = 0; i < Math.min(10, tokensArr.length); i++) {
+        const bgCount = Math.min(5, tokensArr.length);
+        for (let i = 0; i < bgCount; i++) {
           bgBatch.push(tokensArr[(this.bgCursor + i) % tokensArr.length]);
         }
-        this.bgCursor = (this.bgCursor + 10) % tokensArr.length;
+        this.bgCursor = (this.bgCursor + bgCount) % tokensArr.length;
       }
 
       const hydrateSet = new Map<string, MonitoredToken>();
-      for (const t of [...priorityTokens.slice(0, 20), ...bgBatch]) {
+      for (const t of [...priorityTokens.slice(0, 12), ...bgBatch]) {
         hydrateSet.set(t.mint, t);
       }
 

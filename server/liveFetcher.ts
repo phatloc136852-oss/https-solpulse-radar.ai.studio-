@@ -229,8 +229,8 @@ export interface TokenHoldersAndRisk {
   imageUrl: string | null;
 }
 
-const HOLDERS_RISK_CACHE_TTL_MS = 4 * 60_000;
-const HOLDERS_RISK_MISS_TTL_MS = 45_000;
+const HOLDERS_RISK_CACHE_TTL_MS = 8 * 60_000;
+const HOLDERS_RISK_MISS_TTL_MS = 2 * 60_000;
 const HOLDERS_RISK_CACHE_MAX_SIZE = 400;
 const holdersRiskCache = new Map<
   string,
