@@ -397,6 +397,7 @@ export async function upsertTokenRecord(token: MonitoredToken): Promise<void> {
           imageUrl: token.imageUrl,
           gmgnSmartDegenCount: token.gmgnSmartDegenCount ?? null,
           gmgnRenownedCount: token.gmgnRenownedCount ?? null,
+          fomoVerification: token.fomoVerification ?? null,
         },
         updated_at: new Date().toISOString(),
       },

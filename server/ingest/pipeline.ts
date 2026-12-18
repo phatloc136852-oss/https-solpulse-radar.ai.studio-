@@ -74,6 +74,7 @@ import {
   hasRedditMonidApiKey,
 } from '../reddit.ts';
 import {
+  getFomoBlockStatusMessage,
   getFomoTelemetryTarget,
   hasFomoApiKey,
   verifyKolAndMintWithFomo,
@@ -1168,8 +1169,9 @@ export class IngestPipeline {
           src.lastError = blockMsg;
         } else if (result.skipped && src.kind === 'fomo_feed' && fomoReady) {
           src.target = getFomoTelemetryTarget();
-          src.status = 'active';
-          src.lastError = null;
+          const blockMsg = getFomoBlockStatusMessage();
+          src.status = blockMsg ? 'idle' : 'active';
+          src.lastError = blockMsg;
         } else if (!result.skipped) {
           await markSourceSuccess(breakerName);
           src.status = 'active';
@@ -1508,40 +1510,65 @@ export class IngestPipeline {
 
       // FOMO Class 2: Only on 4-5 gate qualified tokens, verify X KOL real wallet & self-buy (permanently cached in DB)
       if (hasFomoApiKey()) {
+        const NOT_FOUND_TTL_MS = 14 * 24 * 60 * 60_000;
+        const pickEligibleFomoKol = (t: MonitoredToken): KolProfile | null => {
+          const orderedHandles = [
+            t.bestCaller,
+            ...t.calls
+              .map((c) => c.handle)
+              .sort((a, b) => {
+                const fa = this.deps.kolStore.get(a)?.followers ?? 0;
+                const fb = this.deps.kolStore.get(b)?.followers ?? 0;
+                return fb - fa;
+              }),
+          ];
+          for (const h of orderedHandles) {
+            if (!h || h.startsWith('rd_') || h === 'FomoTrending' || h === 'WebRadar') continue;
+            const k = this.deps.kolStore.get(h);
+            if (k && k.verdict !== 'bot') return k;
+          }
+          return null;
+        };
+
+        const nowVerifyMs = Date.now();
         const candidatesToVerify = Array.from(this.deps.tokenStore.values())
-          .filter((t) => {
-            if (t.gates.passCount < 4) return false;
-            if (!t.bestCaller) return false;
-            if (t.fomoVerification && t.fomoVerification.verdict === 'self_bought') return false;
-            const k = this.deps.kolStore.get(t.bestCaller);
-            if (!k || k.verdict === 'bot') return false;
+          .map((t) => ({ tok: t, kol: t.gates.passCount >= 4 ? pickEligibleFomoKol(t) : null }))
+          .filter((item): item is { tok: MonitoredToken; kol: KolProfile } => {
+            const { tok: t, kol: k } = item;
+            if (!k || t.gates.passCount < 4) return false;
+            if (t.fomoVerification?.verdict === 'self_bought') return false;
+            if (
+              t.fomoVerification?.verdict === 'no_fomo_profile' &&
+              k.fomo?.status === 'not_found' &&
+              nowVerifyMs - (Date.parse(k.fomo.resolvedAt) || 0) < NOT_FOUND_TTL_MS
+            ) {
+              return false;
+            }
             const lastMintCheckMs = k.fomo?.checkedMintsAt?.[t.mint] ?? 0;
-            if (t.fomoVerification && Date.now() - lastMintCheckMs < 30 * 60_000) return false;
+            if (t.fomoVerification && nowVerifyMs - lastMintCheckMs < 30 * 60_000) return false;
             return true;
           })
-          .sort((a, b) => b.gates.passCount - a.gates.passCount);
+          .sort((a, b) => b.tok.gates.passCount - a.tok.gates.passCount);
 
-        const targetTok = candidatesToVerify[0];
-        if (targetTok && targetTok.bestCaller) {
-          const targetKol = this.deps.kolStore.get(targetTok.bestCaller);
-          if (targetKol) {
-            const fomoRes = await verifyKolAndMintWithFomo({
-              kol: targetKol,
-              token: targetTok,
+        const nextTarget = candidatesToVerify[0];
+        if (nextTarget) {
+          const { tok: targetTok, kol: targetKol } = nextTarget;
+          const fomoRes = await verifyKolAndMintWithFomo({
+            kol: targetKol,
+            token: targetTok,
+          });
+          if (fomoRes.kolChanged) {
+            this.deps.kolStore.set(targetKol.handle, fomoRes.updatedKol);
+            void upsertKolRecord(fomoRes.updatedKol);
+            this.deps.broadcast({
+              type: 'kols:updated',
+              payload: { kols: this.getSortedKols(), clusters: this.getClusters() },
             });
-            if (fomoRes.kolChanged) {
-              this.deps.kolStore.set(targetKol.handle, fomoRes.updatedKol);
-              void upsertKolRecord(fomoRes.updatedKol);
-              this.deps.broadcast({
-                type: 'kols:updated',
-                payload: { kols: this.getSortedKols(), clusters: this.getClusters() },
-              });
-            }
-            if (fomoRes.verification) {
-              targetTok.fomoVerification = fomoRes.verification;
-              this.deps.tokenStore.set(targetTok.mint, targetTok);
-              this.syncTokenToDbIfNeeded(targetTok);
-            }
+          }
+          if (fomoRes.verification) {
+            targetTok.fomoVerification = fomoRes.verification;
+            this.deps.tokenStore.set(targetTok.mint, targetTok);
+            this.syncTokenToDbIfNeeded(targetTok);
           }
         }
       }

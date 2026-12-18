@@ -68,6 +68,7 @@ export interface FomoBudgetState {
   topTraderCursor: number;
   paymentRequiredUntilMs: number;
   lastError: string | null;
+  cachedTopTraders?: FomoTopTraderCached[];
 }
 
 function getMonthKey(): string {
@@ -99,6 +100,7 @@ function createCleanBudgetState(monthKey: string, dayKey: string, fp: string): F
     topTraderCursor: 0,
     paymentRequiredUntilMs: 0,
     lastError: null,
+    cachedTopTraders: [],
   };
 }
 
@@ -135,6 +137,7 @@ function loadBudgetState(): FomoBudgetState {
             ? parsed.paymentRequiredUntilMs
             : 0,
         lastError: typeof parsed.lastError === 'string' ? parsed.lastError : null,
+        cachedTopTraders: Array.isArray(parsed.cachedTopTraders) ? parsed.cachedTopTraders.slice(0, 15) : [],
       };
     }
   } catch {
@@ -145,7 +148,7 @@ function loadBudgetState(): FomoBudgetState {
 
 let fomoBudgetSyncHook: ((state: FomoBudgetState) => void) | null = null;
 let fomoBudgetState: FomoBudgetState = loadBudgetState();
-let topTradersCache: FomoTopTraderCached[] = [];
+let topTradersCache: FomoTopTraderCached[] = fomoBudgetState.cachedTopTraders ?? [];
 const seenAlertEventIds = new Set<string>();
 
 export function setFomoBudgetSyncHandler(cb: ((state: FomoBudgetState) => void) | null): void {
@@ -240,7 +243,14 @@ export function hydrateFomoBudgetState(cloud: Partial<FomoBudgetState> | null | 
         : 0
     ),
     lastError: local.lastError || (typeof cloud.lastError === 'string' ? cloud.lastError : null),
+    cachedTopTraders:
+      (local.cachedTopTraders?.length ?? 0) >= (Array.isArray(cloud.cachedTopTraders) ? cloud.cachedTopTraders.length : 0)
+        ? local.cachedTopTraders
+        : (cloud.cachedTopTraders ?? []).slice(0, 15),
   };
+  if ((fomoBudgetState.cachedTopTraders?.length ?? 0) > 0 && topTradersCache.length === 0) {
+    topTradersCache = fomoBudgetState.cachedTopTraders ?? [];
+  }
   saveBudgetState(fomoBudgetState, false);
 }
 
@@ -308,6 +318,21 @@ export function getFomoTelemetryTarget(): string {
       ? 'Sắp hết quỹ tháng'
       : `Còn ~${remK}K cr`;
   return `FOMO Free ${statusTag} · Hôm nay ${discK}K/${capK}K cr`;
+}
+
+export function getFomoBlockStatusMessage(): string | null {
+  if (!hasFomoApiKey()) return null;
+  const q = getFomoQuotaStats();
+  if (q.inPaymentCooldown) {
+    return q.lastError || 'FOMO API đang tạm nghỉ do hết credits (HTTP 402).';
+  }
+  if (q.creditsRemaining < COST_ALERTS) {
+    return `Đã chạm giới hạn credits tháng FOMO (${q.creditsUsedMonth.toLocaleString('en-US')}/${q.monthlyLimit.toLocaleString('en-US')}).`;
+  }
+  if (q.creditsUsedTodayDiscovery + COST_ALERTS > q.dailyDiscoveryCap) {
+    return `Đã đạt mức giới hạn cào CA ngày (${(q.creditsUsedTodayDiscovery / 1000).toFixed(1)}K/${(q.dailyDiscoveryCap / 1000).toFixed(1)}K cr) — ưu tiên giữ credit cho soi ví KOL 4–5 cổng.`;
+  }
+  return null;
 }
 
 async function fetchFomoGet<T>(
@@ -577,7 +602,9 @@ export async function pollFomoSolanaDiscovery(force = false): Promise<{
         });
       }
       if (parsedTraders.length > 0) {
-        topTradersCache = parsedTraders;
+        topTradersCache = parsedTraders.slice(0, 15);
+        st.cachedTopTraders = topTradersCache;
+        saveBudgetState(st);
       }
     }
 
