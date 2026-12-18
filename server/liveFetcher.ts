@@ -6,7 +6,31 @@ import {
   hasMonidApiKey,
 } from './monid.ts';
 
-const REQUEST_TIMEOUT_MS = 7000;
+const REQUEST_TIMEOUT_MS = 12_000;
+const DEX_MIN_GAP_MS = 280;
+let dexQueueTail: Promise<void> = Promise.resolve();
+let lastDexRequestAtMs = 0;
+let dexCooldownUntilMs = 0;
+
+function enqueueDexScreener<T>(fn: () => Promise<T>): Promise<T> {
+  const run = dexQueueTail.then(async () => {
+    const now = Date.now();
+    if (now < dexCooldownUntilMs) {
+      await new Promise((r) => setTimeout(r, Math.min(5000, dexCooldownUntilMs - now)));
+    }
+    const elapsed = Date.now() - lastDexRequestAtMs;
+    if (elapsed < DEX_MIN_GAP_MS) {
+      await new Promise((r) => setTimeout(r, DEX_MIN_GAP_MS - elapsed));
+    }
+    lastDexRequestAtMs = Date.now();
+    return fn();
+  });
+  dexQueueTail = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
 
 async function fetchJsonWithTimeout<T>(url: string): Promise<T | null> {
   const controller = new AbortController();
@@ -26,6 +50,50 @@ async function fetchJsonWithTimeout<T>(url: string): Promise<T | null> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function fetchDexScreenerJson<T>(url: string, retries = 1): Promise<T | null> {
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const outcome = await enqueueDexScreener(async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      try {
+        const res = await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'SolPulseRadar/1.0',
+            Accept: 'application/json',
+          },
+        });
+        if (res.status === 429) {
+          const retryAfter = Number.parseInt(res.headers.get('retry-after') || '', 10);
+          const backoffMs =
+            Number.isFinite(retryAfter) && retryAfter > 0
+              ? Math.min(15_000, retryAfter * 1000)
+              : 4_000;
+          dexCooldownUntilMs = Math.max(dexCooldownUntilMs, Date.now() + backoffMs);
+          return { retryable: true, data: null as T | null };
+        }
+        if (res.status >= 500) {
+          return { retryable: true, data: null as T | null };
+        }
+        if (!res.ok) {
+          return { retryable: false, data: null as T | null };
+        }
+        const data = (await res.json()) as T;
+        return { retryable: false, data };
+      } catch {
+        return { retryable: true, data: null as T | null };
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+
+    if (outcome.data !== null) return outcome.data;
+    if (!outcome.retryable || attempt >= retries) return null;
+    await new Promise((r) => setTimeout(r, 900));
+  }
+  return null;
 }
 
 export interface DexPair {
@@ -93,7 +161,7 @@ export async function fetchDexScreenerBatch(mints: string[]): Promise<Map<string
   for (let i = 0; i < mints.length; i += chunkSize) {
     const chunk = mints.slice(i, i + chunkSize);
     const url = `https://api.dexscreener.com/tokens/v1/solana/${chunk.join(',')}`;
-    const pairs = await fetchJsonWithTimeout<DexPair[]>(url);
+    const pairs = await fetchDexScreenerJson<DexPair[]>(url);
     if (!Array.isArray(pairs)) continue;
 
     for (const pair of pairs) {
@@ -502,10 +570,12 @@ interface DexProfileItem {
 }
 
 export async function fetchDexTrendingSolanaWithX(): Promise<Array<{ mint: string; twitterUrl: string | null }>> {
-  const [profiles, boosts] = await Promise.all([
-    fetchJsonWithTimeout<DexProfileItem[]>('https://api.dexscreener.com/token-profiles/latest/v1'),
-    fetchJsonWithTimeout<DexProfileItem[]>('https://api.dexscreener.com/token-boosts/latest/v1'),
-  ]);
+  const profiles = await fetchDexScreenerJson<DexProfileItem[]>(
+    'https://api.dexscreener.com/token-profiles/latest/v1'
+  );
+  const boosts = await fetchDexScreenerJson<DexProfileItem[]>(
+    'https://api.dexscreener.com/token-boosts/latest/v1'
+  );
 
   const combined = [...(Array.isArray(profiles) ? profiles : []), ...(Array.isArray(boosts) ? boosts : [])];
   const seen = new Set<string>();

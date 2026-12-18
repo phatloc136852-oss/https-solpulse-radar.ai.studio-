@@ -6,7 +6,7 @@ import {
   fetchGmgnSolanaRank,
   hasGmgnApiKey,
 } from './gmgn.ts';
-import { fetchDexScreenerBatch } from './liveFetcher.ts';
+import { fetchDexScreenerBatch, fetchDexScreenerJson } from './liveFetcher.ts';
 import {
   getMonidTelemetryTarget,
   hasMonidApiKey,
@@ -694,17 +694,10 @@ export async function runDexXFeedSource(
     'https://api.dexscreener.com/token-boosts/top/v1',
   ];
 
-  const responses = await Promise.all(
-    endpoints.map(async (url) => {
-      const res = await fetchWithTimeout(url, { headers: { Accept: 'application/json' } });
-      if (!res || !res.ok) return null;
-      try {
-        return (await res.json()) as DexFeedEntry[];
-      } catch {
-        return null;
-      }
-    })
-  );
+  const responses: Array<DexFeedEntry[] | null> = [];
+  for (const url of endpoints) {
+    responses.push(await fetchDexScreenerJson<DexFeedEntry[]>(url));
+  }
 
   const okCount = responses.filter((r) => Array.isArray(r)).length;
   if (okCount === 0) {
@@ -864,18 +857,11 @@ export async function runDexKeywordSource(
   }
   keywordCursor = (keywordCursor + batchLen) % tokens.length;
 
-  const searchResults = await Promise.all(
-    activeKeywords.map(async (kw) => {
-      const url = `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(kw)}`;
-      const res = await fetchWithTimeout(url, { headers: { Accept: 'application/json' } });
-      if (!res || !res.ok) return null;
-      try {
-        return (await res.json()) as DexSearchResponse;
-      } catch {
-        return null;
-      }
-    })
-  );
+  const searchResults: Array<DexSearchResponse | null> = [];
+  for (const kw of activeKeywords) {
+    const url = `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(kw)}`;
+    searchResults.push(await fetchDexScreenerJson<DexSearchResponse>(url));
+  }
 
   if (searchResults.every((r) => r === null)) {
     return { candidates: [], error: 'DexScreener Search không phản hồi.' };
