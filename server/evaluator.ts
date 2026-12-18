@@ -401,10 +401,13 @@ export function evaluateTokenGates(
     overallStatus = 'rejected';
   }
 
-  // Pick best caller (prioritize human_kol with highest followers/engagement)
+  // Pick best caller (prioritize real non-bot X KOL over synthetic feed placeholders)
   let bestCaller = token.bestCaller;
   if (token.calls.length > 0) {
     const sorted = [...token.calls].sort((a, b) => {
+      const aPlaceholder = isProjectPlaceholderCall(a) ? 1 : 0;
+      const bPlaceholder = isProjectPlaceholderCall(b) ? 1 : 0;
+      if (aPlaceholder !== bPlaceholder) return aPlaceholder - bPlaceholder;
       const ka = kolMap.get(a.handle);
       const kb = kolMap.get(b.handle);
       const aBot = ka?.verdict === 'bot' ? 1 : 0;

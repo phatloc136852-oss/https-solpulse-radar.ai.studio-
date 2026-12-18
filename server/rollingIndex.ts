@@ -19,6 +19,24 @@ interface PersistedState {
   alertedCa: string[];
 }
 
+function isSyntheticFeedAccount(account: string): boolean {
+  const lower = account.toLowerCase();
+  return (
+    lower.startsWith('rd_') ||
+    lower === 'fomotrending' ||
+    lower === 'fomotrader' ||
+    lower === 'webradar'
+  );
+}
+
+function normalizeMultiCallSourceKey(account: string): string {
+  const lower = account.toLowerCase();
+  if (lower === 'fomotrending' || lower === 'fomotrader') return '__channel_fomo__';
+  if (lower.startsWith('rd_')) return '__channel_reddit__';
+  if (lower === 'webradar') return '__channel_webradar__';
+  return account;
+}
+
 export class RollingCAIndex {
   private readonly windowMs: number;
   private readonly tightMs: number;
@@ -80,10 +98,11 @@ export class RollingCAIndex {
         ? existing[existing.length - 1].tsMs - existing[0].tsMs
         : 0;
 
-    if (spreadMs <= this.tightMs && distinctAccounts.length >= 2) {
-      for (let i = 0; i < distinctAccounts.length; i++) {
-        for (let j = i + 1; j < distinctAccounts.length; j++) {
-          const key = `${distinctAccounts[i]}|${distinctAccounts[j]}`;
+    const realAccounts = distinctAccounts.filter((acc) => !isSyntheticFeedAccount(acc));
+    if (spreadMs <= this.tightMs && realAccounts.length >= 2) {
+      for (let i = 0; i < realAccounts.length; i++) {
+        for (let j = i + 1; j < realAccounts.length; j++) {
+          const key = `${realAccounts[i]}|${realAccounts[j]}`;
           let cas = this.pairTightCas.get(key);
           if (!cas) {
             cas = new Set<string>();
@@ -95,11 +114,12 @@ export class RollingCAIndex {
     }
 
     const effective = this.collapseClusters(distinctAccounts);
+    const effectiveChannels = new Set(effective.map(normalizeMultiCallSourceKey));
     const tier = this.classify(spreadMs, distinctAccounts.length);
 
     let isMultiCallAlert = false;
     if (
-      effective.length >= this.minDistinctForAlert &&
+      effectiveChannels.size >= this.minDistinctForAlert &&
       tier !== 'co_blast' &&
       !this.alertedCa.has(ca)
     ) {
