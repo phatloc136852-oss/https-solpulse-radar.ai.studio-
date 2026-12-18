@@ -51,12 +51,26 @@ export interface RedditSearchPost {
   numComments: number;
 }
 
-const REDDIT_SEARCH_PLANS: Array<{ query: string; subreddit?: string }> = [
-  { query: 'pump.fun solana' },
-  { query: 'dexscreener.com/solana' },
-  { query: 'CA pump', subreddit: 'SolanaMemeCoins' },
-  { query: 'solana memecoin', subreddit: 'SolanaMemeCoins' },
-  { query: 'gmgn.ai/sol/token' },
+type RedditHuntPlan =
+  | {
+      mode: 'subreddit_posts';
+      subreddit: string;
+      sort: 'new' | 'hot';
+      limit: number;
+    }
+  | {
+      mode: 'search';
+      query: string;
+      postedWithin: 'day' | 'week';
+      limit: number;
+    };
+
+const REDDIT_HUNT_PLANS: RedditHuntPlan[] = [
+  { mode: 'subreddit_posts', subreddit: 'SolanaMemeCoins', sort: 'new', limit: 25 },
+  { mode: 'subreddit_posts', subreddit: 'solana', sort: 'new', limit: 25 },
+  { mode: 'subreddit_posts', subreddit: 'SolanaMemeCoins', sort: 'hot', limit: 25 },
+  { mode: 'subreddit_posts', subreddit: 'CryptoMoonShots', sort: 'new', limit: 25 },
+  { mode: 'search', query: 'pump.fun solana', postedWithin: 'week', limit: 10 },
 ];
 
 const seenRedditPostIds = new Set<string>();
@@ -75,7 +89,8 @@ function pruneHourCalls(list: unknown, nowMs: number): number[] {
   if (!Array.isArray(list)) return [];
   const cutoff = nowMs - 3_600_000;
   return list.filter(
-    (ts): ts is number => typeof ts === 'number' && Number.isFinite(ts) && ts > cutoff && ts <= nowMs + 60_000
+    (ts): ts is number =>
+      typeof ts === 'number' && Number.isFinite(ts) && ts > cutoff && ts <= nowMs + 60_000
   );
 }
 
@@ -289,7 +304,7 @@ export function getRedditBlockStatusMessage(): string | null {
   return null;
 }
 
-function normalizeRedditPosts(rawOutput: unknown): RedditSearchPost[] {
+function normalizeRedditPosts(rawOutput: unknown, defaultSubreddit = 'solana'): RedditSearchPost[] {
   if (!rawOutput || typeof rawOutput !== 'object') return [];
   const obj = rawOutput as Record<string, unknown>;
   const listRaw = Array.isArray(rawOutput)
@@ -316,7 +331,9 @@ function normalizeRedditPosts(rawOutput: unknown): RedditSearchPost[] {
     const id = String(p.id || p.postId || p.name || '').trim();
     const title = String(p.title || '').trim();
     const text = String(p.selftext || p.body || p.text || p.snippet || '').trim();
-    const subreddit = String(p.subreddit || p.subredditName || 'solana').replace(/^r\//i, '').trim();
+    const subreddit = String(p.subreddit || p.subredditName || defaultSubreddit)
+      .replace(/^r\//i, '')
+      .trim();
     const permalinkRaw = String(p.permalink || p.url || '').trim();
     const permalink = permalinkRaw.startsWith('http')
       ? permalinkRaw
@@ -343,8 +360,20 @@ function normalizeRedditPosts(rawOutput: unknown): RedditSearchPost[] {
       url: String(p.url || permalink),
       permalink,
       createdAtIso,
-      score: typeof p.score === 'number' ? p.score : typeof p.upvotes === 'number' ? p.upvotes : 0,
-      numComments: typeof p.numComments === 'number' ? p.numComments : typeof p.comments === 'number' ? p.comments : 0,
+      score:
+        typeof p.score === 'number'
+          ? p.score
+          : typeof p.likes === 'number'
+            ? p.likes
+            : typeof p.upvotes === 'number'
+              ? p.upvotes
+              : 0,
+      numComments:
+        typeof p.numComments === 'number'
+          ? p.numComments
+          : typeof p.comments === 'number'
+            ? p.comments
+            : 0,
     });
   }
   return posts;
@@ -367,7 +396,11 @@ export async function fetchRedditSolanaPosts(force = false): Promise<{
 
   const nowMs = Date.now();
   const state = refreshAndGetBudget();
-  if (nowMs < state.cooldownUntilMs || state.callsToday >= REDDIT_DAILY_BUDGET || state.recentHourCallsMs.length >= REDDIT_HOURLY_BUDGET) {
+  if (
+    nowMs < state.cooldownUntilMs ||
+    state.callsToday >= REDDIT_DAILY_BUDGET ||
+    state.recentHourCallsMs.length >= REDDIT_HOURLY_BUDGET
+  ) {
     return { posts: [], skipped: true, error: null };
   }
 
@@ -379,8 +412,8 @@ export async function fetchRedditSolanaPosts(force = false): Promise<{
     return { posts: [], skipped: true, error: null };
   }
 
-  const plan = REDDIT_SEARCH_PLANS[state.lastQueryCursor % REDDIT_SEARCH_PLANS.length];
-  state.lastQueryCursor = (state.lastQueryCursor + 1) % REDDIT_SEARCH_PLANS.length;
+  const plan = REDDIT_HUNT_PLANS[state.lastQueryCursor % REDDIT_HUNT_PLANS.length];
+  state.lastQueryCursor = (state.lastQueryCursor + 1) % REDDIT_HUNT_PLANS.length;
   state.callsToday += 1;
   state.recentHourCallsMs.push(nowMs);
   state.lastCallAtMs = nowMs;
@@ -390,16 +423,20 @@ export async function fetchRedditSolanaPosts(force = false): Promise<{
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
   try {
-    const bodyPayload: Record<string, unknown> = {
-      query: plan.query,
-      sort: 'new',
-      time: 'day',
-      posted_ago: '24h',
-      limit: 25,
-    };
-    if (plan.subreddit) {
-      bodyPayload.subreddit = plan.subreddit;
-    }
+    const endpoint =
+      plan.mode === 'subreddit_posts' ? '/free/reddit/subreddit-posts' : '/free/reddit/search';
+    const bodyPayload: Record<string, unknown> =
+      plan.mode === 'subreddit_posts'
+        ? {
+            subreddit: plan.subreddit,
+            sort: plan.sort,
+            limit: Math.min(25, Math.max(1, plan.limit)),
+          }
+        : {
+            query: plan.query,
+            postedWithin: plan.postedWithin,
+            limit: Math.min(10, Math.max(1, plan.limit)),
+          };
 
     const res = await fetch(`${MONID_API_BASE}/v1/run`, {
       method: 'POST',
@@ -409,7 +446,7 @@ export async function fetchRedditSolanaPosts(force = false): Promise<{
       },
       body: JSON.stringify({
         provider: 'sft',
-        endpoint: '/free/reddit/search',
+        endpoint,
         input: {
           body: bodyPayload,
         },
@@ -418,6 +455,10 @@ export async function fetchRedditSolanaPosts(force = false): Promise<{
     });
     clearTimeout(timer);
 
+    if (res.status === 404) {
+      return { posts: [], error: null };
+    }
+
     if (res.status === 429) {
       const errText = await res.text().catch(() => '');
       let rawCooldownSec = 300;
@@ -425,7 +466,10 @@ export async function fetchRedditSolanaPosts(force = false): Promise<{
       if (match) rawCooldownSec = Number.parseInt(match[1], 10);
       const st = refreshAndGetBudget();
       st.error429CountToday += 1;
-      const adj = rawCooldownSec > 60 ? Math.min(24 * 3600, rawCooldownSec) : Math.min(1800, Math.max(180, rawCooldownSec));
+      const adj =
+        rawCooldownSec > 60
+          ? Math.min(24 * 3600, rawCooldownSec)
+          : Math.min(1800, Math.max(180, rawCooldownSec));
       st.cooldownUntilMs = Date.now() + adj * 1000;
       st.last429AtMs = Date.now();
       st.last429Reason = errText.slice(0, 140) || `HTTP 429 (${adj}s)`;
@@ -442,7 +486,8 @@ export async function fetchRedditSolanaPosts(force = false): Promise<{
     }
 
     const json = (await res.json()) as { output?: unknown };
-    const rawPosts = normalizeRedditPosts(json.output);
+    const fallbackSub = plan.mode === 'subreddit_posts' ? plan.subreddit : 'solana';
+    const rawPosts = normalizeRedditPosts(json.output, fallbackSub);
     const freshPosts: RedditSearchPost[] = [];
     for (const post of rawPosts) {
       if (seenRedditPostIds.has(post.id)) continue;
