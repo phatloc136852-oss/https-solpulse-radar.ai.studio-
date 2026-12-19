@@ -27,13 +27,13 @@ export function CriteriaBar({
   onDiscoverTrending,
 }: CriteriaBarProps) {
   const { t } = useLanguage();
-  const [draft, setDraft] = useState<FilterCriteria>(criteria);
+  const [draft, setDraft] = useState<FilterCriteria>({ ...DEFAULT_FILTER_CRITERIA, ...criteria });
   const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [discovering, setDiscovering] = useState(false);
 
   useEffect(() => {
-    setDraft(criteria);
+    setDraft({ ...DEFAULT_FILTER_CRITERIA, ...criteria });
   }, [criteria]);
 
   const isDirty = JSON.stringify(draft) !== JSON.stringify(criteria);
@@ -91,7 +91,7 @@ export function CriteriaBar({
             </span>
             <span className="text-slate-600" aria-hidden="true">·</span>
             <span className="font-mono-tabular">
-              Holders ≥ {criteria.minHolders} · SM ≥ {criteria.minSmartMoney} · gKOL ≥ {criteria.minGmgnKol}
+              Holders ≥ {criteria.minHolders} · Top10 ≤ {criteria.maxTop10Pct ?? 25}% · SM ≥ {criteria.minSmartMoney} · gKOL ≥ {criteria.minGmgnKol}
             </span>
             <span className="text-slate-600" aria-hidden="true">·</span>
             <span className="font-mono-tabular">Tương tác X ≥ {criteria.minInteractions}</span>
@@ -187,6 +187,23 @@ export function CriteriaBar({
                 type="number"
                 value={draft.minHolders}
                 onChange={(e) => setDraft({ ...draft, minHolders: Math.max(0, Number(e.target.value)) })}
+                className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
+              />
+            </label>
+
+            <label className="block">
+              <span className="block text-xs text-slate-400 mb-1">{t('criteria.max_top10')}</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={draft.maxTop10Pct ?? 25}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    maxTop10Pct: Math.min(100, Math.max(1, Number(e.target.value) || 25)),
+                  })
+                }
                 className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </label>

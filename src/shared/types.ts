@@ -4,6 +4,7 @@ export interface FilterCriteria {
   ageMinMinutes: number;
   ageMaxMinutes: number;
   minHolders: number;
+  maxTop10Pct: number;
   minSmartMoney: number;
   minGmgnKol: number;
   minInteractions: number;
@@ -18,6 +19,7 @@ export const DEFAULT_FILTER_CRITERIA: FilterCriteria = {
   ageMinMinutes: 360, // 6 hours
   ageMaxMinutes: 10080, // 7 days
   minHolders: 420,
+  maxTop10Pct: 25,
   minSmartMoney: 25,
   minGmgnKol: 5,
   minInteractions: 3, // likes + retweets + replies

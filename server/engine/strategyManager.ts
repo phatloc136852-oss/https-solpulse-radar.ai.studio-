@@ -160,18 +160,23 @@ export class DualStrategyManager {
 
   public reconcileActiveSignals(
     tokens: Iterable<MonitoredToken>,
-    alerts: PushAlertEvent[]
+    alerts: PushAlertEvent[],
+    extraShouldAllowMint?: (mint: string) => boolean
   ): { sandboxOpened: number; standardOpened: number } {
     const tokensArr = Array.from(tokens);
     const standardOpened = this.standardTrader.reconcileActiveSignals(
       tokensArr,
       alerts,
-      (mint) => !this.isMintBlockedByDbGuard('standard', mint)
+      (mint) =>
+        !this.isMintBlockedByDbGuard('standard', mint) &&
+        (!extraShouldAllowMint || extraShouldAllowMint(mint))
     );
     const sandboxOpened = this.sandboxTrader.reconcileActiveSignals(
       tokensArr,
       alerts,
-      (mint) => !this.isMintBlockedByDbGuard('sandbox', mint)
+      (mint) =>
+        !this.isMintBlockedByDbGuard('sandbox', mint) &&
+        (!extraShouldAllowMint || extraShouldAllowMint(mint))
     );
 
     if (standardOpened > 0) {

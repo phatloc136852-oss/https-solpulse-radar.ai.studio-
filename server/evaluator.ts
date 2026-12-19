@@ -271,8 +271,9 @@ export function evaluateTokenGates(
     }
   }
 
-  // Gate 3: Holders + GMGN Smart Money & KOL counts
+  // Gate 3: Holders + Top 10 <= maxTop10Pct + GMGN Smart Money & KOL counts
   let holdersPass: boolean | null = null;
+  const maxTop10 = Math.max(1, Math.min(100, criteria.maxTop10Pct ?? 25));
   const minSm = Math.max(0, criteria.minSmartMoney ?? 0);
   const minGKol = Math.max(0, criteria.minGmgnKol ?? 0);
   const smCount = token.gmgnSmartDegenCount ?? null;
@@ -281,6 +282,9 @@ export function evaluateTokenGates(
 
   if (token.holders !== null && token.holders < criteria.minHolders) {
     gate3Fails.push(`Holders ${token.holders} < ${criteria.minHolders}`);
+  }
+  if (token.top10Pct !== null && token.top10Pct > maxTop10) {
+    gate3Fails.push(`Top 10 ${token.top10Pct}% > ${maxTop10}%`);
   }
   if (minSm > 0 && smCount !== null && smCount < minSm) {
     gate3Fails.push(`Smart Money ${smCount} < ${minSm}`);
@@ -292,7 +296,7 @@ export function evaluateTokenGates(
   if (gate3Fails.length > 0) {
     holdersPass = false;
     failReasons.push(...gate3Fails);
-  } else if (token.holders === null) {
+  } else if (token.holders === null || token.top10Pct === null) {
     holdersPass = null;
   } else if (
     requireGmgnOnChain &&

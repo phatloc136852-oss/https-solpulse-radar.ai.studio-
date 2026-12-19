@@ -211,11 +211,11 @@ export function TokenInspector({
                 pass={token.gates.agePass}
               />
               <GateRow
-                title="3. Holders & Smart Money / KOL GMGN"
-                target={`≥ ${criteria.minHolders} H · SM ≥ ${criteria.minSmartMoney} · gKOL ≥ ${criteria.minGmgnKol}`}
+                title="3. Holders, Top 10 & Smart Money / KOL GMGN"
+                target={`≥ ${criteria.minHolders} H · Top10 ≤ ${criteria.maxTop10Pct ?? 25}% · SM ≥ ${criteria.minSmartMoney} · gKOL ≥ ${criteria.minGmgnKol}`}
                 actual={
                   token.holders !== null
-                    ? `${token.holders.toLocaleString('en-US')} H · SM ${token.gmgnSmartDegenCount ?? '—'} · gKOL ${token.gmgnRenownedCount ?? '—'}`
+                    ? `${token.holders.toLocaleString('en-US')} H · Top10 ${token.top10Pct !== null ? `${token.top10Pct}%` : '—'} · SM ${token.gmgnSmartDegenCount ?? '—'} · gKOL ${token.gmgnRenownedCount ?? '—'}`
                     : 'Chưa có dữ liệu'
                 }
                 pass={token.gates.holdersPass}

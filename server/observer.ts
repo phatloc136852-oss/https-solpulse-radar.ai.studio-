@@ -211,15 +211,18 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
   // 5. 5-Gate Radar filter integrity
   const matchedTokens = tokens.filter((t) => t.gates.overallStatus === 'matched');
   const gmgnRequired = hasGmgnApiKey();
+  const maxTop10 = Math.max(1, Math.min(100, criteria.maxTop10Pct ?? 25));
   const minSm = Math.max(0, criteria.minSmartMoney ?? 0);
   const minGKol = Math.max(0, criteria.minGmgnKol ?? 0);
   const invalidMatched = matchedTokens.filter((t) => {
     const mc = t.liveMc ?? 0;
     const age = t.liveAgeMinutes ?? 0;
     const holders = t.holders ?? 0;
+    const top10 = t.top10Pct ?? null;
     const sm = t.gmgnSmartDegenCount ?? null;
     const gKol = t.gmgnRenownedCount ?? null;
     const g = t.gates;
+    const top10Invalid = top10 === null || top10 > maxTop10;
     const smInvalid =
       minSm > 0 && ((gmgnRequired && sm === null) || (sm !== null && sm < minSm));
     const gKolInvalid =
@@ -230,6 +233,7 @@ export function buildObserverReport(input: ObserverRuntimeInput): ObserverReport
       age < criteria.ageMinMinutes ||
       age > criteria.ageMaxMinutes ||
       holders < criteria.minHolders ||
+      top10Invalid ||
       smInvalid ||
       gKolInvalid ||
       g.mcPass !== true ||

@@ -307,6 +307,7 @@ async function bootHydrateState(): Promise<void> {
           criteria = { ...DEFAULT_FILTER_CRITERIA, ...rawCloudCriteria };
           let upgradedCriteria = false;
           if (
+            typeof rawCloudCriteria.maxTop10Pct !== 'number' ||
             typeof rawCloudCriteria.minSmartMoney !== 'number' ||
             typeof rawCloudCriteria.minGmgnKol !== 'number'
           ) {
@@ -420,6 +421,10 @@ async function startServer() {
         typeof body.minHolders === 'number' && body.minHolders >= 0
           ? Math.floor(body.minHolders)
           : criteria.minHolders,
+      maxTop10Pct:
+        typeof body.maxTop10Pct === 'number' && Number.isFinite(body.maxTop10Pct)
+          ? Math.min(100, Math.max(1, Number(body.maxTop10Pct.toFixed(1))))
+          : criteria.maxTop10Pct,
       minSmartMoney:
         typeof body.minSmartMoney === 'number' && body.minSmartMoney >= 0
           ? Math.floor(body.minSmartMoney)

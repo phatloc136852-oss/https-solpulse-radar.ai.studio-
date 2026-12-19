@@ -188,7 +188,7 @@ export function buildSystemArchitectureSnapshot(
     {
       gateKey: 'holders',
       label: 'Cổng 3 · Holders & GMGN',
-      ruleText: `≥ ${criteria.minHolders.toLocaleString('en-US')} H · SM ≥ ${criteria.minSmartMoney ?? 0} · gKOL ≥ ${criteria.minGmgnKol ?? 0}`,
+      ruleText: `≥ ${criteria.minHolders.toLocaleString('en-US')} H · Top10 ≤ ${criteria.maxTop10Pct ?? 25}% · SM ≥ ${criteria.minSmartMoney ?? 0} · gKOL ≥ ${criteria.minGmgnKol ?? 0}`,
       passCount: holdersPass,
       failCount: holdersFail,
       pendingCount: holdersPending,

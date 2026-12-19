@@ -138,7 +138,7 @@ export function ObserverView({
       `Nguồn phân tích: ${report.analysisSourceLabel ?? (analysisSource === 'standard' ? 'Standard Benchmark' : 'Sandbox')}`,
       `Trạng thái: ${report.overallHealth.toUpperCase()} | Điểm tuân thủ: ${report.complianceScore}% | Uptime: ${formatDuration(report.uptimeSec)}`,
       `Mẫu kiểm thử: ${report.sampleReadiness.closedTrades}/${report.sampleReadiness.targetMin} lệnh đã đóng`,
-      `Bộ lọc: MC ${formatUsd(criteria.mcMin)}-${formatUsd(criteria.mcMax)} | H >= ${criteria.minHolders} | SM >= ${criteria.minSmartMoney} | gKOL >= ${criteria.minGmgnKol} | X >= ${criteria.minInteractions}`,
+      `Bộ lọc: MC ${formatUsd(criteria.mcMin)}-${formatUsd(criteria.mcMax)} | H >= ${criteria.minHolders} | Top10 <= ${criteria.maxTop10Pct ?? 25}% | SM >= ${criteria.minSmartMoney} | gKOL >= ${criteria.minGmgnKol} | X >= ${criteria.minInteractions}`,
       `TP/SL (${analysisSource}): +${activePaperConfig.takeProfitPct}% / -${activePaperConfig.stopLossPct}% | Trượt giá: ${activePaperConfig.slippageFeePct}%`,
       '',
       '--- KIỂM TOÁN HỆ THỐNG ---',

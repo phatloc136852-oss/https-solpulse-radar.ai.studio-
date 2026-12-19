@@ -426,9 +426,15 @@ export class IngestPipeline {
       }
     }
 
+    const maxTop10 = Math.max(1, Math.min(100, criteria.maxTop10Pct ?? 25));
     const reconciled = this.deps.strategyManager.reconcileActiveSignals(
       this.deps.tokenStore.values(),
-      this.deps.alertsHistory
+      this.deps.alertsHistory,
+      (mint) => {
+        const tok = this.deps.tokenStore.get(mint);
+        if (!tok) return false;
+        return tok.top10Pct !== null && tok.top10Pct <= maxTop10;
+      }
     );
     if (reconciled.sandboxOpened > 0 || reconciled.standardOpened > 0) {
       paperUpdated = true;
@@ -546,12 +552,14 @@ export class IngestPipeline {
       }
     }
 
+    const logCriteria = this.deps.getCriteria();
+    const logMaxTop10 = Math.max(1, Math.min(100, logCriteria.maxTop10Pct ?? 25));
     for (const ev of parsed.chronologicalEvents) {
       const sig = this.deps.rollingIndex.addCase(ev, true);
       if (sig.isMultiCallAlert) {
-        multiCallAlerts += 1;
         const tok = this.deps.tokenStore.get(ev.ca);
-        if (tok) {
+        if (tok && tok.top10Pct !== null && tok.top10Pct <= logMaxTop10) {
+          multiCallAlerts += 1;
           const latestCall = tok.calls[0];
           const tierLabel =
             sig.tier === 'independent_confirmation'
@@ -839,34 +847,50 @@ export class IngestPipeline {
         });
 
         if (sig.isMultiCallAlert) {
-          const alertId = `multicall-${cand.mint}-${sig.effectiveIndependentSources.join(',')}`;
-          const multiAlert: PushAlertEvent = {
-            id: alertId,
-            mint: cand.mint,
-            symbol: tok.symbol,
-            name: tok.name,
-            triggeredAt: nowIso,
-            alertKind: 'multi_call',
-            mc: tok.liveMc ?? 0,
-            ageMinutes: tok.liveAgeMinutes ?? 0,
-            holders: tok.holders ?? 0,
-            caller: sig.effectiveIndependentSources.join(', '),
-            callerFollowers: cand.authorFollowers ?? null,
-            interactions: callPost.totalInteractions ?? 0,
-            signalTier: sig.tier,
-            independentSources: sig.effectiveIndependentSources.length,
-            spreadMinutes: sig.spreadMinutes,
-            tweetUrl: callPost.tweetUrl,
-            debotUrl: tok.debotUrl,
-            dexUrl: tok.dexUrl,
-            reason: `${sig.rawDistinctAccounts.length} tài khoản (${sig.effectiveIndependentSources.length} nguồn độc lập) · Spread ${sig.spreadMinutes}p`,
-          };
-          const opened = await this.emitAlertAndPaperTrade(multiAlert, tok, pair.pairAddress ?? null);
-          if (opened) {
-            this.deps.broadcast({
-              type: 'paper:updated',
-              payload: this.deps.strategyManager.getSandboxSnapshotWithBenchmark(),
-            });
+          const criteria = this.deps.getCriteria();
+          const maxTop10 = Math.max(1, Math.min(100, criteria.maxTop10Pct ?? 25));
+          if (tok.top10Pct === null) {
+            const onChain = await fetchTokenHoldersAndRisk(cand.mint);
+            if (onChain) {
+              if (onChain.holders !== null) {
+                tok.holders = onChain.holders;
+                tok.holdersSource = onChain.holdersSource;
+              }
+              if (onChain.top10Pct !== null) tok.top10Pct = onChain.top10Pct;
+              if (onChain.lpLockedPct !== null) tok.lpLockedPct = onChain.lpLockedPct;
+              if (onChain.rugScore !== null) tok.rugScore = onChain.rugScore;
+            }
+          }
+          if (tok.top10Pct !== null && tok.top10Pct <= maxTop10) {
+            const alertId = `multicall-${cand.mint}-${sig.effectiveIndependentSources.join(',')}`;
+            const multiAlert: PushAlertEvent = {
+              id: alertId,
+              mint: cand.mint,
+              symbol: tok.symbol,
+              name: tok.name,
+              triggeredAt: nowIso,
+              alertKind: 'multi_call',
+              mc: tok.liveMc ?? 0,
+              ageMinutes: tok.liveAgeMinutes ?? 0,
+              holders: tok.holders ?? 0,
+              caller: sig.effectiveIndependentSources.join(', '),
+              callerFollowers: cand.authorFollowers ?? null,
+              interactions: callPost.totalInteractions ?? 0,
+              signalTier: sig.tier,
+              independentSources: sig.effectiveIndependentSources.length,
+              spreadMinutes: sig.spreadMinutes,
+              tweetUrl: callPost.tweetUrl,
+              debotUrl: tok.debotUrl,
+              dexUrl: tok.dexUrl,
+              reason: `${sig.rawDistinctAccounts.length} tài khoản (${sig.effectiveIndependentSources.length} nguồn độc lập) · Spread ${sig.spreadMinutes}p`,
+            };
+            const opened = await this.emitAlertAndPaperTrade(multiAlert, tok, pair.pairAddress ?? null);
+            if (opened) {
+              this.deps.broadcast({
+                type: 'paper:updated',
+                payload: this.deps.strategyManager.getSandboxSnapshotWithBenchmark(),
+              });
+            }
           }
         }
       }
@@ -1356,6 +1380,7 @@ export class IngestPipeline {
           }
           const needsHydration =
             t.holders === null ||
+            t.top10Pct === null ||
             t.gmgnSmartDegenCount == null ||
             t.gmgnRenownedCount == null ||
             t.calls.some((c) => /^\d+$/.test(c.tweetId) && !c.engagementLoaded);

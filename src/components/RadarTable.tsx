@@ -169,7 +169,7 @@ export function RadarTable({
             {counts.matched}
           </p>
           <p className="mt-0.5 text-xs text-slate-500">
-            MC ${(criteria.mcMin / 1000).toFixed(0)}K–${(criteria.mcMax / 1000).toFixed(0)}K · H ≥ {criteria.minHolders} · SM ≥ {criteria.minSmartMoney} · gKOL ≥ {criteria.minGmgnKol}
+            MC ${(criteria.mcMin / 1000).toFixed(0)}K–${(criteria.mcMax / 1000).toFixed(0)}K · H ≥ {criteria.minHolders} · Top10 ≤ {criteria.maxTop10Pct ?? 25}% · SM ≥ {criteria.minSmartMoney} · gKOL ≥ {criteria.minGmgnKol}
           </p>
         </div>
 
@@ -466,6 +466,17 @@ export function RadarTable({
                             >
                               {token.holders.toLocaleString('en-US')}
                             </span>
+                            {token.top10Pct !== null && (
+                              <div
+                                className={`text-[11px] whitespace-nowrap ${
+                                  token.top10Pct > (criteria.maxTop10Pct ?? 25)
+                                    ? 'text-rose-400/90'
+                                    : 'text-slate-400'
+                                }`}
+                              >
+                                Top10 {token.top10Pct}%
+                              </div>
+                            )}
                             {((token.gmgnRenownedCount ?? 0) > 0 ||
                               (token.gmgnSmartDegenCount ?? 0) > 0) && (
                               <div className="text-[11px] text-amber-400/90 whitespace-nowrap">
