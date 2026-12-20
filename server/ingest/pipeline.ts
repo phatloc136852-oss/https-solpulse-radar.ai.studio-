@@ -1126,6 +1126,7 @@ export class IngestPipeline {
           error: string | null;
           needsKey?: boolean;
           skipped?: boolean;
+          skipReason?: 'cooldown' | 'budget' | 'no_targets';
         } = { candidates: [], error: null };
 
         if (src.kind === 'gmgn_smart_rank') {
@@ -1185,6 +1186,14 @@ export class IngestPipeline {
           } else {
             src.status = 'active';
             src.lastError = null;
+          }
+        } else if (result.skipped && src.kind === 'apify_x_sniper') {
+          src.target = getApifyTelemetryTarget();
+          if (result.skipReason === 'no_targets') {
+            src.status = 'active';
+            src.lastError = null;
+            src.consecutiveErrors = 0;
+            src.circuitOpenUntil = null;
           }
         } else if (result.skipped && src.kind === 'reddit_feed' && redditReady) {
           src.target = getRedditTelemetryTarget();

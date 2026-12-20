@@ -1420,6 +1420,18 @@ function pickMonidSearchPlan(
   return { query: target.mint, sniperTarget: target };
 }
 
+interface ApifyRunRecord {
+  id?: string;
+  status?: string;
+  statusMessage?: string;
+  defaultDatasetId?: string;
+}
+
+const APIFY_WAIT_FOR_FINISH_INIT_SECS = 25;
+const APIFY_WAIT_FOR_FINISH_POLL_SECS = 20;
+const APIFY_RUN_TIMEOUT_SECS = 75;
+const APIFY_POLL_DEADLINE_MS = 100_000;
+
 export async function runApifySniperSource(
   sourceId: string,
   force = false,
@@ -1429,6 +1441,7 @@ export async function runApifySniperSource(
   error: string | null;
   needsKey?: boolean;
   skipped?: boolean;
+  skipReason?: 'cooldown' | 'budget' | 'no_targets';
 }> {
   const apifyToken = process.env.APIFY_API_TOKEN?.trim();
   if (!apifyToken) {
@@ -1454,13 +1467,13 @@ export async function runApifySniperSource(
 
   const elapsedMs = nowMs - apifyBudgetState.lastRunMs;
   if (!force && apifyBudgetState.lastRunMs > 0 && elapsedMs < APIFY_MIN_INTERVAL_MS) {
-    return { candidates: [], error: null, skipped: true };
+    return { candidates: [], error: null, skipped: true, skipReason: 'cooldown' };
   }
   if (force && apifyBudgetState.lastRunMs > 0 && elapsedMs < APIFY_MANUAL_GUARD_MS) {
-    return { candidates: [], error: null, skipped: true };
+    return { candidates: [], error: null, skipped: true, skipReason: 'cooldown' };
   }
   if (!force && apifyBudgetState.tweetsUsed >= APIFY_DAILY_TWEET_BUDGET) {
-    return { candidates: [], error: null, skipped: true };
+    return { candidates: [], error: null, skipped: true, skipReason: 'budget' };
   }
 
   const eligibleSniper = sniperTargets.filter((t) => {
@@ -1472,7 +1485,7 @@ export async function runApifySniperSource(
   const sniperBatch =
     eligibleSniper.length > 0 ? eligibleSniper.slice(0, 2) : force ? sniperTargets.slice(0, 2) : [];
   if (sniperBatch.length === 0) {
-    return { candidates: [], error: null, skipped: true };
+    return { candidates: [], error: null, skipped: true, skipReason: 'no_targets' };
   }
 
   const sniperTerms: string[] = [];
@@ -1481,18 +1494,18 @@ export async function runApifySniperSource(
     const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
     const primaryHandle = target.handles.find((h) => /^[A-Za-z0-9_]{1,30}$/.test(h));
     if (primaryHandle && cleanSym.length >= 2) {
-      sniperTerms.push(`(from:${primaryHandle} (${cleanSym} OR solana OR pump))`);
+      sniperTerms.push(`from:${primaryHandle} (${cleanSym} OR solana OR pump)`);
     } else if (
       cleanSym.length >= 4 &&
       !/^(meme|coin|pump|token|pepe|solana|crypto|doge|trump)$/i.test(cleanSym)
     ) {
-      sniperTerms.push(`($${cleanSym} (solana OR pump.fun OR dexscreener))`);
+      sniperTerms.push(`$${cleanSym} (solana OR pump.fun OR dexscreener)`);
     }
     // Tentatively mark short fail cooldown (90m); promoted to 24h below if tweets are found
     apifyBudgetState.snipedMints[target.mint] = nowMs + APIFY_SNIPER_FAIL_COOLDOWN_MS;
   }
 
-  const joined = sniperTerms.join(' OR ');
+  const joined = sniperTerms.map((term) => (term.includes(' ') ? `(${term})` : term)).join(' OR ');
   const chosenQuery =
     joined.length <= 420
       ? `(${joined}) -filter:retweets`
@@ -1507,7 +1520,6 @@ export async function runApifySniperSource(
     !configuredActorId || configuredActorId.startsWith('kaitoeasyapi~')
       ? 'xquik~x-tweet-scraper'
       : configuredActorId;
-  const url = `https://api.apify.com/v2/actors/${encodeURIComponent(actorId)}/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}`;
 
   const requestBody = actorId.includes('apidojo')
     ? {
@@ -1517,9 +1529,13 @@ export async function runApifySniperSource(
       }
     : actorId.startsWith('xquik~')
       ? {
-          searchTerms: [chosenQuery],
+          mode: 'search',
+          searchTerms: sniperTerms.slice(0, 4),
           queryType: 'Latest',
           maxItems: APIFY_MAX_ITEMS,
+          tweetTypes: { excludeRetweets: true },
+          time: { withinTime: '3d' },
+          inputStatus: false,
           outputVariant: 'rich',
           fieldStyle: 'camelCase',
           outputPreset: 'nested',
@@ -1530,8 +1546,9 @@ export async function runApifySniperSource(
           maxItems: APIFY_MAX_ITEMS,
         };
 
-  const res = await fetchWithTimeout(
-    url,
+  const startUrl = `https://api.apify.com/v2/acts/${encodeURIComponent(actorId)}/runs?token=${encodeURIComponent(apifyToken)}&waitForFinish=${APIFY_WAIT_FOR_FINISH_INIT_SECS}&timeout=${APIFY_RUN_TIMEOUT_SECS}`;
+  const startRes = await fetchWithTimeout(
+    startUrl,
     {
       method: 'POST',
       headers: {
@@ -1540,160 +1557,262 @@ export async function runApifySniperSource(
       },
       body: JSON.stringify(requestBody),
     },
-    APIFY_TIMEOUT_MS
+    (APIFY_WAIT_FOR_FINISH_INIT_SECS + 15) * 1000
   );
 
-  if (res && res.ok) {
-    let items: ApifyTweetItem[] = [];
-    try {
-      const parsed = (await res.json()) as unknown;
-      if (Array.isArray(parsed)) {
-        items = parsed as ApifyTweetItem[];
-      }
-    } catch {
-      items = [];
-    }
-
-    let demoFlag = false;
-    let itemErrorMsg: string | null = null;
-    let validTweetCount = 0;
-    const candidates: HuntedSignalCandidate[] = [];
-    const seenKeys = new Set<string>();
-    const matchedMints = new Set<string>();
-
-    for (const tw of items) {
-      if (tw.demo) demoFlag = true;
-      if (!itemErrorMsg && (tw.error || tw.message)) {
-        itemErrorMsg =
-          typeof tw.error === 'string'
-            ? tw.error
-            : tw.error?.message || tw.message || null;
-      }
-
-      const text = tw.text || tw.fullText || '';
-      const rawUrl = tw.url || tw.twitterUrl || '';
-      const parsedFromUrl = rawUrl ? extractXHandleOrStatus(rawUrl) : null;
-      const handle =
-        tw.author?.userName ||
-        tw.author?.username ||
-        tw.username ||
-        tw.userName ||
-        parsedFromUrl?.handle;
-      const tweetId = tw.id || tw.id_str || parsedFromUrl?.tweetId;
-      if (!handle || !tweetId || RESERVED_X_HANDLES.has(handle.toLowerCase())) continue;
-
-      validTweetCount += 1;
-
-      const entityUrls = [
-        ...(tw.entities?.urls ?? []),
-        ...(tw.extendedEntities?.urls ?? []),
-        ...(tw.quoted_tweet?.entities?.urls ?? []),
-        ...(tw.quotedTweet?.entities?.urls ?? []),
-      ]
-        .flatMap((u) => [u.expanded_url, u.url, u.display_url])
-        .filter((v): v is string => Boolean(v));
-
-      const combinedText = [
-        text,
-        rawUrl,
-        tw.quoted_tweet?.text ?? tw.quotedTweet?.text ?? '',
-        ...entityUrls,
-      ]
-        .filter(Boolean)
-        .join(' ');
-
-      const tweetCreatedMs =
-        tw.createdAt && Number.isFinite(Date.parse(tw.createdAt))
-          ? Date.parse(tw.createdAt)
-          : nowMs;
-      const isRecentTweet = nowMs - tweetCreatedMs <= 48 * 60 * 60_000;
-
-      const mintSet = new Set(await extractSolanaMintsWithLinkResolution([combinedText]));
-      for (const m of matchTweetToSniperTargets(combinedText, handle, sniperBatch, isRecentTweet)) {
-        mintSet.add(m);
-      }
-
-      for (const mint of mintSet) {
-        matchedMints.add(mint);
-        const key = `${mint}:${handle.toLowerCase()}:${tweetId}`;
-        if (seenKeys.has(key)) continue;
-        seenKeys.add(key);
-
-        const followersVal =
-          typeof tw.author?.followers === 'number'
-            ? tw.author.followers
-            : typeof tw.author?.followersCount === 'number'
-              ? tw.author.followersCount
-              : null;
-        const followingVal =
-          typeof tw.author?.following === 'number'
-            ? tw.author.following
-            : typeof tw.author?.followingCount === 'number'
-              ? tw.author.followingCount
-              : null;
-
-        candidates.push({
-          mint,
-          handle,
-          tweetId,
-          tweetUrl: `https://x.com/${handle}/status/${tweetId}`,
-          calledAt: new Date(tweetCreatedMs).toISOString(),
-          text,
-          discoveredVia: 'x_search_api',
-          sourceId,
-          likes: typeof tw.likeCount === 'number' ? tw.likeCount : 0,
-          retweets: typeof tw.retweetCount === 'number' ? tw.retweetCount : 0,
-          replies: typeof tw.replyCount === 'number' ? tw.replyCount : 0,
-          views: typeof tw.viewCount === 'number' ? tw.viewCount : null,
-          authorFollowers: followersVal,
-          authorFollowing: followingVal,
-          authorName: tw.author?.name ?? null,
-          authorAvatar: tw.author?.profilePicture ?? tw.author?.avatar ?? null,
-          authorVerified: Boolean(
-            tw.author?.isBlueVerified ?? tw.author?.isVerified ?? tw.author?.verified
-          ),
-          authorBio: tw.author?.biography ?? tw.author?.description ?? null,
-          authorJoined: tw.author?.joined ?? tw.author?.createdAt ?? null,
-        });
-      }
-    }
-
-    // Mints that got a real /status/ hit hand off to free FxTwitter for 24h; dry ones retry in 90m
-    for (const mint of matchedMints) {
-      apifyBudgetState.snipedMints[mint] = nowMs + APIFY_SNIPER_HIT_COOLDOWN_MS;
-    }
-    if (validTweetCount > 0) {
-      apifyBudgetState.tweetsUsed += validTweetCount;
-    }
-    saveApifyBudgetState(apifyBudgetState);
-
-    if (validTweetCount === 0 && (demoFlag || itemErrorMsg)) {
-      const reason = demoFlag
-        ? `Apify actor (${actorId}) chỉ chạy Demo hoặc hết credit Free.`
-        : `Apify actor báo lỗi: ${String(itemErrorMsg).slice(0, 180)}`;
-      console.warn(`[Hunter] Apify warning: ${reason}`);
-      return { candidates: [], error: reason };
-    }
-
-    return { candidates, error: null };
+  if (!startRes) {
+    console.warn(`[Hunter] Apify start request timeout on actor ${actorId}`);
+    return {
+      candidates: [],
+      error: `Apify Free Sniper lỗi HTTP timeout khi khởi chạy actor ${actorId}.`,
+    };
   }
 
-  let apifyErrDetail = '';
-  if (res) {
+  if (!startRes.ok) {
+    let apifyErrDetail = '';
     try {
-      const errBody = (await res.json()) as { error?: { message?: string } };
+      const errBody = (await startRes.json()) as { error?: { message?: string } };
       if (errBody?.error?.message) {
         apifyErrDetail = ` (${errBody.error.message.slice(0, 160)})`;
       }
     } catch {
       // ignore JSON parse failure
     }
+    console.warn(`[Hunter] Apify HTTP ${startRes.status} on actor ${actorId}${apifyErrDetail}`);
+    return {
+      candidates: [],
+      error: `Apify Free Sniper lỗi HTTP ${startRes.status}${apifyErrDetail}.`,
+    };
   }
-  console.warn(`[Hunter] Apify HTTP ${res?.status ?? 'timeout'} on actor ${actorId}${apifyErrDetail}`);
-  return {
-    candidates: [],
-    error: `Apify Free Sniper lỗi HTTP ${res?.status ?? 'timeout'}${apifyErrDetail}.`,
-  };
+
+  let runData: ApifyRunRecord | null = null;
+  try {
+    const startJson = (await startRes.json()) as { data?: ApifyRunRecord };
+    runData = startJson?.data ?? null;
+  } catch {
+    runData = null;
+  }
+
+  const runId = runData?.id;
+  if (!runId) {
+    return {
+      candidates: [],
+      error: `Apify Free Sniper không trả về run ID cho actor ${actorId}.`,
+    };
+  }
+
+  const pollDeadlineMs = Date.now() + APIFY_POLL_DEADLINE_MS;
+  while (
+    (runData?.status === 'READY' || runData?.status === 'RUNNING') &&
+    Date.now() < pollDeadlineMs
+  ) {
+    const pollUrl = `https://api.apify.com/v2/actor-runs/${encodeURIComponent(runId)}?token=${encodeURIComponent(apifyToken)}&waitForFinish=${APIFY_WAIT_FOR_FINISH_POLL_SECS}`;
+    const pollRes = await fetchWithTimeout(
+      pollUrl,
+      { headers: { Accept: 'application/json' } },
+      (APIFY_WAIT_FOR_FINISH_POLL_SECS + 15) * 1000
+    );
+    if (pollRes && pollRes.ok) {
+      try {
+        const pollJson = (await pollRes.json()) as { data?: ApifyRunRecord };
+        if (pollJson?.data) {
+          runData = pollJson.data;
+          continue;
+        }
+      } catch {
+        // retry on next tick
+      }
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+
+  const finalStatus = runData?.status || 'UNKNOWN';
+  if (finalStatus === 'READY' || finalStatus === 'RUNNING') {
+    void fetchWithTimeout(
+      `https://api.apify.com/v2/actor-runs/${encodeURIComponent(runId)}/abort?token=${encodeURIComponent(apifyToken)}`,
+      { method: 'POST' },
+      5000
+    );
+    console.warn(`[Hunter] Apify run ${runId} stalled in ${finalStatus} beyond deadline`);
+    return {
+      candidates: [],
+      error: `Apify Free Sniper lỗi HTTP timeout (run ID: ${runId}, status: ${finalStatus}).`,
+    };
+  }
+
+  const canReadDataset =
+    Boolean(runData?.defaultDatasetId) &&
+    (finalStatus === 'SUCCEEDED' || finalStatus === 'TIMED-OUT');
+
+  if (!canReadDataset) {
+    const detail = runData?.statusMessage ? ` · ${runData.statusMessage.slice(0, 120)}` : '';
+    console.warn(`[Hunter] Apify run ${runId} failed with status ${finalStatus}${detail}`);
+    return {
+      candidates: [],
+      error: `Apify Free Sniper lỗi Actor (run ID: ${runId}, status: ${finalStatus}${detail}).`,
+    };
+  }
+
+  const datasetUrl = `https://api.apify.com/v2/datasets/${encodeURIComponent(runData!.defaultDatasetId!)}/items?token=${encodeURIComponent(apifyToken)}&clean=true&limit=${APIFY_MAX_ITEMS}`;
+  const datasetRes = await fetchWithTimeout(
+    datasetUrl,
+    { headers: { Accept: 'application/json' } },
+    APIFY_TIMEOUT_MS
+  );
+
+  if (!datasetRes || !datasetRes.ok) {
+    console.warn(
+      `[Hunter] Apify dataset fetch HTTP ${datasetRes?.status ?? 'timeout'} (run ID: ${runId})`
+    );
+    return {
+      candidates: [],
+      error: `Apify Free Sniper lỗi đọc dataset HTTP ${datasetRes?.status ?? 'timeout'} (run ID: ${runId}).`,
+    };
+  }
+
+  let items: ApifyTweetItem[] = [];
+  try {
+    const parsed = (await datasetRes.json()) as unknown;
+    if (Array.isArray(parsed)) {
+      items = parsed as ApifyTweetItem[];
+    }
+  } catch {
+    items = [];
+  }
+
+  let demoFlag = false;
+  let itemErrorMsg: string | null = null;
+  let validTweetCount = 0;
+  const candidates: HuntedSignalCandidate[] = [];
+  const seenKeys = new Set<string>();
+  const matchedMints = new Set<string>();
+
+  for (const tw of items) {
+    const rowType = (tw as { resultType?: string; result_type?: string }).resultType ??
+      (tw as { result_type?: string }).result_type;
+    if (rowType === 'diagnostics' || rowType === 'inputStatus') continue;
+
+    if (tw.demo) demoFlag = true;
+    if (!itemErrorMsg && (tw.error || tw.message)) {
+      itemErrorMsg =
+        typeof tw.error === 'string'
+          ? tw.error
+          : tw.error?.message || tw.message || null;
+    }
+
+    const text = tw.text || tw.fullText || '';
+    const rawUrl = tw.url || tw.twitterUrl || '';
+    const parsedFromUrl = rawUrl ? extractXHandleOrStatus(rawUrl) : null;
+    const handle =
+      tw.author?.userName ||
+      tw.author?.username ||
+      tw.username ||
+      tw.userName ||
+      parsedFromUrl?.handle;
+    const tweetId = tw.id || tw.id_str || parsedFromUrl?.tweetId;
+    if (!handle || !tweetId || RESERVED_X_HANDLES.has(handle.toLowerCase())) continue;
+
+    validTweetCount += 1;
+
+    const entityUrls = [
+      ...(tw.entities?.urls ?? []),
+      ...(tw.extendedEntities?.urls ?? []),
+      ...(tw.quoted_tweet?.entities?.urls ?? []),
+      ...(tw.quotedTweet?.entities?.urls ?? []),
+    ]
+      .flatMap((u) => [u.expanded_url, u.url, u.display_url])
+      .filter((v): v is string => Boolean(v));
+
+    const combinedText = [
+      text,
+      rawUrl,
+      tw.quoted_tweet?.text ?? tw.quotedTweet?.text ?? '',
+      ...entityUrls,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const tweetCreatedMs =
+      tw.createdAt && Number.isFinite(Date.parse(tw.createdAt))
+        ? Date.parse(tw.createdAt)
+        : nowMs;
+    const isRecentTweet = nowMs - tweetCreatedMs <= 48 * 60 * 60_000;
+
+    const mintSet = new Set(await extractSolanaMintsWithLinkResolution([combinedText]));
+    for (const m of matchTweetToSniperTargets(combinedText, handle, sniperBatch, isRecentTweet)) {
+      mintSet.add(m);
+    }
+
+    for (const mint of mintSet) {
+      matchedMints.add(mint);
+      const key = `${mint}:${handle.toLowerCase()}:${tweetId}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
+      const followersVal =
+        typeof tw.author?.followers === 'number'
+          ? tw.author.followers
+          : typeof tw.author?.followersCount === 'number'
+            ? tw.author.followersCount
+            : null;
+      const followingVal =
+        typeof tw.author?.following === 'number'
+          ? tw.author.following
+          : typeof tw.author?.followingCount === 'number'
+            ? tw.author.followingCount
+            : null;
+
+      candidates.push({
+        mint,
+        handle,
+        tweetId,
+        tweetUrl: `https://x.com/${handle}/status/${tweetId}`,
+        calledAt: new Date(tweetCreatedMs).toISOString(),
+        text,
+        discoveredVia: 'x_search_api',
+        sourceId,
+        likes: typeof tw.likeCount === 'number' ? tw.likeCount : 0,
+        retweets: typeof tw.retweetCount === 'number' ? tw.retweetCount : 0,
+        replies: typeof tw.replyCount === 'number' ? tw.replyCount : 0,
+        views: typeof tw.viewCount === 'number' ? tw.viewCount : null,
+        authorFollowers: followersVal,
+        authorFollowing: followingVal,
+        authorName: tw.author?.name ?? null,
+        authorAvatar: tw.author?.profilePicture ?? tw.author?.avatar ?? null,
+        authorVerified: Boolean(
+          tw.author?.isBlueVerified ?? tw.author?.isVerified ?? tw.author?.verified
+        ),
+        authorBio: tw.author?.biography ?? tw.author?.description ?? null,
+        authorJoined: tw.author?.joined ?? tw.author?.createdAt ?? null,
+      });
+    }
+  }
+
+  // Mints that got a real /status/ hit hand off to free FxTwitter for 24h; dry ones retry in 90m
+  for (const mint of matchedMints) {
+    apifyBudgetState.snipedMints[mint] = nowMs + APIFY_SNIPER_HIT_COOLDOWN_MS;
+  }
+  if (validTweetCount > 0) {
+    apifyBudgetState.tweetsUsed += validTweetCount;
+  }
+  saveApifyBudgetState(apifyBudgetState);
+
+  if (finalStatus === 'TIMED-OUT' && validTweetCount === 0) {
+    return {
+      candidates: [],
+      error: `Apify Free Sniper hết giờ trước khi có kết quả (run ID: ${runId}).`,
+    };
+  }
+
+  if (validTweetCount === 0 && (demoFlag || itemErrorMsg)) {
+    const reason = demoFlag
+      ? `Apify actor (${actorId}) chỉ chạy Demo hoặc hết credit Free.`
+      : `Apify actor báo lỗi: ${String(itemErrorMsg).slice(0, 180)}`;
+    console.warn(`[Hunter] Apify warning: ${reason}`);
+    return { candidates: [], error: reason };
+  }
+
+  return { candidates, error: null };
 }
 
 export async function runXSearchApiSource(
