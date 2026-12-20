@@ -30,7 +30,7 @@ const MONID_SNIPER_COOLDOWN_MS = 12 * 60_000;
 const monidSnipedAtMs = new Map<string, number>();
 
 const REQUEST_TIMEOUT_MS = 8000;
-const APIFY_TIMEOUT_MS = 45000;
+const APIFY_TIMEOUT_MS = 60000;
 const APIFY_MIN_INTERVAL_MS = Math.max(
   10 * 60_000,
   (Number(process.env.APIFY_INTERVAL_MINUTES) || 18) * 60_000
@@ -1185,15 +1185,25 @@ interface ApifyTweetItem {
       urls?: ApifyUrlEntity[];
     };
   };
+  quotedTweet?: {
+    text?: string;
+    entities?: {
+      urls?: ApifyUrlEntity[];
+    };
+  };
   author?: {
     userName?: string;
     username?: string;
     name?: string;
     profilePicture?: string;
+    avatar?: string;
     followers?: number;
+    followersCount?: number;
     following?: number;
+    followingCount?: number;
     isBlueVerified?: boolean;
     isVerified?: boolean;
+    verified?: boolean;
     description?: string;
     biography?: string;
     createdAt?: string;
@@ -1492,10 +1502,11 @@ export async function runApifySniperSource(
   apifyBudgetState.queryCursor = (apifyBudgetState.queryCursor + 1) % 1000;
   saveApifyBudgetState(apifyBudgetState);
 
-  const rawActorId =
-    process.env.APIFY_TWITTER_ACTOR_ID?.trim() ||
-    'kaitoeasyapi~twitter-x-data-tweet-scraper-pay-per-result-cheapest';
-  const actorId = rawActorId.replace(/\//g, '~');
+  const configuredActorId = process.env.APIFY_TWITTER_ACTOR_ID?.trim().replace(/\//g, '~');
+  const actorId =
+    !configuredActorId || configuredActorId.startsWith('kaitoeasyapi~')
+      ? 'xquik~x-tweet-scraper'
+      : configuredActorId;
   const url = `https://api.apify.com/v2/actors/${encodeURIComponent(actorId)}/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}`;
 
   const requestBody = actorId.includes('apidojo')
@@ -1504,11 +1515,20 @@ export async function runApifySniperSource(
         sort: 'Latest',
         maxItems: APIFY_MAX_ITEMS,
       }
-    : {
-        searchTerms: [chosenQuery],
-        queryType: 'Latest',
-        maxItems: APIFY_MAX_ITEMS,
-      };
+    : actorId.startsWith('xquik~')
+      ? {
+          searchTerms: [chosenQuery],
+          queryType: 'Latest',
+          maxItems: APIFY_MAX_ITEMS,
+          outputVariant: 'rich',
+          fieldStyle: 'camelCase',
+          outputPreset: 'nested',
+        }
+      : {
+          searchTerms: [chosenQuery],
+          queryType: 'Latest',
+          maxItems: APIFY_MAX_ITEMS,
+        };
 
   const res = await fetchWithTimeout(
     url,
@@ -1568,6 +1588,7 @@ export async function runApifySniperSource(
         ...(tw.entities?.urls ?? []),
         ...(tw.extendedEntities?.urls ?? []),
         ...(tw.quoted_tweet?.entities?.urls ?? []),
+        ...(tw.quotedTweet?.entities?.urls ?? []),
       ]
         .flatMap((u) => [u.expanded_url, u.url, u.display_url])
         .filter((v): v is string => Boolean(v));
@@ -1575,7 +1596,7 @@ export async function runApifySniperSource(
       const combinedText = [
         text,
         rawUrl,
-        tw.quoted_tweet?.text ?? '',
+        tw.quoted_tweet?.text ?? tw.quotedTweet?.text ?? '',
         ...entityUrls,
       ]
         .filter(Boolean)
@@ -1598,6 +1619,19 @@ export async function runApifySniperSource(
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);
 
+        const followersVal =
+          typeof tw.author?.followers === 'number'
+            ? tw.author.followers
+            : typeof tw.author?.followersCount === 'number'
+              ? tw.author.followersCount
+              : null;
+        const followingVal =
+          typeof tw.author?.following === 'number'
+            ? tw.author.following
+            : typeof tw.author?.followingCount === 'number'
+              ? tw.author.followingCount
+              : null;
+
         candidates.push({
           mint,
           handle,
@@ -1611,13 +1645,13 @@ export async function runApifySniperSource(
           retweets: typeof tw.retweetCount === 'number' ? tw.retweetCount : 0,
           replies: typeof tw.replyCount === 'number' ? tw.replyCount : 0,
           views: typeof tw.viewCount === 'number' ? tw.viewCount : null,
-          authorFollowers:
-            typeof tw.author?.followers === 'number' ? tw.author.followers : null,
-          authorFollowing:
-            typeof tw.author?.following === 'number' ? tw.author.following : null,
+          authorFollowers: followersVal,
+          authorFollowing: followingVal,
           authorName: tw.author?.name ?? null,
-          authorAvatar: tw.author?.profilePicture ?? null,
-          authorVerified: Boolean(tw.author?.isBlueVerified ?? tw.author?.isVerified),
+          authorAvatar: tw.author?.profilePicture ?? tw.author?.avatar ?? null,
+          authorVerified: Boolean(
+            tw.author?.isBlueVerified ?? tw.author?.isVerified ?? tw.author?.verified
+          ),
           authorBio: tw.author?.biography ?? tw.author?.description ?? null,
           authorJoined: tw.author?.joined ?? tw.author?.createdAt ?? null,
         });
