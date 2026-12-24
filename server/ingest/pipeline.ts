@@ -129,11 +129,11 @@ function isMetadataProjectOrNewsProfile(
   if (NON_KOL_PROJECT_NEWS_HANDLES.has(lower)) return true;
   if (cand.tweetId) return false;
   if (
-    cand.discoveredVia !== 'dex_x_feed' &&
-    cand.discoveredVia !== 'gecko_solana_feed' &&
-    cand.discoveredVia !== 'gmgn_smart_rank'
+    cand.discoveredVia === 'dex_x_feed' ||
+    cand.discoveredVia === 'gecko_solana_feed' ||
+    cand.discoveredVia === 'gmgn_smart_rank'
   ) {
-    return false;
+    return true;
   }
   const cleanSym = tokenSymbol.replace(/[^a-z0-9]/gi, '').toLowerCase();
   const cleanHandle = lower.replace(/[^a-z0-9]/g, '');
