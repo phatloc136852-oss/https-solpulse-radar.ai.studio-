@@ -292,12 +292,90 @@ export async function fetchTokenWebsiteLore(
   return null;
 }
 
+interface RugCheckKnownAccount {
+  name?: string;
+  type?: string;
+}
+
+interface RugCheckTopHolder {
+  address?: string;
+  owner?: string;
+  pct?: number;
+  insider?: boolean;
+}
+
+interface RugCheckMarket {
+  pubkey?: string;
+  marketType?: string;
+  liquidityA?: string;
+  liquidityB?: string;
+  lp?: { lpLockedPct?: number };
+}
+
 interface RugCheckReport {
   totalHolders?: number;
   score?: number;
   lpLockedPct?: number;
-  topHolders?: Array<{ pct?: number }>;
-  markets?: Array<{ lp?: { lpLockedPct?: number } }>;
+  topHolders?: RugCheckTopHolder[];
+  knownAccounts?: Record<string, RugCheckKnownAccount>;
+  markets?: RugCheckMarket[];
+}
+
+const KNOWN_POOL_OR_BURN_ADDRESSES = new Set<string>([
+  '11111111111111111111111111111111',
+  '1nc1nerator11111111111111111111111111111111',
+  '5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1', // Raydium Authority V4
+  'GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL', // Raydium Vault Authority #2
+  '2wT8Yq49kHgDzXuPxZSaeLaH1qbmGXtEyPy64bL7aD3c', // Lifinity / AMM authority
+]);
+
+const EXCLUDED_KNOWN_ACCOUNT_TYPES = new Set<string>([
+  'AMM',
+  'LP',
+  'POOL',
+  'LIQUIDITY_POOL',
+  'BONDING_CURVE',
+  'BURN',
+]);
+
+function isExcludedKnownAccount(meta: RugCheckKnownAccount | undefined): boolean {
+  if (!meta) return false;
+  const typeUpper = typeof meta.type === 'string' ? meta.type.trim().toUpperCase() : '';
+  if (typeUpper) {
+    if (EXCLUDED_KNOWN_ACCOUNT_TYPES.has(typeUpper)) return true;
+    if (typeUpper === 'CREATOR' || typeUpper === 'INSIDER' || typeUpper === 'LOCKER') {
+      return false;
+    }
+  }
+  const name = typeof meta.name === 'string' ? meta.name.trim() : '';
+  if (!name) return false;
+  return (
+    /\b(amm|liquidity\s*pool|dlmm|clmm|cpmm|whirlpool|bonding\s*curve|burn)\b/i.test(name) ||
+    /^(pump\s*fun|raydium|meteora|orca)(\s+amm|\s+pool)?$/i.test(name)
+  );
+}
+
+function buildExcludedTopHolderAddresses(rug: RugCheckReport | null | undefined): Set<string> {
+  const excluded = new Set<string>(KNOWN_POOL_OR_BURN_ADDRESSES);
+  if (!rug) return excluded;
+
+  if (Array.isArray(rug.markets)) {
+    for (const m of rug.markets) {
+      if (typeof m?.pubkey === 'string' && m.pubkey) excluded.add(m.pubkey);
+      if (typeof m?.liquidityA === 'string' && m.liquidityA) excluded.add(m.liquidityA);
+      if (typeof m?.liquidityB === 'string' && m.liquidityB) excluded.add(m.liquidityB);
+    }
+  }
+
+  if (rug.knownAccounts && typeof rug.knownAccounts === 'object') {
+    for (const [addr, meta] of Object.entries(rug.knownAccounts)) {
+      if (addr && isExcludedKnownAccount(meta)) {
+        excluded.add(addr);
+      }
+    }
+  }
+
+  return excluded;
 }
 
 interface GeckoTokenInfo {
@@ -338,7 +416,13 @@ export async function fetchTokenHoldersAndRisk(mint: string): Promise<TokenHolde
   }
 
   if (Array.isArray(rug?.topHolders) && rug.topHolders.length > 0) {
-    const sum10 = rug.topHolders
+    const excludedAddresses = buildExcludedTopHolderAddresses(rug);
+    const nonPoolHolders = rug.topHolders.filter((h) => {
+      if (h.address && excludedAddresses.has(h.address)) return false;
+      if (h.owner && excludedAddresses.has(h.owner)) return false;
+      return true;
+    });
+    const sum10 = nonPoolHolders
       .slice(0, 10)
       .reduce((acc, h) => acc + (typeof h.pct === 'number' ? h.pct : 0), 0);
     if (sum10 > 0) top10Pct = Number(sum10.toFixed(2));
