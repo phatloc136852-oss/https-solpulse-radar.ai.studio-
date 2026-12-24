@@ -979,6 +979,21 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
   await ensureDefaultSeeds();
   await dedupeDeployOverlapTradesInDb();
 
+  // Purge garbage / unverified / zero-follower / placeholder KOL rows BEFORE loading into memory
+  try {
+    await Promise.all([
+      sb.from('kols').delete().is('manual_override', null).is('followers_count', null),
+      sb.from('kols').delete().is('manual_override', null).lte('followers_count', 0),
+      sb
+        .from('kols')
+        .delete()
+        .is('manual_override', null)
+        .or('handle.like.rd\\_%,handle.in.(fomotrending,fomotrader,larpcheckfeed,webradar)'),
+    ]);
+  } catch {
+    // Non-fatal cleanup
+  }
+
   const [
     criteriaRes,
     monidBudgetRes,
@@ -1021,32 +1036,13 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
       .from('kols')
       .select('payload')
       .order('followers_count', { ascending: false, nullsFirst: false })
-      .limit(300),
+      .limit(2500),
     sb
       .from('hunter_sources')
       .select('*')
       .eq('built_in', false)
       .order('created_at', { ascending: true }),
   ]);
-
-  // Clean up placeholder / non-X handles & demote unverified human_kol rows without followers in DB
-  void (async () => {
-    try {
-      await sb
-        .from('kols')
-        .delete()
-        .is('manual_override', null)
-        .or('handle.like.rd\\_%,handle.in.(fomotrending,larpcheckfeed,webradar)');
-      await sb
-        .from('kols')
-        .update({ verdict: 'suspect', updated_at: new Date().toISOString() })
-        .eq('verdict', 'human_kol')
-        .is('followers_count', null)
-        .is('manual_override', null);
-    } catch {
-      // Non-fatal cleanup
-    }
-  })();
 
   const extractPayloads = <T>(rows: Array<{ payload?: unknown }> | null | undefined): T[] =>
     (rows ?? [])

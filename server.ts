@@ -342,9 +342,18 @@ async function bootHydrateState(): Promise<void> {
         const dirtyKolHandlesToDelete: string[] = [];
         for (const kol of bundle.kols) {
           const lower = kol.handle.replace(/^@/, '').trim().toLowerCase();
+          const isProjectSocialSource =
+            kol.discoveredVia === 'dex_x_feed' ||
+            kol.discoveredVia === 'gecko_solana_feed' ||
+            kol.discoveredVia === 'gmgn_smart_rank' ||
+            kol.discoveredVia === 'reddit_feed' ||
+            kol.discoveredVia === 'larpcheck_feed';
           if (
             kol.manualOverride !== 'trusted' &&
-            (lower.startsWith('rd_') ||
+            (kol.followers === null ||
+              kol.followers <= 0 ||
+              isProjectSocialSource ||
+              lower.startsWith('rd_') ||
               lower === 'fomotrending' ||
               lower === 'fomotrader' ||
               lower === 'larpcheckfeed' ||
@@ -353,11 +362,7 @@ async function bootHydrateState(): Promise<void> {
             dirtyKolHandlesToDelete.push(kol.handle);
             continue;
           }
-          const normalized =
-            kol.followers === null && kol.manualOverride !== 'trusted'
-              ? { ...kol, lastCheckedAt: null }
-              : kol;
-          const evaluated = evaluateKolBotScore(normalized, criteria.minFollowers);
+          const evaluated = evaluateKolBotScore(kol, criteria.minFollowers);
           kolStore.set(evaluated.handle, evaluated);
           if (evaluated.verdict !== kol.verdict || evaluated.botScore !== kol.botScore) {
             void upsertKolRecord(evaluated);
