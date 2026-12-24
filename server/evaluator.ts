@@ -314,13 +314,21 @@ export function evaluateTokenGates(
     if (
       call.logVerdict === 'token_social_profile' ||
       call.logVerdict === 'reddit_post' ||
-      call.logVerdict === 'fomo_trending'
+      call.logVerdict === 'fomo_trending' ||
+      call.logVerdict === 'larpcheck_feed'
     ) {
       return true;
     }
     if (/^\d+$/.test(call.tweetId)) return false;
     const lower = call.handle.replace(/^@/, '').trim().toLowerCase();
-    if (lower.startsWith('rd_') || lower === 'fomotrending' || lower === 'webradar') return true;
+    if (
+      lower.startsWith('rd_') ||
+      lower === 'fomotrending' ||
+      lower === 'larpcheckfeed' ||
+      lower === 'webradar'
+    ) {
+      return true;
+    }
     const cleanHandle = lower.replace(/[^a-z0-9]/g, '');
     if (cleanSym.length >= 3 && cleanHandle.includes(cleanSym)) return true;
     return /(?:_onsol|onsol|official|token|coin|memesol|solana)$/i.test(lower);

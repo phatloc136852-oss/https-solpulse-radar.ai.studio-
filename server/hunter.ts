@@ -24,6 +24,11 @@ import {
   hasFomoApiKey,
   pollFomoSolanaDiscovery,
 } from './fomo.ts';
+import {
+  getLarpcheckTelemetryTarget,
+  hasLarpcheckApiKey,
+  pollLarpcheckFeedDiscovery,
+} from './larpcheck.ts';
 
 let monidSniperCursor = 0;
 const MONID_SNIPER_COOLDOWN_MS = 12 * 60_000;
@@ -362,6 +367,21 @@ export function getDefaultHunterSources(): KolHunterSource[] {
       discoveredKolsCount: 0,
       discoveredCasCount: 0,
     },
+    {
+      id: 'builtin-larpcheck-feed',
+      kind: 'larpcheck_feed',
+      label: 'Larpcheck Anti-LARP Feed & Xác minh CA (Free)',
+      target: getLarpcheckTelemetryTarget(),
+      builtIn: true,
+      enabled: hasLarpcheckApiKey(),
+      status: hasLarpcheckApiKey() ? 'active' : 'needs_key',
+      lastRunAt: null,
+      lastError: hasLarpcheckApiKey()
+        ? null
+        : 'Chưa cấu hình LARPCHECK_API_KEY trong biến môi trường server',
+      discoveredKolsCount: 0,
+      discoveredCasCount: 0,
+    },
   ];
 }
 
@@ -470,6 +490,23 @@ export function loadHunterSources(persistPath: string): KolHunterSource[] {
               ? null
               : item.lastError
             : 'Chưa cấu hình FOMO_API_KEY trong biến môi trường server',
+        });
+      } else if (item.id === 'builtin-larpcheck-feed') {
+        const hasLarp = hasLarpcheckApiKey();
+        const shouldAutoEnable =
+          hasLarp && (item.status === 'needs_key' ? true : item.enabled);
+        byId.set(item.id, {
+          ...item,
+          kind: 'larpcheck_feed',
+          label: 'Larpcheck Anti-LARP Feed & Xác minh CA (Free)',
+          target: getLarpcheckTelemetryTarget(),
+          enabled: shouldAutoEnable,
+          status: hasLarp ? (shouldAutoEnable ? 'active' : 'idle') : 'needs_key',
+          lastError: hasLarp
+            ? item.status === 'needs_key'
+              ? null
+              : item.lastError
+            : 'Chưa cấu hình LARPCHECK_API_KEY trong biến môi trường server',
         });
       } else {
         byId.set(item.id, item);
@@ -2119,6 +2156,41 @@ export async function runFomoHunterSource(
     authorFollowers: s.authorFollowers ?? undefined,
     fomoSolWallet: s.solWallet ?? null,
     fomoPnlUsd: s.pnlUsd ?? null,
+  }));
+
+  return { candidates, error: null };
+}
+
+export async function runLarpcheckHunterSource(
+  sourceId: string,
+  force = false
+): Promise<{
+  candidates: HuntedSignalCandidateWithFomo[];
+  error: string | null;
+  needsKey?: boolean;
+  skipped?: boolean;
+}> {
+  const res = await pollLarpcheckFeedDiscovery(force);
+  if (res.needsKey) {
+    return { candidates: [], error: res.error, needsKey: true };
+  }
+  if (res.skipped) {
+    return { candidates: [], error: res.error ?? null, skipped: true };
+  }
+  if (res.error && res.signals.length === 0) {
+    return { candidates: [], error: res.error };
+  }
+
+  const candidates: HuntedSignalCandidateWithFomo[] = res.signals.map((s) => ({
+    mint: s.mint,
+    symbolHint: s.symbolHint,
+    handle: 'LarpcheckFeed',
+    tweetId: s.eventId,
+    tweetUrl: s.checkUrl,
+    calledAt: s.calledAtIso,
+    text: `[Larpcheck ${s.verdict}${s.score !== null ? ` ${s.score}/100` : ''}] ${s.headline || ''}`.trim().slice(0, 280),
+    discoveredVia: 'larpcheck_feed',
+    sourceId,
   }));
 
   return { candidates, error: null };

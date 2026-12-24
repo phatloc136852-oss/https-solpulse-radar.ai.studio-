@@ -70,6 +70,10 @@ import {
   syncFomoAccountCredits,
 } from './server/fomo.ts';
 import {
+  hasLarpcheckApiKey,
+  lookupTokenWithLarpcheck,
+} from './server/larpcheck.ts';
+import {
   buildObserverReport,
 } from './server/observer.ts';
 import { RollingCAIndex } from './server/rollingIndex.ts';
@@ -712,6 +716,13 @@ async function startServer() {
       }
     }
 
+    if (hasLarpcheckApiKey() && !token.larpcheck) {
+      const larpRes = await lookupTokenWithLarpcheck(mintRaw);
+      if (larpRes.verification) {
+        token.larpcheck = larpRes.verification;
+      }
+    }
+
     tokenStore.set(mintRaw, token);
     void upsertTokenRecord(token);
     await pipeline.reevaluateAllAndCheckAlerts();
@@ -946,6 +957,12 @@ async function startServer() {
       });
       return;
     }
+    if (src.kind === 'larpcheck_feed' && !hasLarpcheckApiKey()) {
+      res.status(400).json({
+        error: 'Cần thêm LARPCHECK_API_KEY vào biến môi trường server.',
+      });
+      return;
+    }
     src.enabled = !src.enabled;
     src.status = src.enabled ? 'active' : 'idle';
     saveHunterSources(HUNTER_SOURCES_PATH, hunterSources);
@@ -1111,6 +1128,43 @@ async function startServer() {
       addedTokens: summary.addedTokens,
       addedCalls: summary.addedCalls,
     });
+  });
+
+  app.post('/api/tokens/:mint/larpcheck', async (req, res) => {
+    const mintRaw = typeof req.params.mint === 'string' ? req.params.mint.trim() : '';
+    const tok = tokenStore.get(mintRaw);
+    if (!tok) {
+      res.status(404).json({ error: 'Không tìm thấy token trong radar.' });
+      return;
+    }
+    if (!hasLarpcheckApiKey()) {
+      res.status(400).json({
+        error: 'Chưa cấu hình LARPCHECK_API_KEY trong biến môi trường server.',
+      });
+      return;
+    }
+    const larpRes = await lookupTokenWithLarpcheck(mintRaw, true);
+    if (larpRes.error && !larpRes.verification) {
+      res.status(larpRes.rateLimited ? 429 : 502).json({ error: larpRes.error });
+      return;
+    }
+    if (larpRes.verification) {
+      tok.larpcheck = larpRes.verification;
+      tokenStore.set(mintRaw, tok);
+      void upsertTokenRecord(tok);
+      broadcast({
+        type: 'tokens:updated',
+        payload: {
+          tokens: pipeline.getSortedTokens(),
+          clusters: pipeline.getClusters(),
+          lastScanAt: pipeline.lastScanAt ?? new Date().toISOString(),
+          nextScanAt: pipeline.nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
+          scanCycleCount: pipeline.scanCycleCount,
+          isScanning: pipeline.isScanning,
+        },
+      });
+    }
+    res.json({ ok: true, larpcheck: tok.larpcheck ?? null });
   });
 
   app.post('/api/webhook', (req, res) => {

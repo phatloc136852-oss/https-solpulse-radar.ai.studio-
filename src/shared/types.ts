@@ -61,6 +61,7 @@ export type DiscoverySourceKind =
   | 'x_search_api'
   | 'reddit_feed'
   | 'fomo_feed'
+  | 'larpcheck_feed'
   | 'manual';
 
 export type HunterSourceKind =
@@ -73,7 +74,8 @@ export type HunterSourceKind =
   | 'x_search_api'
   | 'apify_x_sniper'
   | 'reddit_feed'
-  | 'fomo_feed';
+  | 'fomo_feed'
+  | 'larpcheck_feed';
 
 export interface KolHunterSource {
   id: string;
@@ -110,6 +112,35 @@ export interface TokenFomoVerification {
   solWallet?: string | null;
   checkedAt: string;
   detail: string;
+}
+
+export type LarpcheckVerdict =
+  | 'REAL'
+  | 'LIKELY REAL'
+  | 'PARTLY REAL'
+  | 'UNCLEAR'
+  | 'LIKELY LARP'
+  | 'LARP'
+  | 'SCAM'
+  | 'UNCHECKED';
+
+export interface TokenLarpcheckStamp {
+  word: string;
+  score: number | null;
+  line: string | null;
+}
+
+export interface TokenLarpcheckVerification {
+  checked: boolean;
+  verdict: LarpcheckVerdict;
+  score: number | null;
+  total: number | null;
+  headline: string | null;
+  call: string | null;
+  stamps: TokenLarpcheckStamp[];
+  url: string | null;
+  freshUntil: string | null;
+  checkedAt: string;
 }
 
 export interface KolProfile {
@@ -227,8 +258,10 @@ export interface MonitoredToken {
     | 'hunter_tg'
     | 'hunter_x'
     | 'hunter_reddit'
-    | 'hunter_fomo';
+    | 'hunter_fomo'
+    | 'hunter_larpcheck';
   fomoVerification?: TokenFomoVerification | null;
+  larpcheck?: TokenLarpcheckVerification | null;
   lastUpdatedAt: string | null;
   gates: GateCheckResult;
 }

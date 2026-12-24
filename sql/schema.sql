@@ -255,7 +255,8 @@ values
   ('manual', 'manual', 'social', 'x_search_api', 'Manual Entry', 'manual', true, true, 30000),
   ('webhook-ingest', 'webhook-ingest', 'social', 'x_search_api', 'External Webhook Ingest', 'webhook-ingest', true, true, 30000),
   ('reddit', 'reddit', 'social', 'reddit_feed', 'Reddit Solana CA Hunter', 'reddit', true, true, 1320000),
-  ('fomo', 'fomo', 'social', 'fomo_feed', 'FOMO Solana CA & KOL Wallet', 'fomo', true, true, 1500000)
+  ('fomo', 'fomo', 'social', 'fomo_feed', 'FOMO Solana CA & KOL Wallet', 'fomo', true, true, 1500000),
+  ('larpcheck', 'larpcheck', 'social', 'larpcheck_feed', 'Larpcheck Anti-LARP Feed & Verification', 'larpcheck', true, true, 720000)
 on conflict (name) do nothing;
 
 insert into strategies (name, kind, version, params, is_active)

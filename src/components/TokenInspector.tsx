@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Heart,
   MessageCircle,
+  RefreshCw,
   Repeat2,
   ShieldAlert,
   ShieldCheck,
@@ -63,10 +64,30 @@ export function TokenInspector({
   onOverrideKol,
 }: TokenInspectorProps) {
   const [copied, setCopied] = useState(false);
+  const [larpRefreshing, setLarpRefreshing] = useState(false);
+  const [larpRefreshError, setLarpRefreshError] = useState<string | null>(null);
 
   if (!token) return null;
 
   const kolMap = new Map(kols.map((k) => [k.handle, k]));
+
+  const refreshLarpcheck = async () => {
+    setLarpRefreshing(true);
+    setLarpRefreshError(null);
+    try {
+      const res = await fetch(`/api/tokens/${encodeURIComponent(token.mint)}/larpcheck`, {
+        method: 'POST',
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        setLarpRefreshError(data.error || 'Không thể đọc dữ liệu Larpcheck.');
+      }
+    } catch {
+      setLarpRefreshError('Lỗi kết nối tới server.');
+    } finally {
+      setLarpRefreshing(false);
+    }
+  };
 
   const copyMint = () => {
     void navigator.clipboard?.writeText(token.mint);
@@ -278,6 +299,101 @@ export function TokenInspector({
                 )}
               </div>
             )}
+
+            {/* Larpcheck Free API Anti-LARP Verification */}
+            <div className="mt-3 rounded-lg border border-white/10 bg-[#111723] px-4 py-3 text-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-200">
+                  Thẩm định Anti-LARP (Larpcheck Free)
+                </span>
+                <div className="flex items-center gap-2">
+                  {token.larpcheck ? (
+                    <span
+                      className={`font-semibold ${
+                        !token.larpcheck.checked
+                          ? 'text-slate-400'
+                          : token.larpcheck.verdict === 'REAL' || token.larpcheck.verdict === 'LIKELY REAL'
+                            ? 'text-emerald-400'
+                            : token.larpcheck.verdict === 'PARTLY REAL' || token.larpcheck.verdict === 'UNCLEAR'
+                              ? 'text-amber-400'
+                              : 'text-rose-400'
+                      }`}
+                    >
+                      {token.larpcheck.checked
+                        ? `${token.larpcheck.verdict}${token.larpcheck.score !== null ? ` · ${token.larpcheck.score}/100` : ''}`
+                        : 'Chưa có lượt quét trên Larpcheck'}
+                    </span>
+                  ) : (
+                    <span className="text-slate-500">Chưa kiểm tra</span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void refreshLarpcheck()}
+                    disabled={larpRefreshing}
+                    className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-white/10 disabled:opacity-50 transition-colors"
+                    title="Đọc lại dữ liệu Larpcheck (miễn phí, không tốn tín dụng)"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${larpRefreshing ? 'animate-spin' : ''}`} />
+                    <span>Đọc lại</span>
+                  </button>
+                </div>
+              </div>
+
+              {larpRefreshError && (
+                <p className="text-[11px] text-rose-400">{larpRefreshError}</p>
+              )}
+
+              {token.larpcheck?.checked ? (
+                <>
+                  {token.larpcheck.headline && (
+                    <p className="text-[11px] text-slate-200 font-medium">{token.larpcheck.headline}</p>
+                  )}
+                  {token.larpcheck.call && (
+                    <p className="text-[11px] text-slate-400 italic">{token.larpcheck.call}</p>
+                  )}
+                  {token.larpcheck.stamps.length > 0 && (
+                    <div className="space-y-1 pt-1 border-t border-white/[0.06]">
+                      {token.larpcheck.stamps.slice(0, 4).map((st, idx) => (
+                        <div key={`${st.word}-${idx}`} className="flex items-start justify-between gap-2 text-[11px]">
+                          <span className="text-slate-300">
+                            <span className="font-semibold text-slate-200">{st.word}</span>
+                            {st.line ? `: ${st.line}` : ''}
+                          </span>
+                          {st.score !== null && (
+                            <span className="font-mono-tabular text-slate-400 shrink-0">{st.score}đ</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between pt-1 text-[11px] text-slate-500">
+                    <span>Cập nhật {formatTimeAgo(token.larpcheck.checkedAt)}</span>
+                    <a
+                      href={token.larpcheck.url || `https://larpcheck.app/coin/${token.mint}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-sky-400 hover:underline"
+                    >
+                      <span>Xem trên Larpcheck</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                </>
+              ) : (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span>Bản API Free chỉ đọc CA đã có người check sẵn trên Larpcheck.</span>
+                  <a
+                    href={`https://larpcheck.app/coin/${token.mint}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-sky-400 hover:underline shrink-0"
+                  >
+                    <span>Mở Larpcheck</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Multi-Call RollingCAIndex Breakdown */}

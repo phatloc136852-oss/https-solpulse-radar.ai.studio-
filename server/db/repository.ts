@@ -288,6 +288,17 @@ export async function ensureDefaultSeeds(): Promise<void> {
       enabled: true,
       poll_interval_ms: 1_500_000,
     },
+    {
+      external_id: 'larpcheck',
+      name: 'larpcheck',
+      kind: 'social',
+      source_kind: 'larpcheck_feed',
+      label: 'Larpcheck Anti-LARP Feed & Verification',
+      target: 'larpcheck',
+      built_in: true,
+      enabled: true,
+      poll_interval_ms: 720_000,
+    },
   ];
 
   await sb.from('hunter_sources').upsert(defaultSources, { onConflict: 'name', ignoreDuplicates: true });
@@ -367,6 +378,7 @@ export async function upsertTokenRecord(token: MonitoredToken): Promise<void> {
     hunter_x: 'x_search',
     hunter_reddit: 'reddit',
     hunter_fomo: 'fomo',
+    hunter_larpcheck: 'larpcheck',
     manual: 'manual',
     log_file: 'manual',
   };
@@ -398,6 +410,7 @@ export async function upsertTokenRecord(token: MonitoredToken): Promise<void> {
           gmgnSmartDegenCount: token.gmgnSmartDegenCount ?? null,
           gmgnRenownedCount: token.gmgnRenownedCount ?? null,
           fomoVerification: token.fomoVerification ?? null,
+          larpcheck: token.larpcheck ?? null,
         },
         updated_at: new Date().toISOString(),
       },

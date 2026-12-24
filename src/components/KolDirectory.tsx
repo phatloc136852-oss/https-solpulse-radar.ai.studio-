@@ -38,6 +38,8 @@ function formatSourceLabel(via: DiscoverySourceKind): string {
       return 'Reddit';
     case 'fomo_feed':
       return 'FOMO';
+    case 'larpcheck_feed':
+      return 'Larpcheck';
     case 'manual':
       return 'Theo dõi tay';
     default:

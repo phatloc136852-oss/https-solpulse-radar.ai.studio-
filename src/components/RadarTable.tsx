@@ -522,6 +522,8 @@ export function RadarTable({
                                 <span className="text-orange-300/90">Phát hiện qua Reddit</span>
                               ) : bestCall.logVerdict === 'fomo_trending' ? (
                                 <span className="text-sky-300/90">Trending trên FOMO</span>
+                              ) : bestCall.logVerdict === 'larpcheck_feed' ? (
+                                <span className="text-violet-300/90">Feed Larpcheck</span>
                               ) : bestCall.engagementLoaded ? (
                                 <span
                                   className={
@@ -555,6 +557,41 @@ export function RadarTable({
                           </div>
                         ) : (
                           <span className="text-slate-500">Chưa có bài X</span>
+                        )}
+                        {token.larpcheck && (
+                          <div className="mt-0.5 text-[11px] font-medium">
+                            {token.larpcheck.checked ? (
+                              <a
+                                href={token.larpcheck.url || `https://larpcheck.app/coin/${token.mint}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className={`inline-flex items-center gap-1 hover:underline ${
+                                  token.larpcheck.verdict === 'REAL' || token.larpcheck.verdict === 'LIKELY REAL'
+                                    ? 'text-emerald-400'
+                                    : token.larpcheck.verdict === 'PARTLY REAL' || token.larpcheck.verdict === 'UNCLEAR'
+                                      ? 'text-amber-400'
+                                      : 'text-rose-400'
+                                }`}
+                                title={token.larpcheck.headline || token.larpcheck.call || 'Xem chi tiết trên Larpcheck'}
+                              >
+                                <span>
+                                  {token.larpcheck.verdict === 'REAL' || token.larpcheck.verdict === 'LIKELY REAL'
+                                    ? '✓'
+                                    : token.larpcheck.verdict === 'PARTLY REAL' || token.larpcheck.verdict === 'UNCLEAR'
+                                      ? '⚠'
+                                      : '⛔'}{' '}
+                                  Larpcheck: {token.larpcheck.verdict}
+                                  {token.larpcheck.score !== null ? ` (${token.larpcheck.score}đ)` : ''}
+                                </span>
+                                <ExternalLink className="h-2.5 w-2.5" />
+                              </a>
+                            ) : (
+                              <span className="text-slate-500">
+                                Larpcheck: Chưa có lượt quét
+                              </span>
+                            )}
+                          </div>
                         )}
                       </td>
 

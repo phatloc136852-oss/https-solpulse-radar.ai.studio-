@@ -46,6 +46,7 @@ import {
   runGeckoSolanaFeedSource,
   runGmgnCalloutHunterSource,
   runGmgnRankHunterSource,
+  runLarpcheckHunterSource,
   runRedditHunterSource,
   runTelegramChannelSource,
   runXSearchApiSource,
@@ -79,6 +80,12 @@ import {
   hasFomoApiKey,
   verifyKolAndMintWithFomo,
 } from '../fomo.ts';
+import {
+  getLarpcheckBlockStatusMessage,
+  getLarpcheckTelemetryTarget,
+  hasLarpcheckApiKey,
+  lookupTokenWithLarpcheck,
+} from '../larpcheck.ts';
 import { parseXCallMarkdown } from '../parser.ts';
 import type { RollingCAIndex } from '../rollingIndex.ts';
 
@@ -180,6 +187,8 @@ export class IngestPipeline {
       tok.gates.passCount,
       tok.totalCallCount,
       tok.signal.tier,
+      tok.larpcheck?.verdict ?? '',
+      tok.larpcheck?.score ?? '',
     ].join('|');
   }
 
@@ -658,7 +667,9 @@ export class IngestPipeline {
                   ? 'reddit'
                   : cand.discoveredVia === 'fomo_feed'
                     ? 'fomo'
-                    : 'dexscreener';
+                    : cand.discoveredVia === 'larpcheck_feed'
+                      ? 'larpcheck'
+                      : 'dexscreener';
 
       const sourceEventId = cand.tweetId
         ? `${cand.mint}:${cand.tweetId}`
@@ -701,7 +712,9 @@ export class IngestPipeline {
                   ? 'hunter_reddit'
                   : cand.discoveredVia === 'fomo_feed'
                     ? 'hunter_fomo'
-                    : 'hunter_dex';
+                    : cand.discoveredVia === 'larpcheck_feed'
+                      ? 'hunter_larpcheck'
+                      : 'hunter_dex';
 
         tok = {
           mint: cand.mint,
@@ -806,11 +819,13 @@ export class IngestPipeline {
               ? 'reddit_post'
               : cand.discoveredVia === 'fomo_feed' && cand.handle === 'FomoTrending'
                 ? 'fomo_trending'
-                : cand.tweetId
-                  ? 'hunter_tweet'
-                  : isMetadataProjectOrNewsProfile(cand, tok.symbol)
-                    ? 'token_social_profile'
-                    : 'hunter_profile',
+                : cand.discoveredVia === 'larpcheck_feed'
+                  ? 'larpcheck_feed'
+                  : cand.tweetId
+                    ? 'hunter_tweet'
+                    : isMetadataProjectOrNewsProfile(cand, tok.symbol)
+                      ? 'token_social_profile'
+                      : 'hunter_profile',
           logScore: null,
           engagementLoaded: hasMetrics,
         };
@@ -1016,6 +1031,7 @@ export class IngestPipeline {
       const apifyReady = hasApifyKey();
       const redditReady = hasRedditMonidApiKey();
       const fomoReady = hasFomoApiKey();
+      const larpcheckReady = hasLarpcheckApiKey();
       for (const src of hunterSources) {
         if (
           (src.kind === 'gmgn_smart_rank' || src.kind === 'gmgn_kol_feed') &&
@@ -1051,6 +1067,13 @@ export class IngestPipeline {
         } else if (src.kind === 'fomo_feed') {
           src.target = getFomoTelemetryTarget();
           if (src.status === 'needs_key' && fomoReady) {
+            src.enabled = true;
+            src.status = 'active';
+            src.lastError = null;
+          }
+        } else if (src.kind === 'larpcheck_feed') {
+          src.target = getLarpcheckTelemetryTarget();
+          if (src.status === 'needs_key' && larpcheckReady) {
             src.enabled = true;
             src.status = 'active';
             src.lastError = null;
@@ -1160,6 +1183,9 @@ export class IngestPipeline {
         } else if (src.kind === 'fomo_feed') {
           result = await runFomoHunterSource(src.id, forceXSearch);
           src.target = getFomoTelemetryTarget();
+        } else if (src.kind === 'larpcheck_feed') {
+          result = await runLarpcheckHunterSource(src.id, forceXSearch);
+          src.target = getLarpcheckTelemetryTarget();
         }
 
         if (!result.skipped) {
@@ -1203,6 +1229,11 @@ export class IngestPipeline {
         } else if (result.skipped && src.kind === 'fomo_feed' && fomoReady) {
           src.target = getFomoTelemetryTarget();
           const blockMsg = getFomoBlockStatusMessage();
+          src.status = blockMsg ? 'idle' : 'active';
+          src.lastError = blockMsg;
+        } else if (result.skipped && src.kind === 'larpcheck_feed' && larpcheckReady) {
+          src.target = getLarpcheckTelemetryTarget();
+          const blockMsg = getLarpcheckBlockStatusMessage();
           src.status = blockMsg ? 'idle' : 'active';
           src.lastError = blockMsg;
         } else if (!result.skipped) {
@@ -1558,7 +1589,7 @@ export class IngestPipeline {
               }),
           ];
           for (const h of orderedHandles) {
-            if (!h || h.startsWith('rd_') || h === 'FomoTrending' || h === 'WebRadar') continue;
+            if (!h || h.startsWith('rd_') || h === 'FomoTrending' || h === 'LarpcheckFeed' || h === 'WebRadar') continue;
             const k = this.deps.kolStore.get(h);
             if (k && k.verdict !== 'bot') return k;
           }
@@ -1602,6 +1633,43 @@ export class IngestPipeline {
           }
           if (fomoRes.verification) {
             targetTok.fomoVerification = fomoRes.verification;
+            this.deps.tokenStore.set(targetTok.mint, targetTok);
+            this.syncTokenToDbIfNeeded(targetTok);
+          }
+        }
+      }
+
+      // Larpcheck Free Read-Only Anti-LARP Check: enrich prioritized Radar tokens (0 credit burn)
+      if (hasLarpcheckApiKey() && !getLarpcheckBlockStatusMessage()) {
+        const nowLarpMs = Date.now();
+        const larpTargets = Array.from(this.deps.tokenStore.values())
+          .filter((t) => {
+            if (!this.isWithinPruneBuffer(t.liveMc)) return false;
+            if (!t.larpcheck) return true;
+            if (t.larpcheck.freshUntil) {
+              const freshMs = Date.parse(t.larpcheck.freshUntil);
+              if (Number.isFinite(freshMs)) {
+                return nowLarpMs >= freshMs;
+              }
+            }
+            const checkedMs = Date.parse(t.larpcheck.checkedAt) || 0;
+            const ttlMs = t.larpcheck.checked ? 45 * 60_000 : 25 * 60_000;
+            return nowLarpMs - checkedMs >= ttlMs;
+          })
+          .sort((a, b) => {
+            const aUnchecked = a.larpcheck ? 0 : 1;
+            const bUnchecked = b.larpcheck ? 0 : 1;
+            if (bUnchecked !== aUnchecked) return bUnchecked - aUnchecked;
+            if (b.gates.passCount !== a.gates.passCount) return b.gates.passCount - a.gates.passCount;
+            return (b.totalCallCount ?? 0) - (a.totalCallCount ?? 0);
+          })
+          .slice(0, 2);
+
+        for (const targetTok of larpTargets) {
+          const larpRes = await lookupTokenWithLarpcheck(targetTok.mint);
+          if (larpRes.rateLimited) break;
+          if (larpRes.verification) {
+            targetTok.larpcheck = larpRes.verification;
             this.deps.tokenStore.set(targetTok.mint, targetTok);
             this.syncTokenToDbIfNeeded(targetTok);
           }
