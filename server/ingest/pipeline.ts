@@ -164,6 +164,7 @@ export class IngestPipeline {
   private lastCachePruneAtMs = 0;
   private tweetEngagementFetchedAtMs = new Map<string, number>();
   private seenRawEventKeys = new Set<string>();
+  private hydratedTop10ThisBoot = new Set<string>();
   private lastTokenDbSync = new Map<string, { atMs: number; stateHash: string }>();
   private lastStaleKolRefreshAtMs = 0;
   private lastHunterSourcesSyncDigest = '';
@@ -180,6 +181,8 @@ export class IngestPipeline {
   private computeTokenDbStateHash(tok: MonitoredToken): string {
     return [
       tok.holders ?? '',
+      tok.holdersSource ?? '',
+      tok.top10Pct ?? '',
       tok.gmgnSmartDegenCount ?? '',
       tok.gmgnRenownedCount ?? '',
       tok.rugScore ?? '',
@@ -1508,7 +1511,14 @@ export class IngestPipeline {
               }
             }
 
-            if (tok.holders === null || isPriority) {
+            const prevTop10 = tok.top10Pct;
+            const needsTop10Refresh =
+              tok.holders === null ||
+              tok.top10Pct === null ||
+              tok.holdersSource === 'geckoterminal' ||
+              !this.hydratedTop10ThisBoot.has(tok.mint);
+
+            if (isPriority || needsTop10Refresh) {
               const onChain = await fetchTokenHoldersAndRisk(tok.mint);
               if (onChain.holders !== null) tok.holders = onChain.holders;
               if (onChain.holdersSource !== null) tok.holdersSource = onChain.holdersSource;
@@ -1516,6 +1526,10 @@ export class IngestPipeline {
               if (onChain.lpLockedPct !== null) tok.lpLockedPct = onChain.lpLockedPct;
               if (onChain.rugScore !== null) tok.rugScore = onChain.rugScore;
               if (!tok.imageUrl && onChain.imageUrl) tok.imageUrl = onChain.imageUrl;
+              if (onChain.top10Pct !== null) {
+                if (this.hydratedTop10ThisBoot.size > 1000) this.hydratedTop10ThisBoot.clear();
+                this.hydratedTop10ThisBoot.add(tok.mint);
+              }
             }
 
             const nowTweetCheckMs = Date.now();
@@ -1584,7 +1598,7 @@ export class IngestPipeline {
 
             tok.lastUpdatedAt = new Date().toISOString();
             this.deps.tokenStore.set(tok.mint, tok);
-            if (isPriority) {
+            if (isPriority || prevTop10 !== tok.top10Pct) {
               this.syncTokenToDbIfNeeded(tok);
             }
           })

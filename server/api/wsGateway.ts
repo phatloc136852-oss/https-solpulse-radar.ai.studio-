@@ -11,6 +11,7 @@ function computeTokensStructuralDigest(
     g: t.gates.overallStatus,
     p: t.gates.passCount,
     h: t.holders,
+    t10: t.top10Pct ?? null,
     sm: t.gmgnSmartDegenCount ?? null,
     gk: t.gmgnRenownedCount ?? null,
     c: t.totalCallCount,
