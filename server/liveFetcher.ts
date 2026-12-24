@@ -777,13 +777,15 @@ interface GeckoOhlcvResponse {
 export async function fetchPoolOhlcvCandles(
   pairAddress: string,
   aggregateMinutes: 1 | 5 | 15 = 1,
-  limit = 1000
+  limit = 1000,
+  tokenMint?: string
 ): Promise<GeckoOhlcvCandle[]> {
   if (!pairAddress) return [];
   const cleanLimit = Math.min(1000, Math.max(10, Math.round(limit)));
+  const tokenParam = tokenMint ? `&token=${encodeURIComponent(tokenMint)}` : '';
   const url = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${encodeURIComponent(
     pairAddress
-  )}/ohlcv/minute?aggregate=${aggregateMinutes}&limit=${cleanLimit}&currency=usd`;
+  )}/ohlcv/minute?aggregate=${aggregateMinutes}&limit=${cleanLimit}&currency=usd${tokenParam}`;
   const data = await fetchJsonWithTimeout<GeckoOhlcvResponse>(url);
   const rows = data?.data?.attributes?.ohlcv_list;
   if (!Array.isArray(rows)) return [];

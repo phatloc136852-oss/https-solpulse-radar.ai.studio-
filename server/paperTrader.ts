@@ -78,6 +78,16 @@ export class PaperTradingEngine {
         pos.closeReason = `Cắt lỗ -${this.config.stopLossPct}% (đã chuẩn hóa đúng ngưỡng SL)`;
         repaired = true;
       }
+
+      const actualExitOrCurr = pos.exitPriceUsd ?? pos.currentPriceUsd;
+      const actualMult =
+        pos.entryPriceUsd > 0 && actualExitOrCurr > 0 ? actualExitOrCurr / pos.entryPriceUsd : 1;
+      if (pos.maxPeakPct > 5000 && actualMult < 10) {
+        pos.maxPeakPct = Number(
+          Math.max(0, pos.currentChangePct, pos.status === 'tp_hit' ? this.config.takeProfitPct : 0).toFixed(2)
+        );
+        repaired = true;
+      }
     }
     if (repaired) {
       this.saveToDisk(true);
@@ -529,6 +539,7 @@ export class PaperTradingEngine {
     const deduped = dedupedAsc.reverse();
 
     this.positions = deduped.slice(0, 500);
+    this.repairOvershotClosedPositions();
     this.saveToDisk(true);
     return this.getSnapshot();
   }
@@ -563,7 +574,11 @@ export class PaperTradingEngine {
 
   public async updateOpenPositionsWithBackfill(
     dexPairs: Map<string, DexPair>,
-    fetchCandles: (pairAddress: string, aggregateMinutes: 1 | 5) => Promise<GeckoOhlcvCandle[]>
+    fetchCandles: (
+      pairAddress: string,
+      aggregateMinutes: 1 | 5,
+      tokenMint?: string
+    ) => Promise<GeckoOhlcvCandle[]>
   ): Promise<boolean> {
     let changed = false;
     let closedAny = false;
@@ -585,14 +600,22 @@ export class PaperTradingEngine {
       let handledByCandles = false;
       if (gapMs > GAP_THRESHOLD_MS && pair?.pairAddress && pos.entryPriceUsd > 0) {
         const aggregateMinutes: 1 | 5 = gapMs > 15 * 3_600_000 ? 5 : 1;
-        const candles = await fetchCandles(pair.pairAddress, aggregateMinutes);
+        const candles = await fetchCandles(pair.pairAddress, aggregateMinutes, pos.mint);
         const startScanMs = Math.max(Date.parse(pos.openedAt) || 0, lastCheckedMs) - aggregateMinutes * 60_000;
         const maxHoldDeadlineMs = (Date.parse(pos.openedAt) || nowMs) + this.config.maxHoldHours * 3_600_000;
         const tpPrice = pos.entryPriceUsd * (1 + this.config.takeProfitPct / 100);
         const slPrice = pos.entryPriceUsd * (1 - this.config.stopLossPct / 100);
+        const scaleRefPrice = Math.max(pos.entryPriceUsd, livePrice > 0 ? livePrice : pos.entryPriceUsd);
 
         for (const c of candles) {
           if (c.tsMs < startScanMs) continue;
+          // Reject candles from an inverted pool base/quote orientation (e.g. hSOL ~$73 vs token ~$0.0001)
+          if (
+            (c.open > scaleRefPrice * 25 && c.low > scaleRefPrice * 20) ||
+            c.high < scaleRefPrice / 25
+          ) {
+            continue;
+          }
           const highPct = Number((((c.high - pos.entryPriceUsd) / pos.entryPriceUsd) * 100).toFixed(2));
           const lowPct = Number((((c.low - pos.entryPriceUsd) / pos.entryPriceUsd) * 100).toFixed(2));
           pos.maxPeakPct = Number(Math.max(pos.maxPeakPct, highPct).toFixed(2));

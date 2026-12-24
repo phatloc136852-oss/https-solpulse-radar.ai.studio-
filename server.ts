@@ -264,7 +264,7 @@ async function runPaperPollCycle(): Promise<void> {
     if (dexPairs.size > 0) {
       const pollRes = await strategyManager.pollAndCloseOpenPositions(
         dexPairs,
-        (pairAddr, agg) => fetchPoolOhlcvCandles(pairAddr, agg, 1000)
+        (pairAddr, agg, mint) => fetchPoolOhlcvCandles(pairAddr, agg, 1000, mint)
       );
       if (pollRes.sandboxChanged || pollRes.standardChanged) {
         broadcast({

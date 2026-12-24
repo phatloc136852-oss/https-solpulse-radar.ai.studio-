@@ -73,10 +73,22 @@ export class DualStrategyManager {
     if (params.sandboxVersion) this.sandboxVersion = params.sandboxVersion;
 
     if (params.standardPositions && params.standardPositions.length > 0) {
+      const preMaxPeak = new Map(params.standardPositions.map((p) => [p.id, p.maxPeakPct]));
       this.standardTrader.hydrateFromDb(null, params.standardPositions);
+      for (const p of this.standardTrader.getPositions()) {
+        if (preMaxPeak.has(p.id) && preMaxPeak.get(p.id) !== p.maxPeakPct) {
+          void upsertPaperTradeToDb(p, this.standardStrategyId, 'standard');
+        }
+      }
     }
     if ((params.sandboxPositions && params.sandboxPositions.length > 0) || params.sandboxConfig) {
+      const preMaxPeak = new Map((params.sandboxPositions ?? []).map((p) => [p.id, p.maxPeakPct]));
       this.sandboxTrader.hydrateFromDb(params.sandboxConfig, params.sandboxPositions ?? []);
+      for (const p of this.sandboxTrader.getPositions()) {
+        if (preMaxPeak.has(p.id) && preMaxPeak.get(p.id) !== p.maxPeakPct) {
+          void upsertPaperTradeToDb(p, this.sandboxStrategyId, 'sandbox');
+        }
+      }
     }
 
     if (!this.standardStrategyId) {
@@ -234,7 +246,11 @@ export class DualStrategyManager {
 
   public async pollAndCloseOpenPositions(
     dexPairs: Map<string, DexPair>,
-    fetchCandles: (pairAddress: string, aggregateMinutes: 1 | 5) => Promise<GeckoOhlcvCandle[]>
+    fetchCandles: (
+      pairAddress: string,
+      aggregateMinutes: 1 | 5,
+      tokenMint?: string
+    ) => Promise<GeckoOhlcvCandle[]>
   ): Promise<{
     sandboxChanged: boolean;
     standardChanged: boolean;
