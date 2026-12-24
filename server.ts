@@ -11,6 +11,7 @@ import {
   verifySupabaseConnectionAndSchema,
 } from './server/db/client.ts';
 import {
+  deleteKolRecords,
   hydrateBootStateFromDb,
   saveApifyBudgetToDb,
   saveCriteriaToDb,
@@ -51,6 +52,7 @@ import {
   fetchDexTrendingSolanaWithX,
   fetchFxTwitterPost,
   fetchFxTwitterProfile,
+  fetchFxTwitterProfileDetailed,
   fetchPoolOhlcvCandles,
   fetchTokenHoldersAndRisk,
 } from './server/liveFetcher.ts';
@@ -337,8 +339,32 @@ async function bootHydrateState(): Promise<void> {
             alertedMints.add(alert.mint);
           }
         }
+        const dirtyKolHandlesToDelete: string[] = [];
         for (const kol of bundle.kols) {
-          kolStore.set(kol.handle, kol);
+          const lower = kol.handle.replace(/^@/, '').trim().toLowerCase();
+          if (
+            kol.manualOverride !== 'trusted' &&
+            (lower.startsWith('rd_') ||
+              lower === 'fomotrending' ||
+              lower === 'fomotrader' ||
+              lower === 'larpcheckfeed' ||
+              lower === 'webradar')
+          ) {
+            dirtyKolHandlesToDelete.push(kol.handle);
+            continue;
+          }
+          const normalized =
+            kol.followers === null && kol.manualOverride !== 'trusted'
+              ? { ...kol, lastCheckedAt: null }
+              : kol;
+          const evaluated = evaluateKolBotScore(normalized, criteria.minFollowers);
+          kolStore.set(evaluated.handle, evaluated);
+          if (evaluated.verdict !== kol.verdict || evaluated.botScore !== kol.botScore) {
+            void upsertKolRecord(evaluated);
+          }
+        }
+        if (dirtyKolHandlesToDelete.length > 0) {
+          void deleteKolRecords(dirtyKolHandlesToDelete);
         }
         for (const customSrc of bundle.customHunterSources) {
           const exists = hunterSources.some(
@@ -694,11 +720,11 @@ async function startServer() {
           uniqueTokensCalled: 1,
           avgCallIntervalMinutes: null,
           clusteredWith: rollingIndex.getClusteredPeersFor(handle),
-          botScore: 20,
+          botScore: 40,
           botReasons: [],
-          verdict: 'human_kol',
+          verdict: 'suspect',
           manualOverride: null,
-          lastCheckedAt: nowIso,
+          lastCheckedAt: null,
           discoveredVia: 'manual',
           discoveredAt: nowIso,
           trackedCallsWithMc: 0,
@@ -709,10 +735,16 @@ async function startServer() {
           bestMultiplier: null,
           bestSymbol: null,
         };
-        const fullKol = await fetchFxTwitterProfile(handle, baseKol);
-        const scored = evaluateKolBotScore(fullKol, criteria.minFollowers);
-        kolStore.set(handle, scored);
-        void upsertKolRecord(scored);
+        const fxRes = await fetchFxTwitterProfileDetailed(handle, baseKol);
+        if (
+          fxRes.status === 'found' &&
+          fxRes.profile.followers !== null &&
+          fxRes.profile.followers > 0
+        ) {
+          const scored = evaluateKolBotScore(fxRes.profile, criteria.minFollowers);
+          kolStore.set(handle, scored);
+          void upsertKolRecord(scored);
+        }
       }
     }
 

@@ -74,13 +74,19 @@ export function evaluateKolBotScore(
     reasons.push('Bio mô tả tài khoản tự động');
   }
 
-  // 3. Follower & KOL scale check
-  if (profile.followers !== null) {
+  // 3. Follower & KOL scale check (must have a verified X profile with real followers to be human_kol)
+  if (profile.followers === null || !Number.isFinite(profile.followers)) {
+    score += 25;
+    reasons.push('Chưa xác minh được hồ sơ X / không có dữ liệu followers');
+  } else if (profile.followers <= 0) {
+    score += 45;
+    reasons.push('Tài khoản X có 0 người theo dõi');
+  } else {
     if (profile.followers < 300) {
-      score += 30;
+      score += 35;
       reasons.push(`Ít người theo dõi (${profile.followers})`);
     } else if (profile.followers < minFollowers) {
-      score += 18;
+      score += 22;
       reasons.push(`Chưa đạt ngưỡng KOL (${profile.followers} < ${minFollowers})`);
     } else if (profile.followers >= 10000) {
       score -= 15;
@@ -118,11 +124,26 @@ export function evaluateKolBotScore(
     verdict = 'suspect';
   }
 
+  const requiredFollowers = Math.max(300, minFollowers);
+  if (
+    verdict === 'human_kol' &&
+    (profile.followers === null || !Number.isFinite(profile.followers) || profile.followers < requiredFollowers)
+  ) {
+    verdict = 'suspect';
+    if (!reasons.some((r) => r.includes('ngưỡng') || r.includes('hồ sơ X'))) {
+      reasons.push(
+        profile.followers === null
+          ? 'Chưa có hồ sơ X / followers xác minh'
+          : `Chưa đạt ngưỡng KOL (${profile.followers} < ${requiredFollowers})`
+      );
+    }
+  }
+
   if (reasons.length === 0) {
     reasons.push(
       profile.followers !== null
         ? `Hoạt động tự nhiên · ${profile.followers.toLocaleString('en-US')} followers`
-        : 'Hoạt động bình thường'
+        : 'Chưa xác minh được hồ sơ X'
     );
   }
 

@@ -449,6 +449,21 @@ export async function upsertKolRecord(kol: KolProfile): Promise<void> {
   }
 }
 
+export async function deleteKolRecords(handles: string[]): Promise<void> {
+  const sb = isDbReady();
+  if (!sb || handles.length === 0) return;
+  try {
+    const clean = Array.from(
+      new Set(handles.map((h) => h.replace(/^@/, '').trim().toLowerCase()).filter(Boolean))
+    );
+    for (let i = 0; i < clean.length; i += 100) {
+      await sb.from('kols').delete().in('handle', clean.slice(i, i + 100));
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
 export async function classifyCallFromDb(params: {
   mint: string;
   handle: string;
@@ -1005,7 +1020,7 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
     sb
       .from('kols')
       .select('payload')
-      .order('followers_count', { ascending: false })
+      .order('followers_count', { ascending: false, nullsFirst: false })
       .limit(300),
     sb
       .from('hunter_sources')
@@ -1013,6 +1028,25 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
       .eq('built_in', false)
       .order('created_at', { ascending: true }),
   ]);
+
+  // Clean up placeholder / non-X handles & demote unverified human_kol rows without followers in DB
+  void (async () => {
+    try {
+      await sb
+        .from('kols')
+        .delete()
+        .is('manual_override', null)
+        .or('handle.like.rd\\_%,handle.in.(fomotrending,larpcheckfeed,webradar)');
+      await sb
+        .from('kols')
+        .update({ verdict: 'suspect', updated_at: new Date().toISOString() })
+        .eq('verdict', 'human_kol')
+        .is('followers_count', null)
+        .is('manual_override', null);
+    } catch {
+      // Non-fatal cleanup
+    }
+  })();
 
   const extractPayloads = <T>(rows: Array<{ payload?: unknown }> | null | undefined): T[] =>
     (rows ?? [])

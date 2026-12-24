@@ -9,6 +9,7 @@ import type {
 } from '../../src/shared/types.ts';
 import {
   classifyCallFromDb,
+  deleteKolRecords,
   insertAlertWithDedupe,
   insertRawEvent,
   insertTokenCallRecord,
@@ -60,6 +61,7 @@ import {
   fetchDexScreenerBatch,
   fetchFxTwitterPost,
   fetchFxTwitterProfile,
+  fetchFxTwitterProfileDetailed,
   fetchTokenHoldersAndRisk,
   pruneExpiredLiveFetcherCaches,
 } from '../liveFetcher.ts';
@@ -106,16 +108,24 @@ const NON_KOL_PROJECT_NEWS_HANDLES = new Set([
   'dexscreener',
   'gmgnai',
   'webradar',
+  'larpcheckfeed',
 ]);
 
 function isMetadataProjectOrNewsProfile(
   cand: HuntedSignalCandidate,
   tokenSymbol: string
 ): boolean {
-  if (cand.discoveredVia === 'reddit_feed') return true;
+  if (cand.discoveredVia === 'reddit_feed' || cand.discoveredVia === 'larpcheck_feed') return true;
   const lower = cand.handle.replace(/^@/, '').trim().toLowerCase();
   if (!lower) return true;
-  if (lower.startsWith('rd_') || lower === 'fomotrending' || lower === 'fomotrader') return true;
+  if (
+    lower.startsWith('rd_') ||
+    lower === 'fomotrending' ||
+    lower === 'fomotrader' ||
+    lower === 'larpcheckfeed'
+  ) {
+    return true;
+  }
   if (NON_KOL_PROJECT_NEWS_HANDLES.has(lower)) return true;
   if (cand.tweetId) return false;
   if (
@@ -938,55 +948,62 @@ export class IngestPipeline {
       if (!skipAsProjectOrNewsProfile) {
         const existingKol = this.deps.kolStore.get(cand.handle);
         if (!existingKol) {
-          const fomoSeed =
-            cand.fomoSolWallet
-              ? {
-                  status: 'verified' as const,
-                  fomoHandle: cand.handle,
-                  solWallet: cand.fomoSolWallet,
-                  pnlUsd: cand.fomoPnlUsd ?? null,
-                  resolvedAt: nowIso,
-                }
-              : null;
-          const newKol: KolProfile = {
-            handle: cand.handle,
-            name: cand.authorName || cand.handle,
-            avatarUrl: cand.authorAvatar || null,
-            followers: cand.authorFollowers ?? null,
-            following: cand.authorFollowing ?? null,
-            tweetsCount: null,
-            joinedAt: cand.authorJoined || null,
-            verified: Boolean(cand.authorVerified),
-            description: cand.authorBio || '',
-            callsInLog: 1,
-            uniqueTokensCalled: 1,
-            avgCallIntervalMinutes: null,
-            clusteredWith: this.deps.rollingIndex.getClusteredPeersFor(cand.handle),
-            botScore: 25,
-            botReasons: ['Mới phát hiện · Đang kiểm tra hồ sơ X...'],
-            verdict: 'suspect',
-            manualOverride: null,
-            lastCheckedAt: cand.authorFollowers !== undefined ? nowIso : null,
-            discoveredVia: cand.discoveredVia,
-            discoveredAt: nowIso,
-            trackedCallsWithMc: 0,
-            winningCalls: 0,
-            x2Calls: 0,
-            winRatePct: null,
-            avgMultiplier: null,
-            bestMultiplier: null,
-            bestSymbol: null,
-            fomo: fomoSeed,
-          };
-          const scoredKol = evaluateKolBotScore(newKol, minFollowers);
-          this.deps.kolStore.set(cand.handle, scoredKol);
-          void upsertKolRecord(scoredKol);
+          const hasInlineFollowers =
+            typeof cand.authorFollowers === 'number' && Number.isFinite(cand.authorFollowers);
+          if (hasInlineFollowers && (cand.authorFollowers as number) <= 0) {
+            // Skip zero-follower accounts so they never pollute KOL storage
+          } else {
+            const fomoSeed =
+              cand.fomoSolWallet
+                ? {
+                    status: 'verified' as const,
+                    fomoHandle: cand.handle,
+                    solWallet: cand.fomoSolWallet,
+                    pnlUsd: cand.fomoPnlUsd ?? null,
+                    resolvedAt: nowIso,
+                  }
+                : null;
+            const newKol: KolProfile = {
+              handle: cand.handle,
+              name: cand.authorName || cand.handle,
+              avatarUrl: cand.authorAvatar || null,
+              followers: hasInlineFollowers ? (cand.authorFollowers as number) : null,
+              following: cand.authorFollowing ?? null,
+              tweetsCount: null,
+              joinedAt: cand.authorJoined || null,
+              verified: Boolean(cand.authorVerified),
+              description: cand.authorBio || '',
+              callsInLog: 1,
+              uniqueTokensCalled: 1,
+              avgCallIntervalMinutes: null,
+              clusteredWith: this.deps.rollingIndex.getClusteredPeersFor(cand.handle),
+              botScore: 40,
+              botReasons: ['Mới phát hiện · Đang kiểm tra hồ sơ X...'],
+              verdict: 'suspect',
+              manualOverride: null,
+              lastCheckedAt: hasInlineFollowers ? nowIso : null,
+              discoveredVia: cand.discoveredVia,
+              discoveredAt: nowIso,
+              trackedCallsWithMc: 0,
+              winningCalls: 0,
+              x2Calls: 0,
+              winRatePct: null,
+              avgMultiplier: null,
+              bestMultiplier: null,
+              bestSymbol: null,
+              fomo: fomoSeed,
+            };
+            const scoredKol = evaluateKolBotScore(newKol, minFollowers);
+            this.deps.kolStore.set(cand.handle, scoredKol);
 
-          if (cand.authorFollowers === undefined) {
-            newHandlesToAudit.set(cand.handle, cand);
+            if (hasInlineFollowers) {
+              void upsertKolRecord(scoredKol);
+            } else {
+              newHandlesToAudit.set(cand.handle, cand);
+            }
+            addedKols += 1;
+            stat.kols += 1;
           }
-          addedKols += 1;
-          stat.kols += 1;
         } else if (cand.fomoSolWallet && !existingKol.fomo) {
           const upgraded: KolProfile = {
             ...existingKol,
@@ -999,7 +1016,9 @@ export class IngestPipeline {
             },
           };
           this.deps.kolStore.set(cand.handle, upgraded);
-          void upsertKolRecord(upgraded);
+          if (upgraded.followers !== null && upgraded.followers > 0) {
+            void upsertKolRecord(upgraded);
+          }
         }
       }
 
@@ -1012,13 +1031,28 @@ export class IngestPipeline {
         toAudit.map(async (handle) => {
           const existing = this.deps.kolStore.get(handle);
           if (!existing) return;
-          const refreshed = await fetchFxTwitterProfile(handle, existing);
-          const evaluated = evaluateKolBotScore(
-            { ...refreshed, clusteredWith: this.deps.rollingIndex.getClusteredPeersFor(handle) },
-            minFollowers
-          );
-          this.deps.kolStore.set(handle, evaluated);
-          void upsertKolRecord(evaluated);
+          const res = await fetchFxTwitterProfileDetailed(handle, existing);
+          if (res.status === 'not_found' && existing.manualOverride !== 'trusted') {
+            this.deps.kolStore.delete(handle);
+            void deleteKolRecords([handle]);
+            return;
+          }
+          if (res.status === 'found') {
+            const evaluated = evaluateKolBotScore(
+              { ...res.profile, clusteredWith: this.deps.rollingIndex.getClusteredPeersFor(handle) },
+              minFollowers
+            );
+            if (
+              (evaluated.followers === null || evaluated.followers <= 0) &&
+              evaluated.manualOverride !== 'trusted'
+            ) {
+              this.deps.kolStore.delete(handle);
+              void deleteKolRecords([handle]);
+              return;
+            }
+            this.deps.kolStore.set(handle, evaluated);
+            void upsertKolRecord(evaluated);
+          }
         })
       );
     }
@@ -1382,7 +1416,12 @@ export class IngestPipeline {
       this.archiveAndPruneOutOfRangeTokens();
 
       const nowKolCheckMs = Date.now();
-      const uncheckedKols = Array.from(this.deps.kolStore.values()).filter((k) => !k.lastCheckedAt);
+      const uncheckedKols = Array.from(this.deps.kolStore.values()).filter(
+        (k) =>
+          k.manualOverride !== 'trusted' &&
+          (!k.lastCheckedAt ||
+            (k.followers === null && nowKolCheckMs - (Date.parse(k.lastCheckedAt) || 0) >= 10 * 60_000))
+      );
       const dueStaleKols =
         uncheckedKols.length > 0
           ? uncheckedKols
@@ -1396,15 +1435,37 @@ export class IngestPipeline {
         this.lastStaleKolRefreshAtMs = nowKolCheckMs;
         const batch = dueStaleKols.slice(0, uncheckedKols.length > 0 ? 10 : 4);
         const prevByHandle = new Map(batch.map((k) => [k.handle, k]));
-        const refreshed = await Promise.all(batch.map((k) => fetchFxTwitterProfile(k.handle, k)));
+        const refreshedResults = await Promise.all(
+          batch.map((k) => fetchFxTwitterProfileDetailed(k.handle, k))
+        );
         let anyKolMaterialChange = false;
-        for (const k of refreshed) {
-          const prev = prevByHandle.get(k.handle);
+        const handlesToDelete: string[] = [];
+        for (const res of refreshedResults) {
+          const prev = prevByHandle.get(res.profile.handle);
+          if (res.status === 'not_found' && prev?.manualOverride !== 'trusted') {
+            this.deps.kolStore.delete(res.profile.handle);
+            handlesToDelete.push(res.profile.handle);
+            anyKolMaterialChange = true;
+            continue;
+          }
+          if (res.status === 'error') {
+            continue;
+          }
+          const k = res.profile;
           const clusteredWith = this.deps.rollingIndex.getClusteredPeersFor(k.handle);
           const evaluated = evaluateKolBotScore(
             { ...k, clusteredWith },
             criteria.minFollowers
           );
+          if (
+            (evaluated.followers === null || evaluated.followers <= 0) &&
+            evaluated.manualOverride !== 'trusted'
+          ) {
+            this.deps.kolStore.delete(k.handle);
+            handlesToDelete.push(k.handle);
+            anyKolMaterialChange = true;
+            continue;
+          }
           this.deps.kolStore.set(k.handle, evaluated);
 
           const materialChanged =
@@ -1421,6 +1482,9 @@ export class IngestPipeline {
             anyKolMaterialChange = true;
             void upsertKolRecord(evaluated);
           }
+        }
+        if (handlesToDelete.length > 0) {
+          void deleteKolRecords(handlesToDelete);
         }
         if (anyKolMaterialChange) {
           this.deps.broadcast({
@@ -1560,12 +1624,17 @@ export class IngestPipeline {
               if (idx !== -1) {
                 tok.calls[idx] = updatedCall;
               }
-              if (authorData && !this.deps.kolStore.has(call.handle)) {
+              if (
+                authorData &&
+                typeof authorData.followers === 'number' &&
+                authorData.followers > 0 &&
+                !this.deps.kolStore.has(call.handle)
+              ) {
                 const newKol: KolProfile = {
                   handle: call.handle,
                   name: authorData.name || call.handle,
                   avatarUrl: authorData.avatar_url || null,
-                  followers: authorData.followers ?? null,
+                  followers: authorData.followers,
                   following: authorData.following ?? null,
                   tweetsCount: null,
                   joinedAt: authorData.joined || null,
@@ -1577,7 +1646,7 @@ export class IngestPipeline {
                   clusteredWith: this.deps.rollingIndex.getClusteredPeersFor(call.handle),
                   botScore: 20,
                   botReasons: [],
-                  verdict: 'human_kol',
+                  verdict: 'suspect',
                   manualOverride: null,
                   lastCheckedAt: new Date().toISOString(),
                   discoveredVia: 'log_file',

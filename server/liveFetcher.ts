@@ -488,6 +488,120 @@ interface FxUserResponse {
     description?: string;
     verification?: { verified?: boolean };
   };
+  meta?: unknown;
+}
+
+export interface FxProfileFetchResult {
+  profile: KolProfile;
+  status: 'found' | 'not_found' | 'error';
+}
+
+export async function fetchFxTwitterProfileDetailed(
+  handle: string,
+  base: KolProfile,
+  options?: { allowMonidFallback?: boolean }
+): Promise<FxProfileFetchResult> {
+  const cleanHandle = handle.replace(/^@/, '').trim();
+  if (!cleanHandle || !/^[A-Za-z0-9_]{1,25}$/.test(cleanHandle) || cleanHandle.toLowerCase().startsWith('rd_')) {
+    return {
+      profile: {
+        ...base,
+        lastCheckedAt: new Date().toISOString(),
+      },
+      status: 'not_found',
+    };
+  }
+
+  let fxStatus: 'found' | 'not_found' | 'error' = 'error';
+  let fxUser: FxUserResponse['user'] | null = null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(`https://api.fxtwitter.com/${encodeURIComponent(cleanHandle)}`, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'SolPulseRadar/1.0',
+        Accept: 'application/json',
+      },
+    });
+
+    if (res.status === 404) {
+      fxStatus = 'not_found';
+    } else if (res.ok) {
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const data = (await res.json()) as FxUserResponse;
+        if (data?.user && typeof data.user === 'object') {
+          fxUser = data.user;
+          fxStatus = 'found';
+        } else if (data?.code === 404 || data?.meta) {
+          fxStatus = 'not_found';
+        }
+      } else {
+        // FxTwitter serves HTML fallback when a profile path does not exist on X
+        fxStatus = 'not_found';
+      }
+    } else {
+      fxStatus = 'error';
+    }
+  } catch {
+    fxStatus = 'error';
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (fxStatus === 'found' && fxUser) {
+    return {
+      profile: {
+        ...base,
+        name: fxUser.name || base.name,
+        avatarUrl: fxUser.avatar_url || base.avatarUrl,
+        followers: typeof fxUser.followers === 'number' ? fxUser.followers : base.followers,
+        following: typeof fxUser.following === 'number' ? fxUser.following : base.following,
+        tweetsCount: typeof fxUser.tweets === 'number' ? fxUser.tweets : base.tweetsCount,
+        joinedAt: fxUser.joined || base.joinedAt,
+        verified: Boolean(fxUser.verification?.verified),
+        description: fxUser.description || base.description,
+        lastCheckedAt: new Date().toISOString(),
+      },
+      status: 'found',
+    };
+  }
+
+  if (options?.allowMonidFallback && hasMonidApiKey()) {
+    try {
+      const monidUser = await fetchProfileWithMonid(cleanHandle);
+      if (monidUser) {
+        return {
+          profile: {
+            ...base,
+            name: monidUser.name || base.name,
+            avatarUrl: monidUser.avatarUrl || base.avatarUrl,
+            followers: typeof monidUser.followers === 'number' ? monidUser.followers : base.followers,
+            following: typeof monidUser.following === 'number' ? monidUser.following : base.following,
+            tweetsCount:
+              typeof monidUser.tweetsCount === 'number' ? monidUser.tweetsCount : base.tweetsCount,
+            joinedAt: monidUser.joinedAt || base.joinedAt,
+            verified: Boolean(monidUser.verified),
+            description: monidUser.description || base.description,
+            lastCheckedAt: new Date().toISOString(),
+          },
+          status: 'found',
+        };
+      }
+    } catch {
+      // Fallback
+    }
+  }
+
+  return {
+    profile: {
+      ...base,
+      lastCheckedAt: fxStatus === 'not_found' ? new Date().toISOString() : base.lastCheckedAt,
+    },
+    status: fxStatus,
+  };
 }
 
 export async function fetchFxTwitterProfile(
@@ -495,49 +609,8 @@ export async function fetchFxTwitterProfile(
   base: KolProfile,
   options?: { allowMonidFallback?: boolean }
 ): Promise<KolProfile> {
-  const data = await fetchJsonWithTimeout<FxUserResponse>(
-    `https://api.fxtwitter.com/${encodeURIComponent(handle)}`
-  );
-  if (!data?.user) {
-    if (options?.allowMonidFallback && hasMonidApiKey()) {
-      try {
-        const monidUser = await fetchProfileWithMonid(handle);
-        if (monidUser) {
-          return {
-            ...base,
-            name: monidUser.name || base.name,
-            avatarUrl: monidUser.avatarUrl || base.avatarUrl,
-            followers: typeof monidUser.followers === 'number' ? monidUser.followers : base.followers,
-            following: typeof monidUser.following === 'number' ? monidUser.following : base.following,
-            tweetsCount: typeof monidUser.tweetsCount === 'number' ? monidUser.tweetsCount : base.tweetsCount,
-            joinedAt: monidUser.joinedAt || base.joinedAt,
-            verified: Boolean(monidUser.verified),
-            description: monidUser.description || base.description,
-            lastCheckedAt: new Date().toISOString(),
-          };
-        }
-      } catch {
-        // Fallback to base
-      }
-    }
-    return {
-      ...base,
-      lastCheckedAt: new Date().toISOString(),
-    };
-  }
-  const u = data.user;
-  return {
-    ...base,
-    name: u.name || base.name,
-    avatarUrl: u.avatar_url || base.avatarUrl,
-    followers: typeof u.followers === 'number' ? u.followers : base.followers,
-    following: typeof u.following === 'number' ? u.following : base.following,
-    tweetsCount: typeof u.tweets === 'number' ? u.tweets : base.tweetsCount,
-    joinedAt: u.joined || base.joinedAt,
-    verified: Boolean(u.verification?.verified),
-    description: u.description || base.description,
-    lastCheckedAt: new Date().toISOString(),
-  };
+  const res = await fetchFxTwitterProfileDetailed(handle, base, options);
+  return res.profile;
 }
 
 export interface FxAuthorData {
