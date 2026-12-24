@@ -717,7 +717,7 @@ async function startServer() {
     }
 
     if (hasLarpcheckApiKey() && !token.larpcheck) {
-      const larpRes = await lookupTokenWithLarpcheck(mintRaw);
+      const larpRes = await lookupTokenWithLarpcheck(mintRaw, false, true);
       if (larpRes.verification) {
         token.larpcheck = larpRes.verification;
       }
@@ -1143,7 +1143,7 @@ async function startServer() {
       });
       return;
     }
-    const larpRes = await lookupTokenWithLarpcheck(mintRaw, true);
+    const larpRes = await lookupTokenWithLarpcheck(mintRaw, true, true);
     if (larpRes.error && !larpRes.verification) {
       res.status(larpRes.rateLimited ? 429 : 502).json({ error: larpRes.error });
       return;

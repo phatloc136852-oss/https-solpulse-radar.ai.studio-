@@ -124,7 +124,10 @@ export type LarpcheckVerdict =
   | 'SCAM'
   | 'UNCHECKED';
 
+export type LarpcheckTier = 'clean' | 'caution' | 'danger' | 'unchecked';
+
 export interface TokenLarpcheckStamp {
+  id?: string | null;
   word: string;
   score: number | null;
   line: string | null;
@@ -134,7 +137,11 @@ export interface TokenLarpcheckVerification {
   checked: boolean;
   verdict: LarpcheckVerdict;
   score: number | null;
+  coinWord?: string | null;
+  coinScore?: number | null;
+  insiderPct?: number | null;
   total: number | null;
+  tier?: LarpcheckTier;
   headline: string | null;
   call: string | null;
   stamps: TokenLarpcheckStamp[];

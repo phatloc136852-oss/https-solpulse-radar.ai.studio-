@@ -81,6 +81,7 @@ import {
   verifyKolAndMintWithFomo,
 } from '../fomo.ts';
 import {
+  getCachedLarpcheckVerification,
   getLarpcheckBlockStatusMessage,
   getLarpcheckTelemetryTarget,
   hasLarpcheckApiKey,
@@ -189,6 +190,8 @@ export class IngestPipeline {
       tok.signal.tier,
       tok.larpcheck?.verdict ?? '',
       tok.larpcheck?.score ?? '',
+      tok.larpcheck?.coinWord ?? '',
+      tok.larpcheck?.tier ?? '',
     ].join('|');
   }
 
@@ -247,6 +250,16 @@ export class IngestPipeline {
       const aMulti = a.signal.tier === 'independent_confirmation' ? 2 : a.signal.tier === 'borderline' ? 1 : 0;
       const bMulti = b.signal.tier === 'independent_confirmation' ? 2 : b.signal.tier === 'borderline' ? 1 : 0;
       if (bMulti !== aMulti) return bMulti - aMulti;
+      const larpRank = (t: MonitoredToken): number => {
+        const tier = t.larpcheck?.tier;
+        if (tier === 'clean') return 0;
+        if (tier === 'caution') return 1;
+        if (!tier || tier === 'unchecked') return 2;
+        return 3; // danger pushed below clean/caution/unchecked
+      };
+      const la = larpRank(a);
+      const lb = larpRank(b);
+      if (la !== lb) return la - lb;
       const aMc = a.liveMc ?? a.logMc ?? 0;
       const bMc = b.liveMc ?? b.logMc ?? 0;
       return bMc - aMc;
@@ -764,11 +777,17 @@ export class IngestPipeline {
         };
         tok = applyDexPairToToken(tok, pair);
         tok = applyGmgnSnapshotToToken(tok, gmgnSnap);
+        const cachedLarp = cand.larpcheckVerification ?? getCachedLarpcheckVerification(cand.mint);
+        if (cachedLarp) tok.larpcheck = cachedLarp;
         addedTokens += 1;
         stat.cas += 1;
       } else {
         tok = applyDexPairToToken(tok, pair);
         tok = applyGmgnSnapshotToToken(tok, gmgnSnap);
+        const cachedLarp = cand.larpcheckVerification ?? getCachedLarpcheckVerification(cand.mint);
+        if (cachedLarp && !tok.larpcheck) {
+          tok.larpcheck = cachedLarp;
+        }
       }
 
       const effectiveTweetId = cand.tweetId || `profile-${cand.handle.toLowerCase()}`;
@@ -1646,6 +1665,9 @@ export class IngestPipeline {
           .filter((t) => {
             if (!this.isWithinPruneBuffer(t.liveMc)) return false;
             if (!t.larpcheck) return true;
+            if (t.gates.passCount >= 4 && t.larpcheck.checked && t.larpcheck.insiderPct === undefined) {
+              return true;
+            }
             if (t.larpcheck.freshUntil) {
               const freshMs = Date.parse(t.larpcheck.freshUntil);
               if (Number.isFinite(freshMs)) {
@@ -1661,12 +1683,16 @@ export class IngestPipeline {
             const bUnchecked = b.larpcheck ? 0 : 1;
             if (bUnchecked !== aUnchecked) return bUnchecked - aUnchecked;
             if (b.gates.passCount !== a.gates.passCount) return b.gates.passCount - a.gates.passCount;
+            const aMulti = a.signal.isMultiCallAlert ? 1 : 0;
+            const bMulti = b.signal.isMultiCallAlert ? 1 : 0;
+            if (bMulti !== aMulti) return bMulti - aMulti;
             return (b.totalCallCount ?? 0) - (a.totalCallCount ?? 0);
           })
           .slice(0, 2);
 
         for (const targetTok of larpTargets) {
-          const larpRes = await lookupTokenWithLarpcheck(targetTok.mint);
+          const wantHolders = targetTok.gates.passCount >= 4;
+          const larpRes = await lookupTokenWithLarpcheck(targetTok.mint, false, wantHolders);
           if (larpRes.rateLimited) break;
           if (larpRes.verification) {
             targetTok.larpcheck = larpRes.verification;

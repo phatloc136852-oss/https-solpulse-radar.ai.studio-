@@ -25,7 +25,21 @@ interface RadarTableProps {
 }
 
 type StatusFilter = 'all' | OverallStatus;
+type LarpFilter = 'hide_danger' | 'clean_only' | 'all';
 type SortKey = 'priority' | 'mc_desc' | 'holders_desc' | 'engagement_desc' | 'age_asc';
+
+function getTokenLarpTier(token: MonitoredToken): 'clean' | 'caution' | 'danger' | 'unchecked' {
+  const l = token.larpcheck;
+  if (!l || !l.checked) return 'unchecked';
+  if (l.tier) return l.tier;
+  if (l.verdict === 'LARP' || l.verdict === 'LIKELY LARP' || l.verdict === 'SCAM' || l.coinWord === 'RIGGED') {
+    return 'danger';
+  }
+  if ((l.verdict === 'REAL' || l.verdict === 'LIKELY REAL') && (l.coinWord === 'OK' || !l.coinWord)) {
+    return 'clean';
+  }
+  return 'caution';
+}
 
 function GateCell({
   pass,
@@ -76,6 +90,7 @@ export function RadarTable({
 }: RadarTableProps) {
   const { t } = useLanguage();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [larpFilter, setLarpFilter] = useState<LarpFilter>('hide_danger');
   const [onlyMultiCall, setOnlyMultiCall] = useState(false);
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('priority');
@@ -105,14 +120,28 @@ export function RadarTable({
     let pending = 0;
     let rejected = 0;
     let multiCall = 0;
+    let larpClean = 0;
+    let larpDanger = 0;
     for (const t of mcQualifiedTokens) {
       if (t.gates.overallStatus === 'matched') matched += 1;
       else if (t.gates.overallStatus === 'partial') partial += 1;
       else if (t.gates.overallStatus === 'pending') pending += 1;
       else rejected += 1;
       if (t.signal?.isMultiCallAlert) multiCall += 1;
+      const tier = getTokenLarpTier(t);
+      if (tier === 'clean') larpClean += 1;
+      else if (tier === 'danger') larpDanger += 1;
     }
-    return { total: mcQualifiedTokens.length, matched, partial, pending, rejected, multiCall };
+    return {
+      total: mcQualifiedTokens.length,
+      matched,
+      partial,
+      pending,
+      rejected,
+      multiCall,
+      larpClean,
+      larpDanger,
+    };
   }, [mcQualifiedTokens]);
 
   const filteredTokens = useMemo(() => {
@@ -120,6 +149,9 @@ export function RadarTable({
     const list = mcQualifiedTokens.filter((t) => {
       if (statusFilter !== 'all' && t.gates.overallStatus !== statusFilter) return false;
       if (onlyMultiCall && !t.signal?.isMultiCallAlert) return false;
+      const larpTier = getTokenLarpTier(t);
+      if (larpFilter === 'hide_danger' && larpTier === 'danger') return false;
+      if (larpFilter === 'clean_only' && larpTier !== 'clean') return false;
       if (!q) return true;
       return (
         t.symbol.toLowerCase().includes(q) ||
@@ -142,7 +174,7 @@ export function RadarTable({
       }
       return 0;
     });
-  }, [mcQualifiedTokens, statusFilter, onlyMultiCall, search, sortBy]);
+  }, [mcQualifiedTokens, statusFilter, larpFilter, onlyMultiCall, search, sortBy]);
 
   const handleCopy = (e: React.MouseEvent, mint: string) => {
     e.stopPropagation();
@@ -242,6 +274,46 @@ export function RadarTable({
             <GitMerge className="h-3.5 w-3.5" />
             <span>{t('radar.multicall_btn')} ({counts.multiCall})</span>
           </button>
+
+          <div
+            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#111723] p-1"
+            title="Bộ lọc Anti-LARP (chạy trên trình duyệt, 0 tốn băng thông)"
+          >
+            <button
+              type="button"
+              onClick={() => setLarpFilter('hide_danger')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                larpFilter === 'hide_danger'
+                  ? 'bg-emerald-500/15 text-emerald-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Ẩn Cờ Đỏ{counts.larpDanger > 0 ? ` (-${counts.larpDanger})` : ''}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLarpFilter('clean_only')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                larpFilter === 'clean_only'
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <span>Sạch ({counts.larpClean})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLarpFilter('all')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                larpFilter === 'all'
+                  ? 'bg-slate-800 text-slate-100'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <span>Tất cả</span>
+            </button>
+          </div>
 
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
@@ -567,22 +639,29 @@ export function RadarTable({
                                 rel="noopener noreferrer"
                                 onClick={(e) => e.stopPropagation()}
                                 className={`inline-flex items-center gap-1 hover:underline ${
-                                  token.larpcheck.verdict === 'REAL' || token.larpcheck.verdict === 'LIKELY REAL'
+                                  getTokenLarpTier(token) === 'clean'
                                     ? 'text-emerald-400'
-                                    : token.larpcheck.verdict === 'PARTLY REAL' || token.larpcheck.verdict === 'UNCLEAR'
+                                    : getTokenLarpTier(token) === 'caution'
                                       ? 'text-amber-400'
                                       : 'text-rose-400'
                                 }`}
                                 title={token.larpcheck.headline || token.larpcheck.call || 'Xem chi tiết trên Larpcheck'}
                               >
                                 <span>
-                                  {token.larpcheck.verdict === 'REAL' || token.larpcheck.verdict === 'LIKELY REAL'
+                                  {getTokenLarpTier(token) === 'clean'
                                     ? '✓'
-                                    : token.larpcheck.verdict === 'PARTLY REAL' || token.larpcheck.verdict === 'UNCLEAR'
+                                    : getTokenLarpTier(token) === 'caution'
                                       ? '⚠'
                                       : '⛔'}{' '}
-                                  Larpcheck: {token.larpcheck.verdict}
-                                  {token.larpcheck.score !== null ? ` (${token.larpcheck.score}đ)` : ''}
+                                  {token.larpcheck.verdict}
+                                  {token.larpcheck.score !== null ? ` ${token.larpcheck.score}` : ''}
+                                  {token.larpcheck.coinWord
+                                    ? ` · H:${token.larpcheck.coinWord}${token.larpcheck.coinScore !== null ? ` ${token.larpcheck.coinScore}` : ''}`
+                                    : ''}
+                                  {token.larpcheck.total !== null ? ` · Σ${token.larpcheck.total}` : ''}
+                                  {typeof token.larpcheck.insiderPct === 'number'
+                                    ? ` · Ins ${token.larpcheck.insiderPct}%`
+                                    : ''}
                                 </span>
                                 <ExternalLink className="h-2.5 w-2.5" />
                               </a>

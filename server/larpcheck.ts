@@ -1,20 +1,29 @@
-import type { LarpcheckVerdict, TokenLarpcheckStamp, TokenLarpcheckVerification } from '../src/shared/types.ts';
+import type {
+  LarpcheckTier,
+  LarpcheckVerdict,
+  TokenLarpcheckStamp,
+  TokenLarpcheckVerification,
+} from '../src/shared/types.ts';
 
 /**
  * Larpcheck Free Read-Only API v1 client (https://larpcheck.app/api/v1).
- * Uses ONLY free read endpoints (no credit consumption, no paid POST /checks):
+ * Uses ONLY free read endpoints (0 credit consumption, no paid POST /checks):
  * - GET /me -> validates key and reads rate/plan status
- * - GET /checks -> discovers recently checked Solana coins rated REAL / LIKELY REAL / PARTLY REAL
- * - GET /coins/{address} -> fetches cached Anti-LARP verdict, score, headline, call, and stamps
+ * - GET /checks -> discovers recently checked Solana coins AND caches both clean & scam verdicts
+ * - GET /coins/{address} -> fetches Narrative (story), Holder (coin fairness), Total score & stamps
+ * - GET /holders/{address} -> free summary panel for Insider % on high-priority (>=4 gate) tokens
  */
 
 const LARPCHECK_API_BASE = 'https://larpcheck.app/api/v1';
 const REQUEST_TIMEOUT_MS = 12_000;
-const FEED_POLL_INTERVAL_MS = 12 * 60_000; // 12 minutes for GET /checks feed
-const ME_POLL_INTERVAL_MS = 30 * 60_000; // 30 minutes for GET /me status
-const MIN_REQUEST_GAP_MS = 1_200; // gentle spacing for fair-use rate limit
-const CHECKED_CACHE_TTL_MS = 45 * 60_000; // 45 minutes if no freshUntil is returned
-const UNCHECKED_CACHE_TTL_MS = 25 * 60_000; // 25 minutes before re-checking an UNCHECKED coin
+const FEED_POLL_INTERVAL_MS = Math.max(
+  3 * 60_000,
+  (Number(process.env.LARPCHECK_FEED_INTERVAL_MINUTES) || 6) * 60_000
+); // Default 6 minutes (~240 calls/day), lightweight & fair-use safe
+const ME_POLL_INTERVAL_MS = 30 * 60_000;
+const MIN_REQUEST_GAP_MS = 1_200;
+const CHECKED_CACHE_TTL_MS = 45 * 60_000;
+const UNCHECKED_CACHE_TTL_MS = 25 * 60_000;
 
 const SOL_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
@@ -27,6 +36,7 @@ export interface LarpcheckFeedSignal {
   headline: string | null;
   checkUrl: string;
   calledAtIso: string;
+  verification: TokenLarpcheckVerification;
 }
 
 interface LarpcheckStampRaw {
@@ -85,6 +95,12 @@ function getLarpcheckApiKey(): string {
   return process.env.LARPCHECK_API_KEY?.trim() || '';
 }
 
+export function getCachedLarpcheckVerification(mint: string): TokenLarpcheckVerification | null {
+  const hit = coinMemoryCache.get(mint);
+  if (!hit || Date.now() >= hit.expiresAtMs) return null;
+  return hit.verification;
+}
+
 export function getLarpcheckTelemetryTarget(): string {
   if (!hasLarpcheckApiKey()) {
     return 'LARPCHECK_API_KEY · Đọc Anti-LARP Free (Fair Use)';
@@ -140,13 +156,167 @@ function parseStamps(raw: unknown): TokenLarpcheckStamp[] {
     const s = item as LarpcheckStampRaw;
     const word = typeof s.word === 'string' ? s.word.trim() : '';
     if (!word) continue;
+    const id = typeof s.id === 'string' && s.id.trim() ? s.id.trim().toLowerCase() : null;
     out.push({
-      word,
-      score: typeof s.score === 'number' && Number.isFinite(s.score) ? s.score : null,
-      line: typeof s.line === 'string' && s.line.trim() ? s.line.trim() : null,
+      id,
+      word: word.toUpperCase(),
+      score: typeof s.score === 'number' && Number.isFinite(s.score) ? Math.round(s.score) : null,
+      line:
+        typeof s.line === 'string' && s.line.trim()
+          ? s.line.trim().slice(0, 140)
+          : null,
     });
   }
-  return out.slice(0, 8);
+  // Keep payload compact for Render outbound bandwidth (prioritize story & coin stamps)
+  return out.slice(0, 4);
+}
+
+export function computeLarpcheckTier(input: {
+  checked: boolean;
+  verdict: LarpcheckVerdict;
+  score: number | null;
+  coinWord?: string | null;
+  coinScore?: number | null;
+  insiderPct?: number | null;
+  total: number | null;
+}): LarpcheckTier {
+  if (!input.checked) return 'unchecked';
+
+  const v = input.verdict;
+  const cw = (input.coinWord || '').toUpperCase();
+
+  if (
+    v === 'LARP' ||
+    v === 'LIKELY LARP' ||
+    v === 'SCAM' ||
+    cw === 'RIGGED' ||
+    (input.total !== null && input.total < 40) ||
+    (typeof input.insiderPct === 'number' && input.insiderPct >= 20)
+  ) {
+    return 'danger';
+  }
+
+  const narrativeStrong =
+    v === 'REAL' || v === 'LIKELY REAL' || (input.score !== null && input.score >= 60);
+  const holderOk =
+    cw === 'OK' ||
+    (input.coinScore !== null && input.coinScore !== undefined && input.coinScore >= 60) ||
+    (!cw && (input.total ?? input.score ?? 0) >= 65);
+  const insiderSafe =
+    input.insiderPct === null || input.insiderPct === undefined || input.insiderPct < 10;
+
+  if (narrativeStrong && holderOk && insiderSafe) {
+    return 'clean';
+  }
+
+  return 'caution';
+}
+
+function buildVerificationFromRow(params: {
+  checked: boolean;
+  row: LarpcheckRowRaw | null;
+  pageUrl: string;
+  insiderPct?: number | null;
+}): TokenLarpcheckVerification {
+  const { checked, row, pageUrl, insiderPct = null } = params;
+  const stamps = checked ? parseStamps(row?.stamps) : [];
+  const storyStamp = stamps.find((s) => s.id === 'story') ?? null;
+  const coinStamp = stamps.find((s) => s.id === 'coin') ?? null;
+
+  const verdict = normalizeVerdict(row?.verdict ?? storyStamp?.word, checked);
+  const scoreRaw =
+    typeof row?.score === 'number' && Number.isFinite(row.score)
+      ? Math.round(row.score)
+      : storyStamp?.score ?? null;
+  const totalRaw =
+    typeof row?.total === 'number' && Number.isFinite(row.total)
+      ? Math.round(row.total)
+      : null;
+
+  const coinWord = coinStamp?.word ?? null;
+  const coinScore = coinStamp?.score ?? null;
+  const freshUntil =
+    row && typeof row.freshUntil === 'string' && row.freshUntil.trim()
+      ? row.freshUntil.trim()
+      : null;
+
+  const tier = computeLarpcheckTier({
+    checked,
+    verdict,
+    score: scoreRaw,
+    coinWord,
+    coinScore,
+    insiderPct,
+    total: totalRaw,
+  });
+
+  const rawHeadline =
+    checked && typeof row?.headline === 'string' && row.headline.trim()
+      ? row.headline.trim()
+      : checked && typeof row?.title === 'string' && row.title.trim()
+        ? row.title.trim()
+        : null;
+  const rawCall =
+    checked && typeof row?.call === 'string' && row.call.trim() ? row.call.trim() : null;
+
+  return {
+    checked,
+    verdict,
+    score: scoreRaw,
+    coinWord,
+    coinScore,
+    insiderPct,
+    total: totalRaw,
+    tier,
+    headline: rawHeadline ? rawHeadline.slice(0, 140) : null,
+    call: rawCall ? rawCall.slice(0, 140) : null,
+    stamps,
+    url: (row && typeof row.url === 'string' && row.url.trim()) || pageUrl,
+    freshUntil,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+function extractInsiderPctFromHolderPanel(obj: unknown): number | null {
+  if (!obj || typeof obj !== 'object') return null;
+  const queue: unknown[] = [obj];
+  const visited = new Set<unknown>();
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (!cur || typeof cur !== 'object' || visited.has(cur)) continue;
+    visited.add(cur);
+    const rec = cur as Record<string, unknown>;
+    for (const key of [
+      'insiderPct',
+      'insidersPct',
+      'insider_pct',
+      'insiders_pct',
+      'insiderPercentage',
+      'insidersPercentage',
+      'insiderSharePct',
+      'insidersHoldPct',
+    ]) {
+      const val = rec[key];
+      if (typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 100) {
+        return Number(val.toFixed(1));
+      }
+    }
+    if (rec.insiders && typeof rec.insiders === 'object') {
+      const ins = rec.insiders as Record<string, unknown>;
+      for (const k of ['pct', 'percent', 'percentage', 'share']) {
+        const val = ins[k];
+        if (typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 100) {
+          return Number(val.toFixed(1));
+        }
+      }
+    }
+    for (const v of Object.values(rec)) {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        queue.push(v);
+      }
+    }
+  }
+  return null;
 }
 
 async function larpcheckFetchJson<T>(
@@ -273,21 +443,24 @@ export async function fetchLarpcheckMe(force = false): Promise<void> {
   const planObj =
     typeof res.data.plan === 'string'
       ? res.data.plan
-      : res.data.plan && typeof res.data.plan === 'object' && typeof (res.data.plan as Record<string, unknown>).name === 'string'
+      : res.data.plan &&
+          typeof res.data.plan === 'object' &&
+          typeof (res.data.plan as Record<string, unknown>).name === 'string'
         ? String((res.data.plan as Record<string, unknown>).name)
         : null;
-  if (planObj) {
-    accountPlanLabel = planObj;
-  } else {
-    accountPlanLabel = 'Free';
-  }
+  accountPlanLabel = planObj || 'Free';
 
   const rateObj = res.data.rate;
   if (typeof rateObj === 'string' || typeof rateObj === 'number') {
     accountRateLabel = `${rateObj} req`;
   } else if (rateObj && typeof rateObj === 'object') {
     const r = rateObj as Record<string, unknown>;
-    const limit = typeof r.limit === 'number' ? r.limit : typeof r.perMinute === 'number' ? r.perMinute : null;
+    const limit =
+      typeof r.limit === 'number'
+        ? r.limit
+        : typeof r.perMinute === 'number'
+          ? r.perMinute
+          : null;
     const rem = typeof r.remaining === 'number' ? r.remaining : null;
     if (limit !== null && rem !== null) {
       accountRateLabel = `${rem}/${limit} req`;
@@ -299,7 +472,8 @@ export async function fetchLarpcheckMe(force = false): Promise<void> {
 
 export async function lookupTokenWithLarpcheck(
   mint: string,
-  force = false
+  force = false,
+  includeHolders = false
 ): Promise<{
   verification: TokenLarpcheckVerification | null;
   error: string | null;
@@ -311,7 +485,12 @@ export async function lookupTokenWithLarpcheck(
 
   const now = Date.now();
   const cached = coinMemoryCache.get(mint);
-  if (!force && cached && now < cached.expiresAtMs) {
+  if (
+    !force &&
+    cached &&
+    now < cached.expiresAtMs &&
+    (!includeHolders || cached.verification.insiderPct !== undefined)
+  ) {
     return { verification: cached.verification, error: null };
   }
 
@@ -325,55 +504,39 @@ export async function lookupTokenWithLarpcheck(
   }
 
   const payload = res.data;
-  const latest = payload.latest ?? (Array.isArray(payload.checks) ? payload.checks[0] : null) ?? null;
+  const latest =
+    payload.latest ?? (Array.isArray(payload.checks) ? payload.checks[0] : null) ?? null;
   const isChecked = Boolean(payload.checked && latest);
-  const verdict = normalizeVerdict(latest?.verdict, isChecked);
-  const score =
-    isChecked && typeof latest?.score === 'number' && Number.isFinite(latest.score)
-      ? Math.round(latest.score)
-      : null;
-  const total =
-    isChecked && typeof latest?.total === 'number' && Number.isFinite(latest.total)
-      ? Math.round(latest.total)
-      : null;
-  const freshUntil =
-    latest && typeof latest.freshUntil === 'string' && latest.freshUntil.trim()
-      ? latest.freshUntil.trim()
-      : null;
+  const pageUrl =
+    (typeof payload.page === 'string' && payload.page.trim()) ||
+    `https://larpcheck.app/coin/${mint}`;
 
-  const verification: TokenLarpcheckVerification = {
+  let insiderPct: number | null = cached?.verification.insiderPct ?? null;
+  if (includeHolders && isChecked) {
+    const holderRes = await larpcheckFetchJson<Record<string, unknown>>(
+      `/holders/${encodeURIComponent(mint)}`
+    );
+    if (holderRes.ok && holderRes.data) {
+      insiderPct = extractInsiderPctFromHolderPanel(holderRes.data);
+    }
+  }
+
+  const verification = buildVerificationFromRow({
     checked: isChecked,
-    verdict,
-    score,
-    total,
-    headline:
-      isChecked && typeof latest?.headline === 'string' && latest.headline.trim()
-        ? latest.headline.trim()
-        : isChecked && typeof latest?.title === 'string' && latest.title.trim()
-          ? latest.title.trim()
-          : null,
-    call:
-      isChecked && typeof latest?.call === 'string' && latest.call.trim()
-        ? latest.call.trim()
-        : null,
-    stamps: isChecked ? parseStamps(latest?.stamps) : [],
-    url:
-      (latest && typeof latest.url === 'string' && latest.url.trim()) ||
-      (typeof payload.page === 'string' && payload.page.trim()) ||
-      `https://larpcheck.app/coin/${mint}`,
-    freshUntil,
-    checkedAt: new Date().toISOString(),
-  };
+    row: latest,
+    pageUrl,
+    insiderPct,
+  });
 
   let expiresAtMs = now + (isChecked ? CHECKED_CACHE_TTL_MS : UNCHECKED_CACHE_TTL_MS);
-  if (freshUntil) {
-    const parsedFresh = Date.parse(freshUntil);
+  if (verification.freshUntil) {
+    const parsedFresh = Date.parse(verification.freshUntil);
     if (Number.isFinite(parsedFresh) && parsedFresh > now) {
       expiresAtMs = Math.min(parsedFresh, now + 6 * 60 * 60_000);
     }
   }
 
-  if (coinMemoryCache.size >= 600) {
+  if (coinMemoryCache.size >= 800) {
     const oldest = coinMemoryCache.keys().next().value;
     if (oldest) coinMemoryCache.delete(oldest);
   }
@@ -408,9 +571,9 @@ export async function pollLarpcheckFeedDiscovery(force = false): Promise<{
   lastFeedPollAtMs = now;
   await fetchLarpcheckMe(force);
 
-  const res = await larpcheckFetchJson<{ rows?: LarpcheckRowRaw[]; checks?: LarpcheckRowRaw[] } | LarpcheckRowRaw[]>(
-    '/checks'
-  );
+  const res = await larpcheckFetchJson<
+    { rows?: LarpcheckRowRaw[]; checks?: LarpcheckRowRaw[] } | LarpcheckRowRaw[]
+  >('/checks');
   if (!res.ok || !res.data) {
     return {
       signals: [],
@@ -436,66 +599,63 @@ export async function pollLarpcheckFeedDiscovery(force = false): Promise<{
     if (row.status !== 'done') continue;
     if (row.kind !== 'coin' && typeof row.coin !== 'string') continue;
 
-    const mintRaw = typeof row.coin === 'string' ? row.coin.trim() : typeof row.input === 'string' ? row.input.trim() : '';
+    const mintRaw =
+      typeof row.coin === 'string'
+        ? row.coin.trim()
+        : typeof row.input === 'string'
+          ? row.input.trim()
+          : '';
     if (!SOL_MINT_RE.test(mintRaw)) continue;
     if (seenMints.has(mintRaw)) continue;
-
-    const verdict = normalizeVerdict(row.verdict, true);
-    const score = typeof row.score === 'number' && Number.isFinite(row.score) ? Math.round(row.score) : null;
-
-    // Only pull legitimate / non-LARP Solana coins into Radar discovery
-    const isPromising =
-      verdict === 'REAL' ||
-      verdict === 'LIKELY REAL' ||
-      (verdict === 'PARTLY REAL' && (score ?? 0) >= 60);
-    if (!isPromising) continue;
-
     seenMints.add(mintRaw);
-    const checkId = typeof row.id === 'string' && row.id.trim() ? row.id.trim() : mintRaw;
+
     const checkUrl =
       typeof row.url === 'string' && row.url.trim()
         ? row.url.trim()
         : `https://larpcheck.app/coin/${mintRaw}`;
 
-    const headline =
-      typeof row.headline === 'string' && row.headline.trim()
-        ? row.headline.trim()
-        : typeof row.title === 'string' && row.title.trim()
-          ? row.title.trim()
-          : null;
+    const verification = buildVerificationFromRow({
+      checked: true,
+      row,
+      pageUrl: checkUrl,
+    });
 
-    const callLine = typeof row.call === 'string' && row.call.trim() ? row.call.trim() : null;
-
-    // Prime coin cache from feed row so Radar doesn't need an extra GET /coins call right away
-    if (!coinMemoryCache.has(mintRaw)) {
-      coinMemoryCache.set(mintRaw, {
-        verification: {
-          checked: true,
-          verdict,
-          score,
-          total: typeof row.total === 'number' && Number.isFinite(row.total) ? Math.round(row.total) : null,
-          headline,
-          call: callLine,
-          stamps: parseStamps(row.stamps),
-          url: checkUrl,
-          freshUntil: typeof row.freshUntil === 'string' ? row.freshUntil : null,
-          checkedAt: new Date().toISOString(),
-        },
-        expiresAtMs: Date.now() + CHECKED_CACHE_TTL_MS,
-      });
+    // Cache ALL rows (both clean and LARP/SCAM/RIGGED) so other hunters immediately see danger flags with 0 extra API calls
+    if (coinMemoryCache.size >= 800) {
+      const oldest = coinMemoryCache.keys().next().value;
+      if (oldest) coinMemoryCache.delete(oldest);
     }
+    coinMemoryCache.set(mintRaw, {
+      verification,
+      expiresAtMs: Date.now() + CHECKED_CACHE_TTL_MS,
+    });
+
+    // Only emit clean/promising coins into Radar discovery (never seed LARP/SCAM/RIGGED from feed)
+    const isPromising =
+      verification.tier === 'clean' ||
+      verification.verdict === 'REAL' ||
+      verification.verdict === 'LIKELY REAL' ||
+      (verification.verdict === 'PARTLY REAL' && (verification.score ?? 0) >= 60);
+
+    if (!isPromising || verification.tier === 'danger') continue;
+
+    const checkId = typeof row.id === 'string' && row.id.trim() ? row.id.trim() : mintRaw;
 
     signals.push({
       eventId: `larpcheck-${checkId}`,
       mint: mintRaw,
-      verdict,
-      score,
-      headline: headline || callLine || `Larpcheck ${verdict}`,
+      verdict: verification.verdict,
+      score: verification.score,
+      headline:
+        verification.headline ||
+        verification.call ||
+        `Larpcheck ${verification.verdict}`,
       checkUrl,
       calledAtIso:
         typeof row.created === 'string' && Number.isFinite(Date.parse(row.created))
           ? row.created
           : new Date().toISOString(),
+      verification,
     });
   }
 

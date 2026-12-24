@@ -345,6 +345,78 @@ export function TokenInspector({
 
               {token.larpcheck?.checked ? (
                 <>
+                  <div className="grid grid-cols-3 gap-2 rounded-md border border-white/[0.06] bg-[#0B0F17] p-2.5">
+                    <div>
+                      <span className="block text-[10px] uppercase tracking-wide text-slate-500">
+                        Narrative
+                      </span>
+                      <span
+                        className={`mt-0.5 block font-semibold ${
+                          token.larpcheck.verdict === 'REAL' || token.larpcheck.verdict === 'LIKELY REAL'
+                            ? 'text-emerald-400'
+                            : token.larpcheck.verdict === 'PARTLY REAL' || token.larpcheck.verdict === 'UNCLEAR'
+                              ? 'text-amber-400'
+                              : 'text-rose-400'
+                        }`}
+                      >
+                        {token.larpcheck.verdict}
+                      </span>
+                      <span className="font-mono-tabular text-[11px] text-slate-300">
+                        {token.larpcheck.score !== null ? `${token.larpcheck.score}/100` : '—'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="block text-[10px] uppercase tracking-wide text-slate-500">
+                        Holder
+                      </span>
+                      <span
+                        className={`mt-0.5 block font-semibold ${
+                          token.larpcheck.coinWord === 'OK'
+                            ? 'text-emerald-400'
+                            : token.larpcheck.coinWord === 'RIGGED'
+                              ? 'text-rose-400'
+                              : token.larpcheck.coinWord
+                                ? 'text-amber-400'
+                                : 'text-slate-400'
+                        }`}
+                      >
+                        {token.larpcheck.coinWord || '—'}
+                      </span>
+                      <span className="font-mono-tabular text-[11px] text-slate-300">
+                        {token.larpcheck.coinScore !== null && token.larpcheck.coinScore !== undefined
+                          ? `${token.larpcheck.coinScore}/100`
+                          : '—'}
+                        {typeof token.larpcheck.insiderPct === 'number'
+                          ? ` · Ins ${token.larpcheck.insiderPct}%`
+                          : ''}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="block text-[10px] uppercase tracking-wide text-slate-500">
+                        Điểm tổng
+                      </span>
+                      <span
+                        className={`mt-0.5 block font-semibold ${
+                          token.larpcheck.tier === 'clean'
+                            ? 'text-emerald-400'
+                            : token.larpcheck.tier === 'danger'
+                              ? 'text-rose-400'
+                              : 'text-amber-400'
+                        }`}
+                      >
+                        {token.larpcheck.tier === 'clean'
+                          ? 'Sạch'
+                          : token.larpcheck.tier === 'danger'
+                            ? 'Cờ đỏ'
+                            : 'Soi thêm'}
+                      </span>
+                      <span className="font-mono-tabular text-[11px] text-slate-300">
+                        {token.larpcheck.total !== null ? `${token.larpcheck.total}/100` : '—'}
+                      </span>
+                    </div>
+                  </div>
                   {token.larpcheck.headline && (
                     <p className="text-[11px] text-slate-200 font-medium">{token.larpcheck.headline}</p>
                   )}

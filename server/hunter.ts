@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DiscoverySourceKind, FilterCriteria, KolHunterSource } from '../src/shared/types.ts';
+import type {
+  DiscoverySourceKind,
+  FilterCriteria,
+  KolHunterSource,
+  TokenLarpcheckVerification,
+} from '../src/shared/types.ts';
 import {
   fetchGmgnCalloutGlobal,
   fetchGmgnSolanaRank,
@@ -2069,6 +2074,7 @@ export async function runXSearchApiSource(
 export interface HuntedSignalCandidateWithFomo extends HuntedSignalCandidate {
   fomoSolWallet?: string | null;
   fomoPnlUsd?: number | null;
+  larpcheckVerification?: TokenLarpcheckVerification | null;
 }
 
 export async function runRedditHunterSource(
@@ -2191,6 +2197,7 @@ export async function runLarpcheckHunterSource(
     text: `[Larpcheck ${s.verdict}${s.score !== null ? ` ${s.score}/100` : ''}] ${s.headline || ''}`.trim().slice(0, 280),
     discoveredVia: 'larpcheck_feed',
     sourceId,
+    larpcheckVerification: s.verification,
   }));
 
   return { candidates, error: null };
