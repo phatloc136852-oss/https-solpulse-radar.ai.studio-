@@ -116,6 +116,7 @@ function isMetadataProjectOrNewsProfile(
   tokenSymbol: string
 ): boolean {
   if (cand.discoveredVia === 'reddit_feed' || cand.discoveredVia === 'larpcheck_feed') return true;
+  if (cand.discoveredVia === 'gmgn_kol_feed' && cand.gmgnIsKol !== true) return true;
   const lower = cand.handle.replace(/^@/, '').trim().toLowerCase();
   if (!lower) return true;
   if (
@@ -1042,9 +1043,13 @@ export class IngestPipeline {
               { ...res.profile, clusteredWith: this.deps.rollingIndex.getClusteredPeersFor(handle) },
               minFollowers
             );
+            const requiredMinFollowers = Math.max(300, minFollowers);
+            const belowGmgnMin =
+              evaluated.discoveredVia === 'gmgn_kol_feed' &&
+              (evaluated.followers === null || evaluated.followers < requiredMinFollowers);
             if (
-              (evaluated.followers === null || evaluated.followers <= 0) &&
-              evaluated.manualOverride !== 'trusted'
+              evaluated.manualOverride !== 'trusted' &&
+              (evaluated.followers === null || evaluated.followers <= 0 || belowGmgnMin)
             ) {
               this.deps.kolStore.delete(handle);
               void deleteKolRecords([handle]);
@@ -1457,9 +1462,13 @@ export class IngestPipeline {
             { ...k, clusteredWith },
             criteria.minFollowers
           );
+          const requiredMinFollowers = Math.max(300, criteria.minFollowers);
+          const belowGmgnMin =
+            evaluated.discoveredVia === 'gmgn_kol_feed' &&
+            (evaluated.followers === null || evaluated.followers < requiredMinFollowers);
           if (
-            (evaluated.followers === null || evaluated.followers <= 0) &&
-            evaluated.manualOverride !== 'trusted'
+            evaluated.manualOverride !== 'trusted' &&
+            (evaluated.followers === null || evaluated.followers <= 0 || belowGmgnMin)
           ) {
             this.deps.kolStore.delete(k.handle);
             handlesToDelete.push(k.handle);

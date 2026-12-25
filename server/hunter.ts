@@ -226,6 +226,7 @@ export interface HuntedSignalCandidate {
   text: string | null;
   discoveredVia: DiscoverySourceKind;
   sourceId: string;
+  gmgnIsKol?: boolean;
   likes?: number | null;
   retweets?: number | null;
   replies?: number | null;
@@ -714,6 +715,7 @@ export async function runGmgnCalloutHunterSource(
       text: thesis,
       discoveredVia: 'gmgn_kol_feed',
       sourceId,
+      gmgnIsKol: entry.isKol,
     });
   }
 

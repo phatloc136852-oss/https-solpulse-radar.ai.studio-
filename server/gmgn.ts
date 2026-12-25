@@ -141,7 +141,12 @@ export function applyGmgnSnapshotToToken(
     holders: snap.holders !== null ? snap.holders : token.holders,
     holdersSource:
       snap.holders !== null ? (token.holdersSource ?? 'gmgn') : token.holdersSource,
-    top10Pct: snap.top10Pct !== null ? snap.top10Pct : token.top10Pct,
+    top10Pct:
+      token.top10Pct !== null && token.holdersSource === 'rugcheck'
+        ? token.top10Pct
+        : snap.top10Pct !== null
+          ? snap.top10Pct
+          : token.top10Pct,
     lpLockedPct:
       snap.lpLockedPct !== null && token.lpLockedPct === null
         ? snap.lpLockedPct

@@ -348,11 +348,16 @@ async function bootHydrateState(): Promise<void> {
             kol.discoveredVia === 'gmgn_smart_rank' ||
             kol.discoveredVia === 'reddit_feed' ||
             kol.discoveredVia === 'larpcheck_feed';
+          const requiredMinFollowers = Math.max(300, criteria.minFollowers);
+          const belowGmgnMin =
+            kol.discoveredVia === 'gmgn_kol_feed' &&
+            (kol.followers === null || kol.followers < requiredMinFollowers);
           if (
             kol.manualOverride !== 'trusted' &&
             (kol.followers === null ||
               kol.followers <= 0 ||
               isProjectSocialSource ||
+              belowGmgnMin ||
               lower.startsWith('rd_') ||
               lower === 'fomotrending' ||
               lower === 'fomotrader' ||
