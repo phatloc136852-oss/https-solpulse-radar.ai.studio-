@@ -353,7 +353,7 @@ export function getMonidTelemetryTarget(waitingGate5 = false): string {
       : q.hourlyExhausted
         ? 'Chờ reset giờ'
         : waitingGate5
-          ? 'Chờ mục tiêu Gate 5'
+          ? 'Discovery X · Sẵn sàng Gate 5'
           : 'Sẵn sàng bắn Gate 5';
   return `SFT ${q.callsToday}/${q.dailyBudget}/ngày · ${q.callsInHour}/${q.hourlyBudget}/h · 429:${q.error429Today} · ${statusTag}`;
 }

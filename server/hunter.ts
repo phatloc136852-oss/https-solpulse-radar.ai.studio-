@@ -36,8 +36,18 @@ import {
 } from './larpcheck.ts';
 
 let monidSniperCursor = 0;
+let monidDiscoveryCursor = 0;
+let lastMonidDiscoveryAtMs = 0;
 const MONID_SNIPER_COOLDOWN_MS = 12 * 60_000;
+const MONID_DISCOVERY_MIN_INTERVAL_MS = 12 * 60_000;
 const monidSnipedAtMs = new Map<string, number>();
+const MONID_DISCOVERY_QUERIES = [
+  'pump.fun solana',
+  'dexscreener.com/solana',
+  'gmgn.ai/sol/token',
+  'solana memecoin ca',
+  'debot.ai/token/solana',
+];
 
 const REQUEST_TIMEOUT_MS = 8000;
 const APIFY_TIMEOUT_MS = 60000;
@@ -1438,30 +1448,38 @@ function pickMonidSearchPlan(
   sniperTargets: Gate5SniperTarget[],
   nowMs: number,
   force = false
-): { query: string; sniperTarget: Gate5SniperTarget } | null {
+): { query: string; sniperTarget: Gate5SniperTarget | null; isDiscovery: boolean } | null {
   const eligibleSniper = sniperTargets.filter(
     (t) => nowMs - (monidSnipedAtMs.get(t.mint) ?? 0) >= MONID_SNIPER_COOLDOWN_MS
   );
   const chosenPool = eligibleSniper.length > 0 ? eligibleSniper : force ? sniperTargets : [];
-  if (chosenPool.length === 0) {
-    return null;
+  if (chosenPool.length > 0) {
+    const idx = monidSniperCursor % chosenPool.length;
+    const modeCursor = Math.floor(monidSniperCursor / chosenPool.length);
+    monidSniperCursor = (monidSniperCursor + 1) % 1000;
+
+    const target = chosenPool[idx];
+    const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
+    const primaryHandle = target.handles.find((h) => /^[A-Za-z0-9_]{1,30}$/.test(h));
+    // Alternate between exact CA and handle + $SYMBOL so Google-backed X Search catches symbol-only KOL tweets
+    if (primaryHandle && cleanSym.length >= 2 && modeCursor % 2 === 1) {
+      return { query: `${primaryHandle} ${cleanSym}`, sniperTarget: target, isDiscovery: false };
+    }
+    if (cleanSym.length >= 3 && modeCursor % 3 === 2) {
+      return { query: `$${cleanSym} solana`, sniperTarget: target, isDiscovery: false };
+    }
+    return { query: target.mint, sniperTarget: target, isDiscovery: false };
   }
 
-  const idx = monidSniperCursor % chosenPool.length;
-  const modeCursor = Math.floor(monidSniperCursor / chosenPool.length);
-  monidSniperCursor = (monidSniperCursor + 1) % 1000;
+  // Light discovery fallback when no Gate 5 sniper targets are due
+  if (force || nowMs - lastMonidDiscoveryAtMs >= MONID_DISCOVERY_MIN_INTERVAL_MS) {
+    lastMonidDiscoveryAtMs = nowMs;
+    const query = MONID_DISCOVERY_QUERIES[monidDiscoveryCursor % MONID_DISCOVERY_QUERIES.length];
+    monidDiscoveryCursor = (monidDiscoveryCursor + 1) % 1000;
+    return { query, sniperTarget: null, isDiscovery: true };
+  }
 
-  const target = chosenPool[idx];
-  const cleanSym = target.symbol.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
-  const primaryHandle = target.handles.find((h) => /^[A-Za-z0-9_]{1,30}$/.test(h));
-  // Alternate between exact CA and handle + $SYMBOL so Google-backed X Search catches symbol-only KOL tweets
-  if (primaryHandle && cleanSym.length >= 2 && modeCursor % 2 === 1) {
-    return { query: `${primaryHandle} ${cleanSym}`, sniperTarget: target };
-  }
-  if (cleanSym.length >= 3 && modeCursor % 3 === 2) {
-    return { query: `$${cleanSym} solana`, sniperTarget: target };
-  }
-  return { query: target.mint, sniperTarget: target };
+  return null;
 }
 
 interface ApifyRunRecord {
@@ -1899,10 +1917,12 @@ export async function runXSearchApiSource(
         }
       } else {
         try {
-          monidSnipedAtMs.set(plan.sniperTarget.mint, nowMs);
-          if (monidSnipedAtMs.size > 200) {
-            const oldest = monidSnipedAtMs.keys().next().value;
-            if (oldest) monidSnipedAtMs.delete(oldest);
+          if (plan.sniperTarget) {
+            monidSnipedAtMs.set(plan.sniperTarget.mint, nowMs);
+            if (monidSnipedAtMs.size > 200) {
+              const oldest = monidSnipedAtMs.keys().next().value;
+              if (oldest) monidSnipedAtMs.delete(oldest);
+            }
           }
 
           const tweets = await searchXWithMonid(plan.query, 10, force);

@@ -575,7 +575,7 @@ export async function fetchFxTwitterProfileDetailed(
     };
   }
 
-  if (options?.allowMonidFallback && hasMonidApiKey()) {
+  if (fxStatus === 'error' && options?.allowMonidFallback && hasMonidApiKey()) {
     try {
       const monidUser = await fetchProfileWithMonid(cleanHandle);
       if (monidUser) {
