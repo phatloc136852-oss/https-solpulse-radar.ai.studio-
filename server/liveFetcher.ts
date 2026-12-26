@@ -532,15 +532,21 @@ export async function fetchFxTwitterProfileDetailed(
       const ct = res.headers.get('content-type') || '';
       if (ct.includes('application/json')) {
         const data = (await res.json()) as FxUserResponse;
+        const metaTitle =
+          data?.meta && typeof data.meta === 'object' && 'title' in data.meta
+            ? String((data.meta as { title?: unknown }).title ?? '')
+            : '';
         if (data?.user && typeof data.user === 'object') {
           fxUser = data.user;
           fxStatus = 'found';
-        } else if (data?.code === 404 || data?.meta) {
+        } else if (data?.code === 404 || /fxembed/i.test(metaTitle)) {
           fxStatus = 'not_found';
+        } else {
+          fxStatus = 'error';
         }
       } else {
-        // FxTwitter serves HTML fallback when a profile path does not exist on X
-        fxStatus = 'not_found';
+        // Non-JSON 200 (e.g. Cloudflare challenge / rate-limit HTML) must NOT delete valid KOLs
+        fxStatus = 'error';
       }
     } else {
       fxStatus = 'error';

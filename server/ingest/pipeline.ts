@@ -176,6 +176,7 @@ export class IngestPipeline {
   private tweetEngagementFetchedAtMs = new Map<string, number>();
   private seenRawEventKeys = new Set<string>();
   private hydratedTop10ThisBoot = new Set<string>();
+  private rejectedKolCache = new Map<string, number>();
   private lastTokenDbSync = new Map<string, { atMs: number; stateHash: string }>();
   private lastStaleKolRefreshAtMs = 0;
   private lastHunterSourcesSyncDigest = '';
@@ -184,6 +185,35 @@ export class IngestPipeline {
   private static readonly TOKEN_DB_SYNC_INTERVAL_MS = 5 * 60_000;
   private static readonly STALE_KOL_TTL_MS = 12 * 60 * 60_000;
   private static readonly STALE_KOL_BATCH_INTERVAL_MS = 4 * 60_000;
+  private static readonly REJECTED_KOL_TTL_MS = 6 * 60 * 60_000;
+  private static readonly REJECTED_KOL_CACHE_MAX = 1500;
+
+  private isKolRecentlyRejected(handle: string, nowMs = Date.now()): boolean {
+    const key = handle.replace(/^@/, '').trim().toLowerCase();
+    const exp = this.rejectedKolCache.get(key);
+    if (!exp) return false;
+    if (nowMs >= exp) {
+      this.rejectedKolCache.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  private markKolRejected(handle: string, nowMs = Date.now()): void {
+    const key = handle.replace(/^@/, '').trim().toLowerCase();
+    if (!key) return;
+    if (this.rejectedKolCache.size >= IngestPipeline.REJECTED_KOL_CACHE_MAX) {
+      for (const [k, exp] of this.rejectedKolCache.entries()) {
+        if (nowMs >= exp) this.rejectedKolCache.delete(k);
+      }
+      while (this.rejectedKolCache.size >= IngestPipeline.REJECTED_KOL_CACHE_MAX) {
+        const oldest = this.rejectedKolCache.keys().next().value;
+        if (!oldest) break;
+        this.rejectedKolCache.delete(oldest);
+      }
+    }
+    this.rejectedKolCache.set(key, nowMs + IngestPipeline.REJECTED_KOL_TTL_MS);
+  }
 
   constructor(deps: IngestPipelineDeps) {
     this.deps = deps;
@@ -949,10 +979,14 @@ export class IngestPipeline {
       if (!skipAsProjectOrNewsProfile) {
         const existingKol = this.deps.kolStore.get(cand.handle);
         if (!existingKol) {
+          if (this.isKolRecentlyRejected(cand.handle)) {
+            perSourceStats.set(cand.sourceId, stat);
+            continue;
+          }
           const hasInlineFollowers =
             typeof cand.authorFollowers === 'number' && Number.isFinite(cand.authorFollowers);
           if (hasInlineFollowers && (cand.authorFollowers as number) <= 0) {
-            // Skip zero-follower accounts so they never pollute KOL storage
+            this.markKolRejected(cand.handle);
           } else {
             const fomoSeed =
               cand.fomoSolWallet
@@ -1035,6 +1069,7 @@ export class IngestPipeline {
           const res = await fetchFxTwitterProfileDetailed(handle, existing);
           if (res.status === 'not_found' && existing.manualOverride !== 'trusted') {
             this.deps.kolStore.delete(handle);
+            this.markKolRejected(handle);
             void deleteKolRecords([handle]);
             return;
           }
@@ -1052,6 +1087,7 @@ export class IngestPipeline {
               (evaluated.followers === null || evaluated.followers <= 0 || belowGmgnMin)
             ) {
               this.deps.kolStore.delete(handle);
+              this.markKolRejected(handle);
               void deleteKolRecords([handle]);
               return;
             }
@@ -1449,6 +1485,7 @@ export class IngestPipeline {
           const prev = prevByHandle.get(res.profile.handle);
           if (res.status === 'not_found' && prev?.manualOverride !== 'trusted') {
             this.deps.kolStore.delete(res.profile.handle);
+            this.markKolRejected(res.profile.handle);
             handlesToDelete.push(res.profile.handle);
             anyKolMaterialChange = true;
             continue;
@@ -1471,6 +1508,7 @@ export class IngestPipeline {
             (evaluated.followers === null || evaluated.followers <= 0 || belowGmgnMin)
           ) {
             this.deps.kolStore.delete(k.handle);
+            this.markKolRejected(k.handle);
             handlesToDelete.push(k.handle);
             anyKolMaterialChange = true;
             continue;
