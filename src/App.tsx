@@ -292,11 +292,17 @@ export default function App() {
   };
 
   const handleUpdateCriteria = async (next: FilterCriteria) => {
-    await fetch('/api/criteria', {
+    const res = await fetch('/api/criteria', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(next),
     });
+    if (res.ok) {
+      const data = (await res.json()) as { criteria?: FilterCriteria };
+      if (data.criteria) {
+        setCriteria(data.criteria);
+      }
+    }
   };
 
   const handleApplyCriteriaPatch = async (patch: Partial<FilterCriteria>) => {

@@ -32,7 +32,37 @@ interface CriteriaFormDraft {
 }
 
 function mergeCriteria(c: FilterCriteria): FilterCriteria {
-  return { ...DEFAULT_FILTER_CRITERIA, ...c };
+  return {
+    mcMin: Number.isFinite(c.mcMin) ? c.mcMin : DEFAULT_FILTER_CRITERIA.mcMin,
+    mcMax: Number.isFinite(c.mcMax) ? c.mcMax : DEFAULT_FILTER_CRITERIA.mcMax,
+    ageMinMinutes: Number.isFinite(c.ageMinMinutes)
+      ? c.ageMinMinutes
+      : DEFAULT_FILTER_CRITERIA.ageMinMinutes,
+    ageMaxMinutes: Number.isFinite(c.ageMaxMinutes)
+      ? c.ageMaxMinutes
+      : DEFAULT_FILTER_CRITERIA.ageMaxMinutes,
+    minHolders: Number.isFinite(c.minHolders)
+      ? c.minHolders
+      : DEFAULT_FILTER_CRITERIA.minHolders,
+    maxTop10Pct: Number.isFinite(c.maxTop10Pct)
+      ? c.maxTop10Pct
+      : DEFAULT_FILTER_CRITERIA.maxTop10Pct,
+    minSmartMoney: Number.isFinite(c.minSmartMoney)
+      ? c.minSmartMoney
+      : DEFAULT_FILTER_CRITERIA.minSmartMoney,
+    minGmgnKol: Number.isFinite(c.minGmgnKol)
+      ? c.minGmgnKol
+      : DEFAULT_FILTER_CRITERIA.minGmgnKol,
+    minInteractions: Number.isFinite(c.minInteractions)
+      ? c.minInteractions
+      : DEFAULT_FILTER_CRITERIA.minInteractions,
+    minViews: Number.isFinite(c.minViews) ? c.minViews : DEFAULT_FILTER_CRITERIA.minViews,
+    minFollowers: Number.isFinite(c.minFollowers)
+      ? c.minFollowers
+      : DEFAULT_FILTER_CRITERIA.minFollowers,
+    excludeBots:
+      typeof c.excludeBots === 'boolean' ? c.excludeBots : DEFAULT_FILTER_CRITERIA.excludeBots,
+  };
 }
 
 function criteriaToDraft(c: FilterCriteria): CriteriaFormDraft {
@@ -53,9 +83,27 @@ function criteriaToDraft(c: FilterCriteria): CriteriaFormDraft {
   };
 }
 
+function sanitizeNumericInput(raw: string, allowDecimal: boolean): string {
+  const normalized = raw.replace(/,/g, '.').replace(/\s+/g, '');
+  if (allowDecimal) {
+    let seenDot = false;
+    let out = '';
+    for (const ch of normalized) {
+      if (ch >= '0' && ch <= '9') {
+        out += ch;
+      } else if (ch === '.' && !seenDot) {
+        seenDot = true;
+        out += '.';
+      }
+    }
+    return out;
+  }
+  return normalized.replace(/\D/g, '');
+}
+
 function parseNumberOrFallback(raw: string, fallback: number): number {
-  const trimmed = raw.trim();
-  if (!trimmed) return fallback;
+  const trimmed = raw.replace(/,/g, '.').trim();
+  if (!trimmed || trimmed === '.') return fallback;
   const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
@@ -135,12 +183,13 @@ export function CriteriaBar({
   const baseDraft = criteriaToDraft(mergedCriteria);
   const isDirty = JSON.stringify(draft) !== JSON.stringify(baseDraft);
 
-  const normalizeFieldOnBlur = (field: Exclude<keyof CriteriaFormDraft, 'excludeBots'>) => {
-    setDraft((prev) => {
-      const normalized = draftToCriteria(prev, mergedCriteria);
-      const normalizedDraft = criteriaToDraft(normalized);
-      return { ...prev, [field]: normalizedDraft[field] };
-    });
+  const handleFieldChange = (
+    field: Exclude<keyof CriteriaFormDraft, 'excludeBots'>,
+    raw: string,
+    allowDecimal = false
+  ) => {
+    const cleaned = sanitizeNumericInput(raw, allowDecimal);
+    setDraft((prev) => ({ ...prev, [field]: cleaned }));
   };
 
   const handleApply = async () => {
@@ -247,11 +296,10 @@ export function CriteriaBar({
             <label className="block">
               <span className="block text-xs text-slate-400 mb-1">{t('criteria.mc_min')}</span>
               <input
-                type="number"
-                min={0}
+                type="text"
+                inputMode="numeric"
                 value={draft.mcMin}
-                onChange={(e) => setDraft({ ...draft, mcMin: e.target.value })}
-                onBlur={() => normalizeFieldOnBlur('mcMin')}
+                onChange={(e) => handleFieldChange('mcMin', e.target.value)}
                 className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </label>
@@ -259,11 +307,10 @@ export function CriteriaBar({
             <label className="block">
               <span className="block text-xs text-slate-400 mb-1">{t('criteria.mc_max')}</span>
               <input
-                type="number"
-                min={0}
+                type="text"
+                inputMode="numeric"
                 value={draft.mcMax}
-                onChange={(e) => setDraft({ ...draft, mcMax: e.target.value })}
-                onBlur={() => normalizeFieldOnBlur('mcMax')}
+                onChange={(e) => handleFieldChange('mcMax', e.target.value)}
                 className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </label>
@@ -271,12 +318,10 @@ export function CriteriaBar({
             <label className="block">
               <span className="block text-xs text-slate-400 mb-1">{t('criteria.age_min')}</span>
               <input
-                type="number"
-                min={0}
-                step="any"
+                type="text"
+                inputMode="decimal"
                 value={draft.ageMinHours}
-                onChange={(e) => setDraft({ ...draft, ageMinHours: e.target.value })}
-                onBlur={() => normalizeFieldOnBlur('ageMinHours')}
+                onChange={(e) => handleFieldChange('ageMinHours', e.target.value, true)}
                 className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </label>
@@ -284,12 +329,10 @@ export function CriteriaBar({
             <label className="block">
               <span className="block text-xs text-slate-400 mb-1">{t('criteria.age_max')}</span>
               <input
-                type="number"
-                min={0}
-                step="any"
+                type="text"
+                inputMode="decimal"
                 value={draft.ageMaxDays}
-                onChange={(e) => setDraft({ ...draft, ageMaxDays: e.target.value })}
-                onBlur={() => normalizeFieldOnBlur('ageMaxDays')}
+                onChange={(e) => handleFieldChange('ageMaxDays', e.target.value, true)}
                 className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </label>
@@ -297,11 +340,10 @@ export function CriteriaBar({
             <label className="block">
               <span className="block text-xs text-slate-400 mb-1">{t('criteria.min_holders')}</span>
               <input
-                type="number"
-                min={0}
+                type="text"
+                inputMode="numeric"
                 value={draft.minHolders}
-                onChange={(e) => setDraft({ ...draft, minHolders: e.target.value })}
-                onBlur={() => normalizeFieldOnBlur('minHolders')}
+                onChange={(e) => handleFieldChange('minHolders', e.target.value)}
                 className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </label>
@@ -309,13 +351,10 @@ export function CriteriaBar({
             <label className="block">
               <span className="block text-xs text-slate-400 mb-1">{t('criteria.max_top10')}</span>
               <input
-                type="number"
-                min={1}
-                max={100}
-                step="any"
+                type="text"
+                inputMode="decimal"
                 value={draft.maxTop10Pct}
-                onChange={(e) => setDraft({ ...draft, maxTop10Pct: e.target.value })}
-                onBlur={() => normalizeFieldOnBlur('maxTop10Pct')}
+                onChange={(e) => handleFieldChange('maxTop10Pct', e.target.value, true)}
                 className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </label>
@@ -323,11 +362,10 @@ export function CriteriaBar({
             <label className="block">
               <span className="block text-xs text-slate-400 mb-1">{t('criteria.min_smart_money')}</span>
               <input
-                type="number"
-                min={0}
+                type="text"
+                inputMode="numeric"
                 value={draft.minSmartMoney}
-                onChange={(e) => setDraft({ ...draft, minSmartMoney: e.target.value })}
-                onBlur={() => normalizeFieldOnBlur('minSmartMoney')}
+                onChange={(e) => handleFieldChange('minSmartMoney', e.target.value)}
                 className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </label>
@@ -335,11 +373,10 @@ export function CriteriaBar({
             <label className="block">
               <span className="block text-xs text-slate-400 mb-1">{t('criteria.min_gmgn_kol')}</span>
               <input
-                type="number"
-                min={0}
+                type="text"
+                inputMode="numeric"
                 value={draft.minGmgnKol}
-                onChange={(e) => setDraft({ ...draft, minGmgnKol: e.target.value })}
-                onBlur={() => normalizeFieldOnBlur('minGmgnKol')}
+                onChange={(e) => handleFieldChange('minGmgnKol', e.target.value)}
                 className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </label>
@@ -347,11 +384,10 @@ export function CriteriaBar({
             <label className="block">
               <span className="block text-xs text-slate-400 mb-1">{t('criteria.min_interactions')}</span>
               <input
-                type="number"
-                min={0}
+                type="text"
+                inputMode="numeric"
                 value={draft.minInteractions}
-                onChange={(e) => setDraft({ ...draft, minInteractions: e.target.value })}
-                onBlur={() => normalizeFieldOnBlur('minInteractions')}
+                onChange={(e) => handleFieldChange('minInteractions', e.target.value)}
                 className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </label>
@@ -359,11 +395,10 @@ export function CriteriaBar({
             <label className="block">
               <span className="block text-xs text-slate-400 mb-1">{t('criteria.min_followers')}</span>
               <input
-                type="number"
-                min={0}
+                type="text"
+                inputMode="numeric"
                 value={draft.minFollowers}
-                onChange={(e) => setDraft({ ...draft, minFollowers: e.target.value })}
-                onBlur={() => normalizeFieldOnBlur('minFollowers')}
+                onChange={(e) => handleFieldChange('minFollowers', e.target.value)}
                 className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </label>
@@ -371,11 +406,10 @@ export function CriteriaBar({
             <label className="block">
               <span className="block text-xs text-slate-400 mb-1">{t('criteria.min_views')}</span>
               <input
-                type="number"
-                min={0}
+                type="text"
+                inputMode="numeric"
                 value={draft.minViews}
-                onChange={(e) => setDraft({ ...draft, minViews: e.target.value })}
-                onBlur={() => normalizeFieldOnBlur('minViews')}
+                onChange={(e) => handleFieldChange('minViews', e.target.value)}
                 className="w-full rounded-md border border-white/10 bg-[#0B0F17] px-3 py-2 text-xs font-mono-tabular text-slate-100 focus:border-emerald-500 focus:outline-none"
               />
             </label>
