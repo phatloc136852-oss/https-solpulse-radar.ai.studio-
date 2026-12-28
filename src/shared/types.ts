@@ -196,8 +196,12 @@ export interface SocialScanHolderBreakdown {
   insiderPct: number | null;
   devPct: number | null;
   freshWalletPct: number | null;
+  sniperPct?: number | null;
+  phishingPct?: number | null;
   fomoPct: number | null;
+  fomoCount?: number | null;
   proTraderPct: number | null;
+  proTraderCount?: number | null;
   lpBurntPct: number | null;
   rugPct: number | null;
 }

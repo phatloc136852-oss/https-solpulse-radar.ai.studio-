@@ -264,12 +264,19 @@ export class PaperTradingEngine {
       return false;
     }
 
-    // 3. Skip extreme bundler concentration (> 25% of supply)
+    // 3. Skip extreme bundler concentration (> 25% of supply) using GMGN first, SocialScan cached fallback when null
+    let effectiveBundlerPct: number | null = null;
     if (typeof token.gmgnBundlerRate === 'number' && Number.isFinite(token.gmgnBundlerRate)) {
-      const bundlerPct = token.gmgnBundlerRate <= 1 ? token.gmgnBundlerRate * 100 : token.gmgnBundlerRate;
-      if (bundlerPct > 25) {
-        return false;
-      }
+      effectiveBundlerPct =
+        token.gmgnBundlerRate <= 1 ? token.gmgnBundlerRate * 100 : token.gmgnBundlerRate;
+    } else if (
+      typeof token.socialscan?.holders?.bundlerPct === 'number' &&
+      Number.isFinite(token.socialscan.holders.bundlerPct)
+    ) {
+      effectiveBundlerPct = token.socialscan.holders.bundlerPct;
+    }
+    if (effectiveBundlerPct !== null && effectiveBundlerPct > 25) {
+      return false;
     }
 
     return true;

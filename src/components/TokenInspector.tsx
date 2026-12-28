@@ -602,10 +602,17 @@ export function TokenInspector({
 
                   {/* Holder breakdown */}
                   {token.socialscan.holders && (
-                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pb-2 border-b border-white/[0.06] text-[11px]">
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 pb-2 border-b border-white/[0.06] text-[11px]">
                       <div>
                         <span className="block text-[10px] text-slate-500">Bundler</span>
-                        <span className="font-mono-tabular text-slate-200">
+                        <span
+                          className={`font-mono-tabular ${
+                            token.socialscan.holders.bundlerPct !== null &&
+                            token.socialscan.holders.bundlerPct > 25
+                              ? 'text-rose-400 font-semibold'
+                              : 'text-slate-200'
+                          }`}
+                        >
                           {token.socialscan.holders.bundlerPct !== null
                             ? `${token.socialscan.holders.bundlerPct.toFixed(1)}%`
                             : '—'}
@@ -616,6 +623,22 @@ export function TokenInspector({
                         <span className="font-mono-tabular text-slate-200">
                           {token.socialscan.holders.insiderPct !== null
                             ? `${token.socialscan.holders.insiderPct.toFixed(1)}%`
+                            : '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-slate-500">Sniper</span>
+                        <span className="font-mono-tabular text-slate-200">
+                          {token.socialscan.holders.sniperPct != null
+                            ? `${token.socialscan.holders.sniperPct.toFixed(1)}%`
+                            : '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-slate-500">Phishing</span>
+                        <span className="font-mono-tabular text-slate-200">
+                          {token.socialscan.holders.phishingPct != null
+                            ? `${token.socialscan.holders.phishingPct.toFixed(1)}%`
                             : '—'}
                         </span>
                       </div>
@@ -633,6 +656,26 @@ export function TokenInspector({
                           {token.socialscan.holders.freshWalletPct !== null
                             ? `${token.socialscan.holders.freshWalletPct.toFixed(1)}%`
                             : '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-slate-500">Pro Trader</span>
+                        <span className="font-mono-tabular text-sky-300">
+                          {token.socialscan.holders.proTraderCount != null
+                            ? token.socialscan.holders.proTraderCount
+                            : token.socialscan.holders.proTraderPct !== null
+                              ? `${token.socialscan.holders.proTraderPct.toFixed(1)}%`
+                              : '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-slate-500">FOMO</span>
+                        <span className="font-mono-tabular text-amber-300">
+                          {token.socialscan.holders.fomoCount != null
+                            ? token.socialscan.holders.fomoCount
+                            : token.socialscan.holders.fomoPct !== null
+                              ? `${token.socialscan.holders.fomoPct.toFixed(1)}%`
+                              : '—'}
                         </span>
                       </div>
                       <div>
@@ -828,11 +871,47 @@ export function TokenInspector({
                 </span>
               </div>
               <div>
-                <span className="block text-slate-500">Rug / Bundler (GMGN)</span>
+                <span className="block text-slate-500">
+                  {(() => {
+                    const ssRug =
+                      token.gmgnRugRatio == null && token.socialscan?.holders?.rugPct != null;
+                    const ssBundler =
+                      token.gmgnBundlerRate == null && token.socialscan?.holders?.bundlerPct != null;
+                    if (ssRug && ssBundler) return 'Rug / Bundler (SocialScan)';
+                    if (ssBundler) return 'Rug (GMGN) / Bundler (SS)';
+                    if (ssRug) return 'Rug (SS) / Bundler (GMGN)';
+                    return 'Rug / Bundler (GMGN)';
+                  })()}
+                </span>
                 <span className="mt-0.5 block font-mono-tabular text-slate-100">
-                  {token.gmgnRugRatio != null || token.gmgnBundlerRate != null
-                    ? `${token.gmgnRugRatio != null ? `${(token.gmgnRugRatio * 100).toFixed(0)}%` : '—'} / ${token.gmgnBundlerRate != null ? `${(token.gmgnBundlerRate * 100).toFixed(0)}%` : '—'}`
-                    : '—'}
+                  {(() => {
+                    const rugTxt =
+                      token.gmgnRugRatio != null
+                        ? `${(token.gmgnRugRatio * 100).toFixed(0)}%`
+                        : token.socialscan?.holders?.rugPct != null
+                          ? `${token.socialscan.holders.rugPct.toFixed(0)}%`
+                          : '—';
+                    const bundlerPct =
+                      token.gmgnBundlerRate != null
+                        ? token.gmgnBundlerRate <= 1
+                          ? token.gmgnBundlerRate * 100
+                          : token.gmgnBundlerRate
+                        : token.socialscan?.holders?.bundlerPct ?? null;
+                    const bundlerTxt = bundlerPct != null ? `${bundlerPct.toFixed(1)}%` : '—';
+                    if (rugTxt === '—' && bundlerTxt === '—') return '—';
+                    return (
+                      <>
+                        {rugTxt} /{' '}
+                        <span
+                          className={
+                            bundlerPct != null && bundlerPct > 25 ? 'text-rose-400 font-semibold' : ''
+                          }
+                        >
+                          {bundlerTxt}
+                        </span>
+                      </>
+                    );
+                  })()}
                 </span>
               </div>
             </div>

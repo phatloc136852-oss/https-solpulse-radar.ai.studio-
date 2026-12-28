@@ -91,6 +91,7 @@ import {
 } from '../larpcheck.ts';
 import {
   enrichTokenWithSocialScan,
+  fetchSocialScanTokensFallback,
   getCachedSocialScanEnrichment,
   getSocialScanBlockStatusMessage,
   hasSocialScanApiKey,
@@ -186,10 +187,12 @@ export class IngestPipeline {
   private kolErrorBackoffUntilMs = new Map<string, number>();
   private lastTokenDbSync = new Map<string, { atMs: number; stateHash: string }>();
   private lastStaleKolRefreshAtMs = 0;
+  private lastSocialScanBatchAtMs = 0;
   private lastHunterSourcesSyncDigest = '';
   private lastHunterSourcesSyncAtMs = 0;
   private static readonly TWEET_REFRESH_INTERVAL_MS = 5 * 60_000;
   private static readonly TOKEN_DB_SYNC_INTERVAL_MS = 5 * 60_000;
+  private static readonly SOCIALSCAN_BATCH_INTERVAL_MS = 8 * 60_000;
   private static readonly STALE_KOL_TTL_MS = 12 * 60 * 60_000;
   private static readonly STALE_KOL_BATCH_INTERVAL_MS = 4 * 60_000;
   private static readonly REJECTED_KOL_TTL_MS = 6 * 60 * 60_000;
@@ -378,6 +381,7 @@ export class IngestPipeline {
       tok.larpcheck?.tier ?? '',
       tok.socialscan?.fetchedAt ?? '',
       tok.socialscan?.ohlcv?.structure ?? '',
+      tok.socialscan?.holders?.bundlerPct ?? '',
     ].join('|');
   }
 
@@ -1957,6 +1961,53 @@ export class IngestPipeline {
         }
       }
 
+      // SocialScan batch /v1/tokens sync every 8 minutes (1 credit covers up to 100 Gate-1 tokens)
+      // Fills bundler/insider/sniper/phishing/dev/proTrader/fomo + missing holders/top10 without delaying Paper Trading
+      if (hasSocialScanApiKey() && !getSocialScanBlockStatusMessage()) {
+        const nowSsMs = Date.now();
+        if (nowSsMs - this.lastSocialScanBatchAtMs >= IngestPipeline.SOCIALSCAN_BATCH_INTERVAL_MS) {
+          const batchCandidates = Array.from(this.deps.tokenStore.values())
+            .filter((t) => this.isWithinPruneBuffer(t.liveMc))
+            .sort((a, b) => {
+              const aMissing = a.socialscan?.holders ? 0 : 1;
+              const bMissing = b.socialscan?.holders ? 0 : 1;
+              if (bMissing !== aMissing) return bMissing - aMissing;
+              return b.gates.passCount - a.gates.passCount;
+            })
+            .slice(0, 100);
+
+          if (batchCandidates.length > 0) {
+            this.lastSocialScanBatchAtMs = nowSsMs;
+            const ssMap = await fetchSocialScanTokensFallback(batchCandidates.map((t) => t.mint));
+            const nowIso = new Date().toISOString();
+            for (const tok of batchCandidates) {
+              const snap = ssMap.get(tok.mint);
+              if (!snap) continue;
+              const prevSs = tok.socialscan;
+              const hasFullEnrich = Boolean(prevSs?.ohlcv || prevSs?.trades);
+              tok.socialscan = {
+                fetchedAt: hasFullEnrich ? (prevSs as NonNullable<typeof prevSs>).fetchedAt : nowIso,
+                ohlcv: prevSs?.ohlcv ?? null,
+                trades: prevSs?.trades ?? null,
+                holders: snap.holderBreakdown,
+              };
+              if (tok.holders === null && snap.holders !== null) {
+                tok.holders = snap.holders;
+                tok.holdersSource = 'socialscan';
+              }
+              if (tok.top10Pct === null && snap.top10Pct !== null) {
+                tok.top10Pct = snap.top10Pct;
+              }
+              if (tok.lpLockedPct === null && snap.holderBreakdown.lpBurntPct !== null) {
+                tok.lpLockedPct = snap.holderBreakdown.lpBurntPct;
+              }
+              this.deps.tokenStore.set(tok.mint, tok);
+              this.syncTokenToDbIfNeeded(tok);
+            }
+          }
+        }
+      }
+
       // SocialScan priority-token enrichment (max 1 token/cycle, >= 4/5 gates, 45m cache + daily credit cap)
       if (hasSocialScanApiKey() && !getSocialScanBlockStatusMessage()) {
         const nowSsMs = Date.now();
@@ -1964,13 +2015,13 @@ export class IngestPipeline {
           .filter((t) => {
             if (!this.isWithinPruneBuffer(t.liveMc)) return false;
             if (t.gates.passCount < 4) return false;
-            if (!t.socialscan) return true;
+            if (!t.socialscan || (!t.socialscan.ohlcv && !t.socialscan.trades)) return true;
             const fetchedMs = Date.parse(t.socialscan.fetchedAt) || 0;
             return nowSsMs - fetchedMs >= 45 * 60_000;
           })
           .sort((a, b) => {
-            const aMissing = a.socialscan ? 0 : 1;
-            const bMissing = b.socialscan ? 0 : 1;
+            const aMissing = a.socialscan?.ohlcv || a.socialscan?.trades ? 0 : 1;
+            const bMissing = b.socialscan?.ohlcv || b.socialscan?.trades ? 0 : 1;
             if (bMissing !== aMissing) return bMissing - aMissing;
             if (b.gates.passCount !== a.gates.passCount) return b.gates.passCount - a.gates.passCount;
             const aMulti = a.signal.isMultiCallAlert ? 1 : 0;

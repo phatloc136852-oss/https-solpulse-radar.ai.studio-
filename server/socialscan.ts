@@ -67,8 +67,12 @@ interface UiTokenHolders {
   insiderPct?: string | number | null;
   devPct?: string | number | null;
   freshWalletPct?: string | number | null;
+  sniperPct?: string | number | null;
+  phishingPct?: string | number | null;
   fomoPct?: string | number | null;
+  fomoCount?: number | null;
   proTraderPct?: string | number | null;
+  proTraderCount?: number | null;
 }
 
 interface UiTokenSecurity {
@@ -551,8 +555,12 @@ function buildHolderBreakdownFromToken(raw: UiSpotTokenRaw): SocialScanHolderBre
     insiderPct: parseFinite(raw.holders?.insiderPct),
     devPct: parseFinite(raw.holders?.devPct),
     freshWalletPct: parseFinite(raw.holders?.freshWalletPct),
+    sniperPct: parseFinite(raw.holders?.sniperPct),
+    phishingPct: parseFinite(raw.holders?.phishingPct),
     fomoPct: parseFinite(raw.holders?.fomoPct),
+    fomoCount: parseFinite(raw.holders?.fomoCount),
     proTraderPct: parseFinite(raw.holders?.proTraderPct),
+    proTraderCount: parseFinite(raw.holders?.proTraderCount),
     lpBurntPct: parseFinite(raw.security?.lpBurntPct),
     rugPct: parseFinite(raw.security?.rugPct),
   };

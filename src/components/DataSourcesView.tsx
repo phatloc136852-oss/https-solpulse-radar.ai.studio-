@@ -1,4 +1,5 @@
 import {
+  Activity,
   CheckCircle2,
   FileUp,
   PlusCircle,
@@ -9,8 +10,8 @@ import {
   Trash2,
   UserPlus,
 } from 'lucide-react';
-import { useState } from 'react';
-import type { KolHunterSource } from '../shared/types';
+import { useEffect, useState } from 'react';
+import type { KolHunterSource, SocialScanBudgetStatus } from '../shared/types';
 import { formatTimeAgo } from '../utils/format';
 
 interface DataSourcesViewProps {
@@ -55,6 +56,27 @@ export function DataSourcesView({
   const [replaceLog, setReplaceLog] = useState(false);
   const [importStatus, setImportStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [importing, setImporting] = useState(false);
+  const [ssStatus, setSsStatus] = useState<SocialScanBudgetStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const loadStatus = async () => {
+      try {
+        const res = await fetch('/api/system/socialscan-status', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as SocialScanBudgetStatus;
+        if (active) setSsStatus(data);
+      } catch {
+        // Non-fatal status check
+      }
+    };
+    void loadStatus();
+    const timer = window.setInterval(() => void loadStatus(), 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const handleRunNow = async () => {
     setHunterMsg(null);
@@ -211,6 +233,44 @@ export function DataSourcesView({
         >
           {hunterMsg.msg}
         </div>
+      )}
+
+      {/* SocialScan On-Chain Fallback & Credit Quota Status */}
+      {ssStatus && (
+        <section className="rounded-lg border border-white/10 bg-[#111723] px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Activity className="h-4 w-4 text-sky-400 shrink-0" />
+              <span className="font-semibold text-slate-100">
+                SocialScan On-Chain (Dự phòng &amp; Chống Bundler)
+              </span>
+              <span className="text-slate-600" aria-hidden="true">·</span>
+              {!ssStatus.configured ? (
+                <span className="text-slate-400">Chưa gắn SOCIALSCAN_API_KEY</span>
+              ) : ssStatus.blockedReason ? (
+                <span className="text-amber-300">{ssStatus.blockedReason}</span>
+              ) : (
+                <span className="text-emerald-400">Đang bật (batch 8p/lần)</span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-3 font-mono-tabular text-[11px] text-slate-300">
+              <span>
+                Hôm nay: <span className="text-slate-100">{ssStatus.creditsUsedToday}</span> /{' '}
+                {ssStatus.dailyBudget} credits
+              </span>
+              {ssStatus.creditsRemainingServer !== null && (
+                <span>
+                  Còn lại: <span className="text-sky-300">{ssStatus.creditsRemainingServer.toLocaleString()}</span>
+                </span>
+              )}
+              {ssStatus.lastUpdatedAt && (
+                <span className="text-slate-500">
+                  Cập nhật {formatTimeAgo(ssStatus.lastUpdatedAt)}
+                </span>
+              )}
+            </div>
+          </div>
+        </section>
       )}
 
       {/* Multi-Source KOL Hunter Panel */}
