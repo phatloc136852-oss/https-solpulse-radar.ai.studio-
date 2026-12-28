@@ -597,7 +597,7 @@ export function TokenInspector({
                       </div>
                       <div>
                         <span className="block text-[10px] uppercase tracking-wide text-slate-500">
-                          Ví Smart (Mua/Bán)
+                          Lệnh Smart (Mua/Bán)
                         </span>
                         <span className="mt-0.5 block font-mono-tabular text-sky-300">
                           {token.socialscan.trades.smartBuyCount} / {token.socialscan.trades.smartSellCount}
@@ -707,7 +707,7 @@ export function TokenInspector({
                   {token.socialscan.trades && token.socialscan.trades.notableWallets.length > 0 && (
                     <div className="space-y-1.5">
                       <span className="block text-[10px] uppercase tracking-wide text-slate-500">
-                        Ví đáng chú ý (gần đây)
+                        Ví đáng chú ý (Net Vol gần đây)
                       </span>
                       {token.socialscan.trades.notableWallets.slice(0, 5).map((w) => {
                         const shortAddr = `${w.wallet.slice(0, 4)}…${w.wallet.slice(-4)}`;

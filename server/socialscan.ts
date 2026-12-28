@@ -830,18 +830,21 @@ function analyzeOhlcvCandles(rawCandles: UiCandleRaw[]): SocialScanOhlcvSummary 
   const volumeRatio = avgEarly > 0 ? Number((avgRecent / avgEarly).toFixed(2)) : null;
 
   let structure: SocialScanCandleStructure = 'sideway_wide';
-  if (priceChangePct <= -18 || (boxPositionPct < 12 && priceChangePct <= -10)) {
+  if (
+    priceChangePct <= -18 ||
+    (boxPositionPct < 15 && priceChangePct <= -10) ||
+    (priceChangePct <= -10 && efficiencyRatio >= 0.35)
+  ) {
     structure = 'dumping';
-  } else if (priceChangePct >= 22 && boxPositionPct >= 75) {
+  } else if (
+    (priceChangePct >= 22 && boxPositionPct >= 75) ||
+    (priceChangePct > 12 && boxPositionPct >= 60 && efficiencyRatio >= 0.3)
+  ) {
     structure = 'breakout_up';
   } else if (rangePct <= 30 && efficiencyRatio <= 0.3 && Math.abs(priceChangePct) <= 12) {
     structure = 'sideway_tight';
-  } else if (rangePct <= 50 && efficiencyRatio <= 0.4) {
-    structure = 'sideway_wide';
-  } else if (priceChangePct > 12) {
-    structure = 'breakout_up';
   } else {
-    structure = 'dumping';
+    structure = 'sideway_wide';
   }
 
   return {
