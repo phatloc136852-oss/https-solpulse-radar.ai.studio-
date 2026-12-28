@@ -91,6 +91,7 @@ import {
 } from '../larpcheck.ts';
 import {
   enrichTokenWithSocialScan,
+  getCachedSocialScanEnrichment,
   getSocialScanBlockStatusMessage,
   hasSocialScanApiKey,
 } from '../socialscan.ts';
@@ -375,6 +376,8 @@ export class IngestPipeline {
       tok.larpcheck?.score ?? '',
       tok.larpcheck?.coinWord ?? '',
       tok.larpcheck?.tier ?? '',
+      tok.socialscan?.fetchedAt ?? '',
+      tok.socialscan?.ohlcv?.structure ?? '',
     ].join('|');
   }
 
@@ -979,6 +982,8 @@ export class IngestPipeline {
         tok = applyGmgnSnapshotToToken(tok, gmgnSnap);
         const cachedLarp = cand.larpcheckVerification ?? getCachedLarpcheckVerification(cand.mint);
         if (cachedLarp) tok.larpcheck = cachedLarp;
+        const cachedSs = getCachedSocialScanEnrichment(cand.mint);
+        if (cachedSs) tok.socialscan = cachedSs;
         addedTokens += 1;
         stat.cas += 1;
       } else {
@@ -987,6 +992,10 @@ export class IngestPipeline {
         const cachedLarp = cand.larpcheckVerification ?? getCachedLarpcheckVerification(cand.mint);
         if (cachedLarp && !tok.larpcheck) {
           tok.larpcheck = cachedLarp;
+        }
+        const cachedSs = getCachedSocialScanEnrichment(cand.mint);
+        if (cachedSs && !tok.socialscan) {
+          tok.socialscan = cachedSs;
         }
       }
 

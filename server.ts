@@ -18,6 +18,7 @@ import {
   saveFomoBudgetToDb,
   saveMonidBudgetToDb,
   saveRedditBudgetToDb,
+  saveSocialScanBudgetToDb,
   syncCustomHunterSourcesToDb,
   upsertKolRecord,
   upsertTokenRecord,
@@ -79,6 +80,9 @@ import {
   enrichTokenWithSocialScan,
   getSocialScanBudgetStatus,
   hasSocialScanApiKey,
+  hydrateSocialScanBudgetState,
+  hydrateSocialScanEnrichmentCache,
+  setSocialScanBudgetSyncHandler,
 } from './server/socialscan.ts';
 import {
   buildObserverReport,
@@ -298,6 +302,9 @@ async function bootHydrateState(): Promise<void> {
     setFomoBudgetSyncHandler((state) => {
       void saveFomoBudgetToDb(state);
     });
+    setSocialScanBudgetSyncHandler((state) => {
+      void saveSocialScanBudgetToDb(state);
+    });
     try {
       const bundle = await hydrateBootStateFromDb();
       if (bundle) {
@@ -312,6 +319,12 @@ async function bootHydrateState(): Promise<void> {
         }
         if (bundle.fomoBudget) {
           hydrateFomoBudgetState(bundle.fomoBudget);
+        }
+        if (bundle.socialscanBudget) {
+          hydrateSocialScanBudgetState(bundle.socialscanBudget);
+        }
+        if (bundle.socialscanEnrichments.length > 0) {
+          hydrateSocialScanEnrichmentCache(bundle.socialscanEnrichments);
         }
         if (bundle.criteria) {
           const rawCloudCriteria = bundle.criteria as Partial<FilterCriteria>;

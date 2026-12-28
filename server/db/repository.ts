@@ -6,6 +6,7 @@ import type {
   PaperTradeConfig,
   PaperTradePosition,
   PushAlertEvent,
+  TokenSocialScanEnrichment,
 } from '../../src/shared/types.ts';
 import {
   DEFAULT_PAPER_TRADE_CONFIG,
@@ -15,6 +16,7 @@ import type { ApifyBudgetState } from '../hunter.ts';
 import type { MonidBudgetState } from '../monid.ts';
 import type { RedditMonidBudgetState } from '../reddit.ts';
 import type { FomoBudgetState } from '../fomo.ts';
+import type { SocialScanBudgetState } from '../socialscan.ts';
 import { getSupabaseClient, getSupabaseStatus } from './client.ts';
 
 export type CallClass = 'fresh' | 'repeat_independent' | 'repeat_same_source';
@@ -411,6 +413,7 @@ export async function upsertTokenRecord(token: MonitoredToken): Promise<void> {
           gmgnRenownedCount: token.gmgnRenownedCount ?? null,
           fomoVerification: token.fomoVerification ?? null,
           larpcheck: token.larpcheck ?? null,
+          socialscan: token.socialscan ?? null,
         },
         updated_at: new Date().toISOString(),
       },
@@ -957,12 +960,31 @@ export async function saveFomoBudgetToDb(budget: FomoBudgetState): Promise<void>
   }
 }
 
+export async function saveSocialScanBudgetToDb(budget: SocialScanBudgetState): Promise<void> {
+  const sb = isDbReady();
+  if (!sb) return;
+  try {
+    await sb.from('app_settings').upsert(
+      {
+        key: 'socialscan_budget_state',
+        value: budget,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'key' }
+    );
+  } catch {
+    // Non-fatal
+  }
+}
+
 export interface BootHydrationBundle {
   criteria: FilterCriteria | null;
   monidBudget: Partial<MonidBudgetState> | null;
   apifyBudget: Partial<ApifyBudgetState> | null;
   redditBudget: Partial<RedditMonidBudgetState> | null;
   fomoBudget: Partial<FomoBudgetState> | null;
+  socialscanBudget: Partial<SocialScanBudgetState> | null;
+  socialscanEnrichments: Array<{ mint: string; enrichment: TokenSocialScanEnrichment }>;
   standardStrategy: StrategyRecord | null;
   sandboxStrategy: StrategyRecord | null;
   standardPositions: PaperTradePosition[];
@@ -994,12 +1016,15 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
     // Non-fatal cleanup
   }
 
+  const recentCutoffIso = new Date(Date.now() - 6 * 60 * 60_000).toISOString();
   const [
     criteriaRes,
     monidBudgetRes,
     apifyBudgetRes,
     redditBudgetRes,
     fomoBudgetRes,
+    socialscanBudgetRes,
+    socialscanTokensRes,
     stdStrat,
     sbxStrat,
     stdTradesRes,
@@ -1013,6 +1038,14 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
     sb.from('app_settings').select('value').eq('key', 'apify_budget_state').maybeSingle(),
     sb.from('app_settings').select('value').eq('key', 'reddit_monid_budget_state').maybeSingle(),
     sb.from('app_settings').select('value').eq('key', 'fomo_budget_state').maybeSingle(),
+    sb.from('app_settings').select('value').eq('key', 'socialscan_budget_state').maybeSingle(),
+    sb
+      .from('tokens')
+      .select('mint, payload')
+      .not('payload->socialscan', 'is', null)
+      .gte('updated_at', recentCutoffIso)
+      .order('updated_at', { ascending: false })
+      .limit(200),
     getActiveStrategyRecord('standard'),
     getActiveStrategyRecord('sandbox'),
     sb
@@ -1049,6 +1082,19 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
       .map((r) => r.payload as T | undefined)
       .filter((x): x is T => Boolean(x && typeof x === 'object'));
 
+  const socialscanEnrichments: Array<{ mint: string; enrichment: TokenSocialScanEnrichment }> = [];
+  for (const row of socialscanTokensRes.data ?? []) {
+    const mint = typeof row.mint === 'string' ? row.mint : '';
+    const payloadObj =
+      row.payload && typeof row.payload === 'object'
+        ? (row.payload as { socialscan?: unknown })
+        : null;
+    const ss = payloadObj?.socialscan as TokenSocialScanEnrichment | null | undefined;
+    if (mint && ss && typeof ss === 'object' && typeof ss.fetchedAt === 'string') {
+      socialscanEnrichments.push({ mint, enrichment: ss });
+    }
+  }
+
   const customHunterSources: KolHunterSource[] = (customSrcRes.data ?? []).map((row) => ({
     id: String(row.external_id || row.name),
     kind: (row.source_kind as KolHunterSource['kind']) || 'telegram_channel',
@@ -1071,6 +1117,9 @@ export async function hydrateBootStateFromDb(): Promise<BootHydrationBundle | nu
     apifyBudget: (apifyBudgetRes.data?.value as Partial<ApifyBudgetState> | undefined) ?? null,
     redditBudget: (redditBudgetRes.data?.value as Partial<RedditMonidBudgetState> | undefined) ?? null,
     fomoBudget: (fomoBudgetRes.data?.value as Partial<FomoBudgetState> | undefined) ?? null,
+    socialscanBudget:
+      (socialscanBudgetRes.data?.value as Partial<SocialScanBudgetState> | undefined) ?? null,
+    socialscanEnrichments,
     standardStrategy: stdStrat,
     sandboxStrategy: sbxStrat,
     standardPositions: extractPayloads<PaperTradePosition>(stdTradesRes.data),

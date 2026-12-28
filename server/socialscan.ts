@@ -251,6 +251,63 @@ let rateCooldownUntilMs = 0;
 let lastErrorMsg: string | null = null;
 let lastUpdatedAt: string | null = null;
 
+export interface SocialScanBudgetState {
+  utcDayKey: string;
+  creditsUsedToday: number;
+  creditsRemainingServer: number | null;
+  lastCreditCost: number | null;
+  lastUpdatedAt: string | null;
+}
+
+let budgetSyncHandler: ((state: SocialScanBudgetState) => void) | null = null;
+
+export function setSocialScanBudgetSyncHandler(
+  cb: ((state: SocialScanBudgetState) => void) | null
+): void {
+  budgetSyncHandler = cb;
+}
+
+function emitBudgetSync(): void {
+  if (!budgetSyncHandler) return;
+  try {
+    budgetSyncHandler({
+      utcDayKey,
+      creditsUsedToday,
+      creditsRemainingServer,
+      lastCreditCost,
+      lastUpdatedAt,
+    });
+  } catch {
+    // Non-fatal persistence callback
+  }
+}
+
+export function hydrateSocialScanBudgetState(saved: Partial<SocialScanBudgetState>): void {
+  const today = currentUtcDayKey();
+  if (typeof saved.utcDayKey === 'string' && saved.utcDayKey === today) {
+    if (typeof saved.creditsUsedToday === 'number' && Number.isFinite(saved.creditsUsedToday)) {
+      creditsUsedToday = Math.max(0, Math.round(saved.creditsUsedToday));
+    }
+    utcDayKey = today;
+  } else {
+    utcDayKey = today;
+    creditsUsedToday = 0;
+  }
+  if (
+    typeof saved.creditsRemainingServer === 'number' &&
+    Number.isFinite(saved.creditsRemainingServer) &&
+    saved.creditsRemainingServer >= 0
+  ) {
+    creditsRemainingServer = Math.round(saved.creditsRemainingServer);
+  }
+  if (typeof saved.lastCreditCost === 'number' && Number.isFinite(saved.lastCreditCost)) {
+    lastCreditCost = Math.max(0, Math.round(saved.lastCreditCost));
+  }
+  if (typeof saved.lastUpdatedAt === 'string' && saved.lastUpdatedAt) {
+    lastUpdatedAt = saved.lastUpdatedAt;
+  }
+}
+
 const tokenSnapshotCache = new Map<string, { data: SocialScanTokenSnapshot; expiresAtMs: number }>();
 const holdersFallbackCache = new Map<
   string,
@@ -329,6 +386,32 @@ export function getCachedSocialScanHolderBreakdown(mint: string): SocialScanHold
   const hit = tokenSnapshotCache.get(mint);
   if (!hit || Date.now() >= hit.expiresAtMs) return null;
   return hit.data.holderBreakdown;
+}
+
+export function getCachedSocialScanEnrichment(mint: string): TokenSocialScanEnrichment | null {
+  const hit = enrichmentCache.get(mint);
+  if (!hit || Date.now() >= hit.expiresAtMs) return null;
+  return hit.data;
+}
+
+export function hydrateSocialScanEnrichmentCache(
+  entries: Array<{ mint: string; enrichment: TokenSocialScanEnrichment }>
+): number {
+  const now = Date.now();
+  let loaded = 0;
+  for (const item of entries) {
+    const mint = typeof item?.mint === 'string' ? item.mint.trim() : '';
+    const enr = item?.enrichment;
+    if (!SOL_MINT_RE.test(mint) || !enr || typeof enr.fetchedAt !== 'string') continue;
+    const fetchedMs = Date.parse(enr.fetchedAt);
+    if (!Number.isFinite(fetchedMs)) continue;
+    const ttlMs = enr.ohlcv || enr.trades ? ENRICHMENT_TTL_MS : ENRICHMENT_MISS_TTL_MS;
+    const expiresAtMs = fetchedMs + ttlMs;
+    if (now >= expiresAtMs) continue;
+    setBounded(enrichmentCache, mint, { data: enr, expiresAtMs }, MAX_ENRICHMENT_CACHE);
+    loaded += 1;
+  }
+  return loaded;
 }
 
 function canSpendCredits(estimatedCost: number): boolean {
@@ -412,6 +495,7 @@ async function socialScanGetJson<T>(
       creditsRemainingServer = 0;
       lastErrorMsg = 'SocialScan đã hết credits (HTTP 402 CREDITS_EXHAUSTED).';
       lastUpdatedAt = new Date().toISOString();
+      emitBudgetSync();
       return { ok: false, status: 402, data: null, error: lastErrorMsg, rateLimited: true };
     }
 
@@ -448,6 +532,7 @@ async function socialScanGetJson<T>(
     const data = (await res.json()) as T;
     lastErrorMsg = null;
     lastUpdatedAt = new Date().toISOString();
+    emitBudgetSync();
     return { ok: true, status: res.status, data, error: null };
   } catch (err) {
     const msg =
