@@ -1617,7 +1617,7 @@ export class IngestPipeline {
       const allMints = Array.from(this.deps.tokenStore.keys());
 
       if (allMints.length > 0) {
-        const dexPairs = await fetchDexScreenerBatch(allMints);
+        const dexPairs = await fetchDexScreenerBatch(allMints, { allowSocialScanFallback: true });
         for (const mint of allMints) {
           const tok = this.deps.tokenStore.get(mint);
           if (!tok) continue;

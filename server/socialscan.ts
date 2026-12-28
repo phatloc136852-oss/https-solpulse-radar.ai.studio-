@@ -28,12 +28,14 @@ const REQUEST_TIMEOUT_MS = 10_000;
 const MIN_REQUEST_GAP_MS = 250;
 const SOL_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
-const TOKEN_SNAPSHOT_TTL_MS = 2 * 60_000;
+const TOKEN_SNAPSHOT_TTL_MS = 8 * 60_000;
+const TOKEN_MISS_TTL_MS = 30 * 60_000;
 const HOLDERS_FALLBACK_TTL_MS = 8 * 60_000;
 const ENRICHMENT_TTL_MS = 45 * 60_000;
 const ENRICHMENT_MISS_TTL_MS = 15 * 60_000;
 
 const MAX_TOKEN_CACHE = 500;
+const MAX_TOKEN_MISS_CACHE = 800;
 const MAX_HOLDERS_CACHE = 400;
 const MAX_ENRICHMENT_CACHE = 400;
 
@@ -314,6 +316,7 @@ export function hydrateSocialScanBudgetState(saved: Partial<SocialScanBudgetStat
 }
 
 const tokenSnapshotCache = new Map<string, { data: SocialScanTokenSnapshot; expiresAtMs: number }>();
+const tokenMissCache = new Map<string, number>();
 const holdersFallbackCache = new Map<
   string,
   { data: SocialScanHoldersFallbackResult; expiresAtMs: number }
@@ -378,6 +381,9 @@ export function getSocialScanBudgetStatus(): SocialScanBudgetStatus {
 export function pruneExpiredSocialScanCaches(nowMs = Date.now()): void {
   for (const [k, v] of tokenSnapshotCache.entries()) {
     if (nowMs >= v.expiresAtMs) tokenSnapshotCache.delete(k);
+  }
+  for (const [k, exp] of tokenMissCache.entries()) {
+    if (nowMs >= exp) tokenMissCache.delete(k);
   }
   for (const [k, v] of holdersFallbackCache.entries()) {
     if (nowMs >= v.expiresAtMs) holdersFallbackCache.delete(k);
@@ -651,9 +657,16 @@ export async function fetchSocialScanTokensFallback(
     const cached = tokenSnapshotCache.get(mint);
     if (cached && now < cached.expiresAtMs) {
       result.set(mint, cached.data);
-    } else {
-      toFetch.push(mint);
+      continue;
     }
+    const missUntil = tokenMissCache.get(mint);
+    if (missUntil !== undefined && now < missUntil) {
+      continue;
+    }
+    if (missUntil !== undefined) {
+      tokenMissCache.delete(mint);
+    }
+    toFetch.push(mint);
   }
 
   if (toFetch.length === 0 || !canSpendCredits(1)) return result;
@@ -668,12 +681,22 @@ export async function fetchSocialScanTokensFallback(
       if (res.rateLimited) break;
       continue;
     }
-    const expiresAtMs = Date.now() + TOKEN_SNAPSHOT_TTL_MS;
+    const nowAfter = Date.now();
+    const expiresAtMs = nowAfter + TOKEN_SNAPSHOT_TTL_MS;
+    const missExpiresAtMs = nowAfter + TOKEN_MISS_TTL_MS;
+    const foundMints = new Set<string>();
     for (const raw of res.data) {
       const snap = mapRawTokenToSnapshot(raw);
       if (!snap) continue;
+      foundMints.add(snap.mint);
+      tokenMissCache.delete(snap.mint);
       setBounded(tokenSnapshotCache, snap.mint, { data: snap, expiresAtMs }, MAX_TOKEN_CACHE);
       result.set(snap.mint, snap);
+    }
+    for (const requestedMint of chunk) {
+      if (!foundMints.has(requestedMint)) {
+        setBounded(tokenMissCache, requestedMint, missExpiresAtMs, MAX_TOKEN_MISS_CACHE);
+      }
     }
   }
 

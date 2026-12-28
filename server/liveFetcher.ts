@@ -160,7 +160,10 @@ export function computeTokenBuySellRatio(
   return null;
 }
 
-export async function fetchDexScreenerBatch(mints: string[]): Promise<Map<string, DexPair>> {
+export async function fetchDexScreenerBatch(
+  mints: string[],
+  options?: { allowSocialScanFallback?: boolean }
+): Promise<Map<string, DexPair>> {
   const result = new Map<string, DexPair>();
   const chunkSize = 30;
 
@@ -182,8 +185,10 @@ export async function fetchDexScreenerBatch(mints: string[]): Promise<Map<string
     }
   }
 
-  // Fallback to SocialScan /v1/tokens strictly for mints missing or failed on DexScreener (1 credit / 100 tokens)
-  const missingMints = mints.filter((m) => !result.has(m));
+  // Fallback to SocialScan /v1/tokens ONLY when explicitly enabled (monitored radar scans, not raw scrapes)
+  const missingMints = options?.allowSocialScanFallback
+    ? mints.filter((m) => !result.has(m))
+    : [];
   if (missingMints.length > 0 && hasSocialScanApiKey()) {
     try {
       const ssMap = await fetchSocialScanTokensFallback(missingMints);
