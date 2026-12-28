@@ -1257,7 +1257,11 @@ async function startServer() {
       return;
     }
     if (ssRes.enrichment) {
-      tok.socialscan = ssRes.enrichment;
+      tok.socialscan = {
+        ...ssRes.enrichment,
+        trendingRank: tok.socialscan?.trendingRank ?? null,
+        trendingWindow: tok.socialscan?.trendingWindow ?? null,
+      };
       tokenStore.set(mintRaw, tok);
       void upsertTokenRecord(tok);
       broadcast({

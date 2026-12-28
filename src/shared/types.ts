@@ -62,6 +62,7 @@ export type DiscoverySourceKind =
   | 'reddit_feed'
   | 'fomo_feed'
   | 'larpcheck_feed'
+  | 'socialscan_trending'
   | 'manual';
 
 export type HunterSourceKind =
@@ -75,7 +76,8 @@ export type HunterSourceKind =
   | 'apify_x_sniper'
   | 'reddit_feed'
   | 'fomo_feed'
-  | 'larpcheck_feed';
+  | 'larpcheck_feed'
+  | 'socialscan_trending';
 
 export interface KolHunterSource {
   id: string;
@@ -211,6 +213,8 @@ export interface TokenSocialScanEnrichment {
   ohlcv: SocialScanOhlcvSummary | null;
   trades: SocialScanTradesSummary | null;
   holders: SocialScanHolderBreakdown | null;
+  trendingRank?: number | null;
+  trendingWindow?: string | null;
 }
 
 export interface SocialScanBudgetStatus {
@@ -341,7 +345,8 @@ export interface MonitoredToken {
     | 'hunter_x'
     | 'hunter_reddit'
     | 'hunter_fomo'
-    | 'hunter_larpcheck';
+    | 'hunter_larpcheck'
+    | 'hunter_socialscan';
   fomoVerification?: TokenFomoVerification | null;
   larpcheck?: TokenLarpcheckVerification | null;
   socialscan?: TokenSocialScanEnrichment | null;

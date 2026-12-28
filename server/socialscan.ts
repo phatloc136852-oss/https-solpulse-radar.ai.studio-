@@ -1,4 +1,5 @@
 import type {
+  FilterCriteria,
   SocialScanBudgetStatus,
   SocialScanCandleStructure,
   SocialScanHolderBreakdown,
@@ -431,15 +432,18 @@ function canSpendCredits(estimatedCost: number): boolean {
   return true;
 }
 
-async function socialScanGetJson<T>(
+async function socialScanRequestJson<T>(
+  method: 'GET' | 'POST',
   endpointPath: string,
-  estimatedCredits = 1
+  estimatedCredits = 1,
+  body?: unknown
 ): Promise<{
   ok: boolean;
   status: number;
   data: T | null;
   error: string | null;
   rateLimited?: boolean;
+  chargedCredits?: number;
 }> {
   const key = getSocialScanApiKey();
   if (!key) {
@@ -471,15 +475,22 @@ async function socialScanGetJson<T>(
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
-    const res = await fetch(`${SOCIALSCAN_API_BASE}${endpointPath}`, {
-      method: 'GET',
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      Authorization: `Bearer ${key}`,
+      'User-Agent': 'SolPulseRadar/1.0',
+    };
+    const init: RequestInit = {
+      method,
       signal: controller.signal,
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${key}`,
-        'User-Agent': 'SolPulseRadar/1.0',
-      },
-    });
+      headers,
+    };
+    if (method === 'POST' && body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+
+    const res = await fetch(`${SOCIALSCAN_API_BASE}${endpointPath}`, init);
 
     const rlRemHeader = res.headers.get('x-ratelimit-remaining');
     if (rlRemHeader !== null) {
@@ -537,7 +548,7 @@ async function socialScanGetJson<T>(
     lastErrorMsg = null;
     lastUpdatedAt = new Date().toISOString();
     emitBudgetSync();
-    return { ok: true, status: res.status, data, error: null };
+    return { ok: true, status: res.status, data, error: null, chargedCredits: charged };
   } catch (err) {
     const msg =
       err instanceof Error ? `SocialScan lỗi kết nối: ${err.message}` : 'SocialScan lỗi mạng';
@@ -547,6 +558,20 @@ async function socialScanGetJson<T>(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function socialScanGetJson<T>(
+  endpointPath: string,
+  estimatedCredits = 1
+): Promise<{
+  ok: boolean;
+  status: number;
+  data: T | null;
+  error: string | null;
+  rateLimited?: boolean;
+  chargedCredits?: number;
+}> {
+  return socialScanRequestJson<T>('GET', endpointPath, estimatedCredits);
 }
 
 function buildHolderBreakdownFromToken(raw: UiSpotTokenRaw): SocialScanHolderBreakdown {
@@ -1037,4 +1062,143 @@ export async function enrichTokenWithSocialScan(
   );
 
   return { enrichment, error: null };
+}
+
+interface UiSpotTrendingDeltaRaw {
+  address?: string;
+  chain?: string;
+  rank?: number | null;
+  data?: UiSpotTokenRaw | null;
+}
+
+export interface SocialScanTrendingItem {
+  rank: number;
+  window: '1h';
+  snapshot: SocialScanTokenSnapshot;
+  twitterUrl: string | null;
+}
+
+const TRENDING_POLL_INTERVAL_MS = 30 * 60_000;
+const TRENDING_MANUAL_GUARD_MS = 60_000;
+const TRENDING_MAX_SAFE_COST = 5;
+const TRENDING_WINDOW = '1h' as const;
+
+let lastTrendingPollAtMs = 0;
+let trendingCostPausedReason: string | null = null;
+let lastTrendingCostCredits: number | null = null;
+
+export function getSocialScanTrendingBlockMessage(): string | null {
+  if (trendingCostPausedReason) return trendingCostPausedReason;
+  return getSocialScanBlockStatusMessage();
+}
+
+export function getSocialScanTrendingTelemetryTarget(): string {
+  const costNote =
+    lastTrendingCostCredits !== null ? ` · ${lastTrendingCostCredits}cr/lần` : '';
+  return `solana · ${TRENDING_WINDOW} · 30p/lần${costNote}`;
+}
+
+/**
+ * Polls POST /v1/trending with Radar's live criteria pushed down to SocialScan servers.
+ * - Default cadence: every 30 minutes (~48 credits/day at 1 credit/call)
+ * - Auto-pauses if server charges > 5 credits/call (protects daily budget for /v1/tokens batch)
+ */
+export async function pollSocialScanTrending(
+  criteria: FilterCriteria,
+  force = false
+): Promise<{
+  items: SocialScanTrendingItem[];
+  error: string | null;
+  needsKey?: boolean;
+  skipped?: boolean;
+}> {
+  if (!hasSocialScanApiKey()) {
+    return {
+      items: [],
+      error: 'Chưa cấu hình SOCIALSCAN_API_KEY trong biến môi trường server',
+      needsKey: true,
+    };
+  }
+
+  if (trendingCostPausedReason) {
+    return { items: [], error: trendingCostPausedReason, skipped: true };
+  }
+
+  const blockMsg = getSocialScanBlockStatusMessage();
+  if (blockMsg) {
+    return { items: [], error: null, skipped: true };
+  }
+
+  const now = Date.now();
+  const minGapMs = force ? TRENDING_MANUAL_GUARD_MS : TRENDING_POLL_INTERVAL_MS;
+  if (lastTrendingPollAtMs > 0 && now - lastTrendingPollAtMs < minGapMs) {
+    return { items: [], error: null, skipped: true };
+  }
+
+  const filters: Record<string, unknown> = {
+    marketCapUsd: {
+      min: String(Math.max(0, Math.round(criteria.mcMin))),
+      max: String(Math.max(Math.round(criteria.mcMin), Math.round(criteria.mcMax))),
+    },
+    ageMinutes: {
+      min: Math.max(0, Math.floor(criteria.ageMinMinutes)),
+      max: Math.max(Math.floor(criteria.ageMinMinutes), Math.ceil(criteria.ageMaxMinutes)),
+    },
+    bundlerSupplyPercent: {
+      max: '25',
+    },
+    withAtLeastOneSocial: false,
+  };
+  if (criteria.minHolders > 0) {
+    filters.holderCount = { min: Math.floor(criteria.minHolders) };
+  }
+  const maxTop10 = Math.min(100, Math.max(1, criteria.maxTop10Pct ?? 30));
+  filters.top10HoldersPercent = { max: maxTop10 };
+
+  const res = await socialScanRequestJson<UiSpotTrendingDeltaRaw[]>('POST', '/trending', 1, {
+    chains: ['solana'],
+    window: TRENDING_WINDOW,
+    limit: 50,
+    filters,
+  });
+
+  if (!res.ok) {
+    return {
+      items: [],
+      error: res.rateLimited ? null : res.error,
+      skipped: Boolean(res.rateLimited),
+    };
+  }
+
+  lastTrendingPollAtMs = Date.now();
+  if (typeof res.chargedCredits === 'number') {
+    lastTrendingCostCredits = res.chargedCredits;
+    if (res.chargedCredits > TRENDING_MAX_SAFE_COST) {
+      trendingCostPausedReason = `Đã tự tạm dừng Trending vì SocialScan tính ${res.chargedCredits} credits/lần (> ${TRENDING_MAX_SAFE_COST}).`;
+    }
+  }
+
+  const rawRows = Array.isArray(res.data) ? res.data : [];
+  const items: SocialScanTrendingItem[] = [];
+  const cacheExpMs = Date.now() + TOKEN_SNAPSHOT_TTL_MS;
+
+  for (const row of rawRows) {
+    if (!row?.data || typeof row.rank !== 'number' || row.rank <= 0) continue;
+    const snap = mapRawTokenToSnapshot(row.data);
+    if (!snap) continue;
+    setBounded(tokenSnapshotCache, snap.mint, { data: snap, expiresAtMs: cacheExpMs }, MAX_TOKEN_CACHE);
+    const twitterRaw =
+      typeof row.data.metadata?.twitter === 'string' && row.data.metadata.twitter.startsWith('http')
+        ? row.data.metadata.twitter
+        : null;
+    items.push({
+      rank: row.rank,
+      window: TRENDING_WINDOW,
+      snapshot: snap,
+      twitterUrl: twitterRaw,
+    });
+  }
+
+  items.sort((a, b) => a.rank - b.rank);
+  return { items, error: null };
 }

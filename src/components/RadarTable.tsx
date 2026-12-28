@@ -596,6 +596,13 @@ export function RadarTable({
                                 <span className="text-sky-300/90">Trending trên FOMO</span>
                               ) : bestCall.logVerdict === 'larpcheck_feed' ? (
                                 <span className="text-violet-300/90">Feed Larpcheck</span>
+                              ) : bestCall.logVerdict === 'socialscan_trending' ? (
+                                <span className="text-sky-300/90">
+                                  SocialScan Trending
+                                  {token.socialscan?.trendingRank
+                                    ? ` #${token.socialscan.trendingRank}`
+                                    : ''}
+                                </span>
                               ) : bestCall.engagementLoaded ? (
                                 <span
                                   className={

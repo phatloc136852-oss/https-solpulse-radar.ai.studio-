@@ -34,6 +34,12 @@ import {
   hasLarpcheckApiKey,
   pollLarpcheckFeedDiscovery,
 } from './larpcheck.ts';
+import {
+  getSocialScanTrendingTelemetryTarget,
+  hasSocialScanApiKey,
+  pollSocialScanTrending,
+  type SocialScanTrendingItem,
+} from './socialscan.ts';
 
 let monidSniperCursor = 0;
 let monidDiscoveryCursor = 0;
@@ -398,6 +404,21 @@ export function getDefaultHunterSources(): KolHunterSource[] {
       discoveredKolsCount: 0,
       discoveredCasCount: 0,
     },
+    {
+      id: 'builtin-socialscan-trending',
+      kind: 'socialscan_trending',
+      label: 'SocialScan Solana Trending (1h · Lọc sẵn)',
+      target: getSocialScanTrendingTelemetryTarget(),
+      builtIn: true,
+      enabled: hasSocialScanApiKey(),
+      status: hasSocialScanApiKey() ? 'active' : 'needs_key',
+      lastRunAt: null,
+      lastError: hasSocialScanApiKey()
+        ? null
+        : 'Chưa cấu hình SOCIALSCAN_API_KEY trong biến môi trường server',
+      discoveredKolsCount: 0,
+      discoveredCasCount: 0,
+    },
   ];
 }
 
@@ -523,6 +544,23 @@ export function loadHunterSources(persistPath: string): KolHunterSource[] {
               ? null
               : item.lastError
             : 'Chưa cấu hình LARPCHECK_API_KEY trong biến môi trường server',
+        });
+      } else if (item.id === 'builtin-socialscan-trending') {
+        const hasSs = hasSocialScanApiKey();
+        const shouldAutoEnable =
+          hasSs && (item.status === 'needs_key' ? true : item.enabled);
+        byId.set(item.id, {
+          ...item,
+          kind: 'socialscan_trending',
+          label: 'SocialScan Solana Trending (1h · Lọc sẵn)',
+          target: getSocialScanTrendingTelemetryTarget(),
+          enabled: shouldAutoEnable,
+          status: hasSs ? (shouldAutoEnable ? 'active' : 'idle') : 'needs_key',
+          lastError: hasSs
+            ? item.status === 'needs_key'
+              ? null
+              : item.lastError
+            : 'Chưa cấu hình SOCIALSCAN_API_KEY trong biến môi trường server',
         });
       } else {
         byId.set(item.id, item);
@@ -2097,6 +2135,7 @@ export interface HuntedSignalCandidateWithFomo extends HuntedSignalCandidate {
   fomoSolWallet?: string | null;
   fomoPnlUsd?: number | null;
   larpcheckVerification?: TokenLarpcheckVerification | null;
+  socialscanTrending?: SocialScanTrendingItem | null;
 }
 
 export async function runRedditHunterSource(
@@ -2221,6 +2260,53 @@ export async function runLarpcheckHunterSource(
     sourceId,
     larpcheckVerification: s.verification,
   }));
+
+  return { candidates, error: null };
+}
+
+export async function runSocialScanTrendingHunterSource(
+  sourceId: string,
+  criteria: FilterCriteria,
+  force = false
+): Promise<{
+  candidates: HuntedSignalCandidateWithFomo[];
+  error: string | null;
+  needsKey?: boolean;
+  skipped?: boolean;
+}> {
+  const res = await pollSocialScanTrending(criteria, force);
+  if (res.needsKey) {
+    return { candidates: [], error: res.error, needsKey: true };
+  }
+  if (res.skipped) {
+    return { candidates: [], error: res.error ?? null, skipped: true };
+  }
+  if (res.error && res.items.length === 0) {
+    return { candidates: [], error: res.error };
+  }
+
+  const nowIso = new Date().toISOString();
+  const candidates: HuntedSignalCandidateWithFomo[] = res.items.map((item) => {
+    const snap = item.snapshot;
+    const hTxt = snap.holders !== null ? ` · ${snap.holders}H` : '';
+    const bTxt =
+      snap.holderBreakdown.bundlerPct !== null
+        ? ` · Bundler ${snap.holderBreakdown.bundlerPct.toFixed(1)}%`
+        : '';
+    return {
+      mint: snap.mint,
+      symbolHint: snap.symbol ?? undefined,
+      handle: 'SocialScanTrending',
+      tweetId: '',
+      tweetUrl: item.twitterUrl || `https://dexscreener.com/solana/${snap.mint}`,
+      calledAt: nowIso,
+      mcAtCall: snap.marketCap ?? undefined,
+      text: `[SocialScan Trending #${item.rank} · ${item.window}]${hTxt}${bTxt}`.slice(0, 280),
+      discoveredVia: 'socialscan_trending',
+      sourceId,
+      socialscanTrending: item,
+    };
+  });
 
   return { candidates, error: null };
 }

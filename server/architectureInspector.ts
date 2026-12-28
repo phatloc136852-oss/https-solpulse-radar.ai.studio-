@@ -64,6 +64,7 @@ function matchTokenSourceToHunterKind(
   if (source === 'hunter_reddit') return kind === 'reddit_feed';
   if (source === 'hunter_fomo') return kind === 'fomo_feed';
   if (source === 'hunter_larpcheck') return kind === 'larpcheck_feed';
+  if (source === 'hunter_socialscan') return kind === 'socialscan_trending';
   return false;
 }
 

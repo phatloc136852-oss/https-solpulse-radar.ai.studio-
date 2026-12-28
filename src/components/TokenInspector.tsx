@@ -145,6 +145,12 @@ export function TokenInspector({
                   ${token.symbol}
                 </h2>
                 <span className="text-xs text-slate-400 truncate">{token.name}</span>
+                {token.socialscan?.trendingRank && (
+                  <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-sky-300">
+                    Trending #{token.socialscan.trendingRank}
+                    {token.socialscan.trendingWindow ? ` · ${token.socialscan.trendingWindow}` : ''}
+                  </span>
+                )}
               </div>
               <div className="mt-0.5 flex items-center gap-2 text-xs font-mono-tabular text-slate-400">
                 <a

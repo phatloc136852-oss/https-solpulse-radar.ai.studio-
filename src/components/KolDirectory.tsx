@@ -40,6 +40,8 @@ function formatSourceLabel(via: DiscoverySourceKind): string {
       return 'FOMO';
     case 'larpcheck_feed':
       return 'Larpcheck';
+    case 'socialscan_trending':
+      return 'SocialScan Trending';
     case 'manual':
       return 'Theo dõi tay';
     default:

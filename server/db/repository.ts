@@ -301,6 +301,17 @@ export async function ensureDefaultSeeds(): Promise<void> {
       enabled: true,
       poll_interval_ms: 720_000,
     },
+    {
+      external_id: 'socialscan_trending',
+      name: 'socialscan_trending',
+      kind: 'onchain',
+      source_kind: 'socialscan_trending',
+      label: 'SocialScan Solana Trending (1h · Lọc sẵn)',
+      target: 'socialscan_trending',
+      built_in: true,
+      enabled: true,
+      poll_interval_ms: 1_800_000,
+    },
   ];
 
   await sb.from('hunter_sources').upsert(defaultSources, { onConflict: 'name', ignoreDuplicates: true });
@@ -381,6 +392,7 @@ export async function upsertTokenRecord(token: MonitoredToken): Promise<void> {
     hunter_reddit: 'reddit',
     hunter_fomo: 'fomo',
     hunter_larpcheck: 'larpcheck',
+    hunter_socialscan: 'socialscan',
     manual: 'manual',
     log_file: 'manual',
   };

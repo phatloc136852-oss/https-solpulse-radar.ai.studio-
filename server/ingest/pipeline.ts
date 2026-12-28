@@ -49,6 +49,7 @@ import {
   runGmgnRankHunterSource,
   runLarpcheckHunterSource,
   runRedditHunterSource,
+  runSocialScanTrendingHunterSource,
   runTelegramChannelSource,
   runXSearchApiSource,
   type Gate5SniperTarget,
@@ -94,6 +95,8 @@ import {
   fetchSocialScanTokensFallback,
   getCachedSocialScanEnrichment,
   getSocialScanBlockStatusMessage,
+  getSocialScanTrendingBlockMessage,
+  getSocialScanTrendingTelemetryTarget,
   hasSocialScanApiKey,
 } from '../socialscan.ts';
 import { parseXCallMarkdown } from '../parser.ts';
@@ -116,13 +119,20 @@ const NON_KOL_PROJECT_NEWS_HANDLES = new Set([
   'gmgnai',
   'webradar',
   'larpcheckfeed',
+  'socialscantrending',
 ]);
 
 function isMetadataProjectOrNewsProfile(
   cand: HuntedSignalCandidate,
   tokenSymbol: string
 ): boolean {
-  if (cand.discoveredVia === 'reddit_feed' || cand.discoveredVia === 'larpcheck_feed') return true;
+  if (
+    cand.discoveredVia === 'reddit_feed' ||
+    cand.discoveredVia === 'larpcheck_feed' ||
+    cand.discoveredVia === 'socialscan_trending'
+  ) {
+    return true;
+  }
   if (cand.discoveredVia === 'gmgn_kol_feed' && cand.gmgnIsKol !== true) return true;
   const lower = cand.handle.replace(/^@/, '').trim().toLowerCase();
   if (!lower) return true;
@@ -130,7 +140,8 @@ function isMetadataProjectOrNewsProfile(
     lower.startsWith('rd_') ||
     lower === 'fomotrending' ||
     lower === 'fomotrader' ||
-    lower === 'larpcheckfeed'
+    lower === 'larpcheckfeed' ||
+    lower === 'socialscantrending'
   ) {
     return true;
   }
@@ -890,7 +901,9 @@ export class IngestPipeline {
                     ? 'fomo'
                     : cand.discoveredVia === 'larpcheck_feed'
                       ? 'larpcheck'
-                      : 'dexscreener';
+                      : cand.discoveredVia === 'socialscan_trending'
+                        ? 'socialscan'
+                        : 'dexscreener';
 
       const sourceEventId = cand.tweetId
         ? `${cand.mint}:${cand.tweetId}`
@@ -934,7 +947,9 @@ export class IngestPipeline {
                     ? 'hunter_fomo'
                     : cand.discoveredVia === 'larpcheck_feed'
                       ? 'hunter_larpcheck'
-                      : 'hunter_dex';
+                      : cand.discoveredVia === 'socialscan_trending'
+                        ? 'hunter_socialscan'
+                        : 'hunter_dex';
 
         tok = {
           mint: cand.mint,
@@ -1003,6 +1018,29 @@ export class IngestPipeline {
         }
       }
 
+      if (cand.socialscanTrending) {
+        const { rank, window: trWin, snapshot: snap } = cand.socialscanTrending;
+        const prevSs = tok.socialscan;
+        tok.socialscan = {
+          fetchedAt: prevSs?.ohlcv || prevSs?.trades ? prevSs.fetchedAt : new Date().toISOString(),
+          ohlcv: prevSs?.ohlcv ?? null,
+          trades: prevSs?.trades ?? null,
+          holders: snap.holderBreakdown,
+          trendingRank: rank,
+          trendingWindow: trWin,
+        };
+        if (tok.holders === null && snap.holders !== null) {
+          tok.holders = snap.holders;
+          tok.holdersSource = 'socialscan';
+        }
+        if (tok.top10Pct === null && snap.top10Pct !== null) {
+          tok.top10Pct = snap.top10Pct;
+        }
+        if (tok.lpLockedPct === null && snap.holderBreakdown.lpBurntPct !== null) {
+          tok.lpLockedPct = snap.holderBreakdown.lpBurntPct;
+        }
+      }
+
       const effectiveTweetId = cand.tweetId || `profile-${cand.handle.toLowerCase()}`;
       const alreadyHasCall = tok.calls.some(
         (c) =>
@@ -1053,7 +1091,9 @@ export class IngestPipeline {
                 ? 'fomo_trending'
                 : cand.discoveredVia === 'larpcheck_feed'
                   ? 'larpcheck_feed'
-                  : cand.tweetId
+                  : cand.discoveredVia === 'socialscan_trending'
+                    ? 'socialscan_trending'
+                    : cand.tweetId
                     ? 'hunter_tweet'
                     : isMetadataProjectOrNewsProfile(cand, tok.symbol)
                       ? 'token_social_profile'
@@ -1245,6 +1285,7 @@ export class IngestPipeline {
       const redditReady = hasRedditMonidApiKey();
       const fomoReady = hasFomoApiKey();
       const larpcheckReady = hasLarpcheckApiKey();
+      const socialscanReady = hasSocialScanApiKey();
       for (const src of hunterSources) {
         if (
           (src.kind === 'gmgn_smart_rank' || src.kind === 'gmgn_kol_feed') &&
@@ -1287,6 +1328,13 @@ export class IngestPipeline {
         } else if (src.kind === 'larpcheck_feed') {
           src.target = getLarpcheckTelemetryTarget();
           if (src.status === 'needs_key' && larpcheckReady) {
+            src.enabled = true;
+            src.status = 'active';
+            src.lastError = null;
+          }
+        } else if (src.kind === 'socialscan_trending') {
+          src.target = getSocialScanTrendingTelemetryTarget();
+          if (src.status === 'needs_key' && socialscanReady) {
             src.enabled = true;
             src.status = 'active';
             src.lastError = null;
@@ -1399,6 +1447,9 @@ export class IngestPipeline {
         } else if (src.kind === 'larpcheck_feed') {
           result = await runLarpcheckHunterSource(src.id, forceXSearch);
           src.target = getLarpcheckTelemetryTarget();
+        } else if (src.kind === 'socialscan_trending') {
+          result = await runSocialScanTrendingHunterSource(src.id, criteria, forceXSearch);
+          src.target = getSocialScanTrendingTelemetryTarget();
         }
 
         if (!result.skipped) {
@@ -1447,6 +1498,11 @@ export class IngestPipeline {
         } else if (result.skipped && src.kind === 'larpcheck_feed' && larpcheckReady) {
           src.target = getLarpcheckTelemetryTarget();
           const blockMsg = getLarpcheckBlockStatusMessage();
+          src.status = blockMsg ? 'idle' : 'active';
+          src.lastError = blockMsg;
+        } else if (result.skipped && src.kind === 'socialscan_trending' && socialscanReady) {
+          src.target = getSocialScanTrendingTelemetryTarget();
+          const blockMsg = getSocialScanTrendingBlockMessage();
           src.status = blockMsg ? 'idle' : 'active';
           src.lastError = blockMsg;
         } else if (!result.skipped) {
@@ -1990,6 +2046,8 @@ export class IngestPipeline {
                 ohlcv: prevSs?.ohlcv ?? null,
                 trades: prevSs?.trades ?? null,
                 holders: snap.holderBreakdown,
+                trendingRank: prevSs?.trendingRank ?? null,
+                trendingWindow: prevSs?.trendingWindow ?? null,
               };
               if (tok.holders === null && snap.holders !== null) {
                 tok.holders = snap.holders;
@@ -2036,7 +2094,11 @@ export class IngestPipeline {
             includePositions: true,
           });
           if (ssRes.enrichment) {
-            ssTarget.socialscan = ssRes.enrichment;
+            ssTarget.socialscan = {
+              ...ssRes.enrichment,
+              trendingRank: ssTarget.socialscan?.trendingRank ?? null,
+              trendingWindow: ssTarget.socialscan?.trendingWindow ?? null,
+            };
             this.deps.tokenStore.set(ssTarget.mint, ssTarget);
             this.syncTokenToDbIfNeeded(ssTarget);
           }

@@ -336,7 +336,8 @@ export function evaluateTokenGates(
       call.logVerdict === 'token_social_profile' ||
       call.logVerdict === 'reddit_post' ||
       call.logVerdict === 'fomo_trending' ||
-      call.logVerdict === 'larpcheck_feed'
+      call.logVerdict === 'larpcheck_feed' ||
+      call.logVerdict === 'socialscan_trending'
     ) {
       return true;
     }
