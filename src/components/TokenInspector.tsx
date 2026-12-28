@@ -1,4 +1,5 @@
 import {
+  Activity,
   CheckCircle2,
   Clock,
   Copy,
@@ -66,6 +67,8 @@ export function TokenInspector({
   const [copied, setCopied] = useState(false);
   const [larpRefreshing, setLarpRefreshing] = useState(false);
   const [larpRefreshError, setLarpRefreshError] = useState<string | null>(null);
+  const [ssRefreshing, setSsRefreshing] = useState(false);
+  const [ssRefreshError, setSsRefreshError] = useState<string | null>(null);
 
   if (!token) return null;
 
@@ -86,6 +89,24 @@ export function TokenInspector({
       setLarpRefreshError('Lỗi kết nối tới server.');
     } finally {
       setLarpRefreshing(false);
+    }
+  };
+
+  const refreshSocialScan = async () => {
+    setSsRefreshing(true);
+    setSsRefreshError(null);
+    try {
+      const res = await fetch(`/api/tokens/${encodeURIComponent(token.mint)}/socialscan`, {
+        method: 'POST',
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        setSsRefreshError(data.error || 'Không thể tải dữ liệu SocialScan.');
+      }
+    } catch {
+      setSsRefreshError('Lỗi kết nối tới server.');
+    } finally {
+      setSsRefreshing(false);
     }
   };
 
@@ -468,6 +489,238 @@ export function TokenInspector({
             </div>
           </div>
 
+          {/* SocialScan On-Chain Enrichment (OHLCV 5m · Trades · Wallet PnL) */}
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-1.5">
+                <Activity className="h-4 w-4 text-sky-400" />
+                <h3 className="font-display text-sm font-semibold text-slate-100">
+                  SocialScan On-Chain (Nến 5m · Trades · Ví PnL)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshSocialScan()}
+                disabled={ssRefreshing}
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-white/[0.08] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${ssRefreshing ? 'animate-spin' : ''}`} />
+                <span>{token.socialscan ? 'Làm mới' : 'Phân tích SocialScan'}</span>
+              </button>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-[#111723] p-4 space-y-3 text-xs">
+              {ssRefreshError && (
+                <p className="text-[11px] text-rose-400">{ssRefreshError}</p>
+              )}
+              {token.socialscan ? (
+                <>
+                  {/* Candle structure */}
+                  {token.socialscan.ohlcv && (() => {
+                    const ohlcv = token.socialscan.ohlcv;
+                    const labelMap: Record<typeof ohlcv.structure, { text: string; cls: string }> = {
+                      sideway_tight: { text: 'Sideway chặt', cls: 'text-emerald-400' },
+                      sideway_wide: { text: 'Sideway rộng', cls: 'text-amber-300' },
+                      breakout_up: { text: 'Breakout tăng', cls: 'text-sky-400' },
+                      dumping: { text: 'Đang xả', cls: 'text-rose-400' },
+                      insufficient: { text: 'Thiếu nến', cls: 'text-slate-400' },
+                    };
+                    const meta = labelMap[ohlcv.structure];
+                    return (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pb-2 border-b border-white/[0.06]">
+                        <div>
+                          <span className="block text-[10px] uppercase tracking-wide text-slate-500">
+                            Cấu trúc ({ohlcv.candlesCount} nến)
+                          </span>
+                          <span className={`mt-0.5 block font-semibold ${meta.cls}`}>
+                            {meta.text}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] uppercase tracking-wide text-slate-500">
+                            Biên độ / Vị trí hộp
+                          </span>
+                          <span className="mt-0.5 block font-mono-tabular text-slate-200">
+                            {ohlcv.rangePct !== null ? `${ohlcv.rangePct}%` : '—'} /{' '}
+                            {ohlcv.boxPositionPct !== null ? `${ohlcv.boxPositionPct}%` : '—'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] uppercase tracking-wide text-slate-500">
+                            ER / Δ giá
+                          </span>
+                          <span className="mt-0.5 block font-mono-tabular text-slate-200">
+                            {ohlcv.efficiencyRatio !== null ? ohlcv.efficiencyRatio : '—'} /{' '}
+                            {ohlcv.priceChangePct !== null
+                              ? `${ohlcv.priceChangePct > 0 ? '+' : ''}${ohlcv.priceChangePct}%`
+                              : '—'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] uppercase tracking-wide text-slate-500">
+                            Vol ratio (gần/cũ)
+                          </span>
+                          <span className="mt-0.5 block font-mono-tabular text-slate-200">
+                            {ohlcv.volumeRatio !== null ? `${ohlcv.volumeRatio}x` : '—'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Trades summary */}
+                  {token.socialscan.trades && (
+                    <div className="grid grid-cols-3 gap-2 pb-2 border-b border-white/[0.06]">
+                      <div>
+                        <span className="block text-[10px] uppercase tracking-wide text-slate-500">
+                          Lệnh Mua / Bán ({token.socialscan.trades.sampleSize})
+                        </span>
+                        <span className="mt-0.5 block font-mono-tabular text-slate-200">
+                          <span className="text-emerald-400">{token.socialscan.trades.buyCount}</span>
+                          {' / '}
+                          <span className="text-rose-400">{token.socialscan.trades.sellCount}</span>
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] uppercase tracking-wide text-slate-500">
+                          Vol Mua / Bán
+                        </span>
+                        <span className="mt-0.5 block font-mono-tabular text-slate-200">
+                          {formatUsd(token.socialscan.trades.buyVolumeUsd)} /{' '}
+                          {formatUsd(token.socialscan.trades.sellVolumeUsd)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] uppercase tracking-wide text-slate-500">
+                          Ví Smart (Mua/Bán)
+                        </span>
+                        <span className="mt-0.5 block font-mono-tabular text-sky-300">
+                          {token.socialscan.trades.smartBuyCount} / {token.socialscan.trades.smartSellCount}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Holder breakdown */}
+                  {token.socialscan.holders && (
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pb-2 border-b border-white/[0.06] text-[11px]">
+                      <div>
+                        <span className="block text-[10px] text-slate-500">Bundler</span>
+                        <span className="font-mono-tabular text-slate-200">
+                          {token.socialscan.holders.bundlerPct !== null
+                            ? `${token.socialscan.holders.bundlerPct.toFixed(1)}%`
+                            : '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-slate-500">Insider</span>
+                        <span className="font-mono-tabular text-slate-200">
+                          {token.socialscan.holders.insiderPct !== null
+                            ? `${token.socialscan.holders.insiderPct.toFixed(1)}%`
+                            : '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-slate-500">Dev</span>
+                        <span className="font-mono-tabular text-slate-200">
+                          {token.socialscan.holders.devPct !== null
+                            ? `${token.socialscan.holders.devPct.toFixed(1)}%`
+                            : '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-slate-500">Fresh</span>
+                        <span className="font-mono-tabular text-slate-200">
+                          {token.socialscan.holders.freshWalletPct !== null
+                            ? `${token.socialscan.holders.freshWalletPct.toFixed(1)}%`
+                            : '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-slate-500">LP burnt</span>
+                        <span className="font-mono-tabular text-slate-200">
+                          {token.socialscan.holders.lpBurntPct !== null
+                            ? `${token.socialscan.holders.lpBurntPct.toFixed(1)}%`
+                            : '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-slate-500">Rug %</span>
+                        <span className="font-mono-tabular text-slate-200">
+                          {token.socialscan.holders.rugPct !== null
+                            ? `${token.socialscan.holders.rugPct.toFixed(1)}%`
+                            : '—'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Top notable wallets */}
+                  {token.socialscan.trades && token.socialscan.trades.notableWallets.length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="block text-[10px] uppercase tracking-wide text-slate-500">
+                        Ví đáng chú ý (gần đây)
+                      </span>
+                      {token.socialscan.trades.notableWallets.slice(0, 5).map((w) => {
+                        const shortAddr = `${w.wallet.slice(0, 4)}…${w.wallet.slice(-4)}`;
+                        const totalPnl =
+                          typeof w.realizedPnlUsd === 'number' || typeof w.unrealizedPnlUsd === 'number'
+                            ? (w.realizedPnlUsd ?? 0) + (w.unrealizedPnlUsd ?? 0)
+                            : null;
+                        return (
+                          <div
+                            key={w.wallet}
+                            className="flex items-center justify-between gap-2 text-[11px] rounded bg-white/[0.02] px-2 py-1"
+                          >
+                            <div className="min-w-0 truncate">
+                              <span className="font-mono-tabular text-slate-200">
+                                {w.label || shortAddr}
+                              </span>
+                              {w.flags.length > 0 && (
+                                <span className="ml-1.5 text-[10px] text-amber-300">
+                                  {w.flags.join(', ')}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-3 shrink-0 font-mono-tabular">
+                              <span
+                                className={
+                                  w.netVolumeUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                                }
+                              >
+                                {w.netVolumeUsd >= 0 ? '+' : ''}
+                                {formatUsd(w.netVolumeUsd)}
+                              </span>
+                              {totalPnl !== null && (
+                                <span
+                                  className={`text-[10px] ${
+                                    totalPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                                  }`}
+                                >
+                                  PnL {totalPnl >= 0 ? '+' : ''}
+                                  {formatUsd(totalPnl)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="text-[11px] text-slate-500">
+                    Cập nhật {formatTimeAgo(token.socialscan.fetchedAt)}
+                  </div>
+                </>
+              ) : (
+                <p className="text-[11px] text-slate-400">
+                  Tự động quét tối đa 1 CA ưu tiên mỗi chu kỳ (≥ 4/5 cổng) khi server có{' '}
+                  <span className="font-mono-tabular text-slate-300">SOCIALSCAN_API_KEY</span>, hoặc
+                  bấm &ldquo;Phân tích SocialScan&rdquo; để xem ngay.
+                </p>
+              )}
+            </div>
+          </div>
+
           {/* Multi-Call RollingCAIndex Breakdown */}
           <div>
             <div className="flex items-center justify-between mb-2">
@@ -542,7 +795,10 @@ export function TokenInspector({
                 </span>
               </div>
               <div>
-                <span className="block text-slate-500">Top 10 Holders</span>
+                <span className="block text-slate-500">
+                  Top 10 Holders
+                  {token.holdersSource === 'socialscan' ? ' (SocialScan)' : ''}
+                </span>
                 <span className="mt-0.5 block font-mono-tabular text-slate-100">
                   {token.top10Pct !== null ? `${token.top10Pct}%` : '—'}
                 </span>

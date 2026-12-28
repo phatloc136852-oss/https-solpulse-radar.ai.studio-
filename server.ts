@@ -76,6 +76,11 @@ import {
   lookupTokenWithLarpcheck,
 } from './server/larpcheck.ts';
 import {
+  enrichTokenWithSocialScan,
+  getSocialScanBudgetStatus,
+  hasSocialScanApiKey,
+} from './server/socialscan.ts';
+import {
   buildObserverReport,
 } from './server/observer.ts';
 import { RollingCAIndex } from './server/rollingIndex.ts';
@@ -1207,6 +1212,58 @@ async function startServer() {
       });
     }
     res.json({ ok: true, larpcheck: tok.larpcheck ?? null });
+  });
+
+  app.get('/api/system/socialscan-status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getSocialScanBudgetStatus());
+  });
+
+  app.post('/api/tokens/:mint/socialscan', async (req, res) => {
+    const mintRaw = typeof req.params.mint === 'string' ? req.params.mint.trim() : '';
+    const tok = tokenStore.get(mintRaw);
+    if (!tok) {
+      res.status(404).json({ error: 'Không tìm thấy token trong radar.' });
+      return;
+    }
+    if (!hasSocialScanApiKey()) {
+      res.status(400).json({
+        error: 'Chưa cấu hình SOCIALSCAN_API_KEY trong biến môi trường server.',
+      });
+      return;
+    }
+    const ssRes = await enrichTokenWithSocialScan(mintRaw, {
+      force: true,
+      includePositions: true,
+    });
+    if (ssRes.error && !ssRes.enrichment) {
+      res.status(ssRes.rateLimited ? 429 : 502).json({
+        error: ssRes.error,
+        budget: getSocialScanBudgetStatus(),
+      });
+      return;
+    }
+    if (ssRes.enrichment) {
+      tok.socialscan = ssRes.enrichment;
+      tokenStore.set(mintRaw, tok);
+      void upsertTokenRecord(tok);
+      broadcast({
+        type: 'tokens:updated',
+        payload: {
+          tokens: pipeline.getSortedTokens(),
+          clusters: pipeline.getClusters(),
+          lastScanAt: pipeline.lastScanAt ?? new Date().toISOString(),
+          nextScanAt: pipeline.nextScanAt ?? new Date(Date.now() + SCAN_INTERVAL_MS).toISOString(),
+          scanCycleCount: pipeline.scanCycleCount,
+          isScanning: pipeline.isScanning,
+        },
+      });
+    }
+    res.json({
+      ok: true,
+      socialscan: tok.socialscan ?? null,
+      budget: getSocialScanBudgetStatus(),
+    });
   });
 
   app.post('/api/webhook', (req, res) => {

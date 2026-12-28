@@ -5,6 +5,12 @@ import {
   hasAnyTinyFishCapability,
   hasMonidApiKey,
 } from './monid.ts';
+import {
+  fetchSocialScanHoldersFallback,
+  fetchSocialScanTokensFallback,
+  hasSocialScanApiKey,
+  pruneExpiredSocialScanCaches,
+} from './socialscan.ts';
 
 const REQUEST_TIMEOUT_MS = 12_000;
 const DEX_MIN_GAP_MS = 280;
@@ -176,6 +182,62 @@ export async function fetchDexScreenerBatch(mints: string[]): Promise<Map<string
     }
   }
 
+  // Fallback to SocialScan /v1/tokens strictly for mints missing or failed on DexScreener (1 credit / 100 tokens)
+  const missingMints = mints.filter((m) => !result.has(m));
+  if (missingMints.length > 0 && hasSocialScanApiKey()) {
+    try {
+      const ssMap = await fetchSocialScanTokensFallback(missingMints);
+      for (const [addr, snap] of ssMap.entries()) {
+        if (result.has(addr)) continue;
+        result.set(addr, {
+          chainId: 'solana',
+          dexId: snap.dexId ?? 'socialscan',
+          url: `https://dexscreener.com/solana/${addr}`,
+          pairAddress: snap.pairAddress ?? undefined,
+          baseToken: {
+            address: addr,
+            name: snap.name ?? undefined,
+            symbol: snap.symbol ?? undefined,
+          },
+          priceUsd: snap.priceUsd !== null ? String(snap.priceUsd) : undefined,
+          txns: {
+            m5: {
+              buys: snap.buys5m ?? undefined,
+              sells: snap.sells5m ?? undefined,
+            },
+            h1: {
+              buys: snap.buys1h ?? undefined,
+              sells: snap.sells1h ?? undefined,
+            },
+            h24: {
+              buys: snap.buys24h ?? undefined,
+              sells: snap.sells24h ?? undefined,
+            },
+          },
+          volume: snap.volume24h !== null ? { h24: snap.volume24h } : undefined,
+          priceChange: {
+            m5: snap.priceChange5m ?? undefined,
+            h1: snap.priceChange1h ?? undefined,
+            h24: snap.priceChange24h ?? undefined,
+          },
+          liquidity: snap.liquidityUsd !== null ? { usd: snap.liquidityUsd } : undefined,
+          fdv: snap.fdv ?? undefined,
+          marketCap: snap.marketCap ?? undefined,
+          pairCreatedAt: snap.pairCreatedAt ?? undefined,
+          info:
+            snap.imageUrl || snap.websiteUrl
+              ? {
+                  imageUrl: snap.imageUrl ?? undefined,
+                  websites: snap.websiteUrl ? [{ label: 'Website', url: snap.websiteUrl }] : undefined,
+                }
+              : undefined,
+        });
+      }
+    } catch {
+      // Non-fatal fallback error
+    }
+  }
+
   return result;
 }
 
@@ -222,7 +284,7 @@ const websiteLoreCache = new Map<string, { lore: string; cachedAtMs: number }>()
 
 export interface TokenHoldersAndRisk {
   holders: number | null;
-  holdersSource: 'rugcheck' | 'geckoterminal' | null;
+  holdersSource: 'rugcheck' | 'geckoterminal' | 'socialscan' | null;
   top10Pct: number | null;
   lpLockedPct: number | null;
   rugScore: number | null;
@@ -248,6 +310,7 @@ export function pruneExpiredLiveFetcherCaches(nowMs = Date.now()): void {
       holdersRiskCache.delete(k);
     }
   }
+  pruneExpiredSocialScanCaches(nowMs);
 }
 
 /**
@@ -405,7 +468,8 @@ export async function fetchTokenHoldersAndRisk(mint: string): Promise<TokenHolde
 
   let holders: number | null =
     typeof rug?.totalHolders === 'number' && Number.isFinite(rug.totalHolders) ? rug.totalHolders : null;
-  let holdersSource: 'rugcheck' | 'geckoterminal' | null = holders !== null ? 'rugcheck' : null;
+  let holdersSource: 'rugcheck' | 'geckoterminal' | 'socialscan' | null =
+    holders !== null ? 'rugcheck' : null;
   let top10Pct: number | null = null;
   let lpLockedPct: number | null =
     typeof rug?.lpLockedPct === 'number' ? rug.lpLockedPct : null;
@@ -446,6 +510,27 @@ export async function fetchTokenHoldersAndRisk(mint: string): Promise<TokenHolde
       if (Number.isFinite(parsed)) top10Pct = Number(parsed.toFixed(2));
     }
     imageUrl = gecko?.data?.attributes?.image_url || null;
+  }
+
+  // Fallback to SocialScan /v1/holders only when both RugCheck and GeckoTerminal missed holders or Top 10
+  if ((holders === null || top10Pct === null) && hasSocialScanApiKey()) {
+    try {
+      const ssHolders = await fetchSocialScanHoldersFallback(mint);
+      if (ssHolders) {
+        if (holders === null && ssHolders.holders !== null) {
+          holders = ssHolders.holders;
+          holdersSource = 'socialscan';
+        }
+        if (top10Pct === null && ssHolders.top10Pct !== null) {
+          top10Pct = ssHolders.top10Pct;
+        }
+        if (lpLockedPct === null && ssHolders.lpLockedPct !== null) {
+          lpLockedPct = ssHolders.lpLockedPct;
+        }
+      }
+    } catch {
+      // Non-fatal fallback error
+    }
   }
 
   const result: TokenHoldersAndRisk = {

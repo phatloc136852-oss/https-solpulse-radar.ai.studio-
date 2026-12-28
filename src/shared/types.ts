@@ -150,6 +150,77 @@ export interface TokenLarpcheckVerification {
   checkedAt: string;
 }
 
+export type SocialScanCandleStructure =
+  | 'sideway_tight'
+  | 'sideway_wide'
+  | 'breakout_up'
+  | 'dumping'
+  | 'insufficient';
+
+export interface SocialScanOhlcvSummary {
+  timeframe: '5m';
+  candlesCount: number;
+  rangePct: number | null;
+  boxPositionPct: number | null;
+  efficiencyRatio: number | null;
+  priceChangePct: number | null;
+  volumeRatio: number | null;
+  structure: SocialScanCandleStructure;
+}
+
+export interface SocialScanNotableWallet {
+  wallet: string;
+  flags: string[];
+  buyCount: number;
+  sellCount: number;
+  netVolumeUsd: number;
+  realizedPnlUsd?: number | null;
+  unrealizedPnlUsd?: number | null;
+  pnlPct?: number | null;
+  label?: string | null;
+}
+
+export interface SocialScanTradesSummary {
+  sampleSize: number;
+  buyCount: number;
+  sellCount: number;
+  buyVolumeUsd: number;
+  sellVolumeUsd: number;
+  smartBuyCount: number;
+  smartSellCount: number;
+  notableWallets: SocialScanNotableWallet[];
+}
+
+export interface SocialScanHolderBreakdown {
+  bundlerPct: number | null;
+  insiderPct: number | null;
+  devPct: number | null;
+  freshWalletPct: number | null;
+  fomoPct: number | null;
+  proTraderPct: number | null;
+  lpBurntPct: number | null;
+  rugPct: number | null;
+}
+
+export interface TokenSocialScanEnrichment {
+  fetchedAt: string;
+  ohlcv: SocialScanOhlcvSummary | null;
+  trades: SocialScanTradesSummary | null;
+  holders: SocialScanHolderBreakdown | null;
+}
+
+export interface SocialScanBudgetStatus {
+  configured: boolean;
+  dailyBudget: number;
+  creditsUsedToday: number;
+  creditsRemainingServer: number | null;
+  lastCreditCost: number | null;
+  rateLimitRemaining: number | null;
+  blockedReason: string | null;
+  utcDayKey: string;
+  lastUpdatedAt: string | null;
+}
+
 export interface KolProfile {
   handle: string;
   name: string;
@@ -238,7 +309,7 @@ export interface MonitoredToken {
   pairCreatedAt: number | null;
   liveAgeMinutes: number | null;
   holders: number | null;
-  holdersSource: 'rugcheck' | 'geckoterminal' | 'gmgn' | null;
+  holdersSource: 'rugcheck' | 'geckoterminal' | 'gmgn' | 'socialscan' | null;
   top10Pct: number | null;
   lpLockedPct: number | null;
   rugScore: number | null;
@@ -269,6 +340,7 @@ export interface MonitoredToken {
     | 'hunter_larpcheck';
   fomoVerification?: TokenFomoVerification | null;
   larpcheck?: TokenLarpcheckVerification | null;
+  socialscan?: TokenSocialScanEnrichment | null;
   lastUpdatedAt: string | null;
   gates: GateCheckResult;
 }

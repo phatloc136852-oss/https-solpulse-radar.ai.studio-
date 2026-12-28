@@ -89,6 +89,11 @@ import {
   hasLarpcheckApiKey,
   lookupTokenWithLarpcheck,
 } from '../larpcheck.ts';
+import {
+  enrichTokenWithSocialScan,
+  getSocialScanBlockStatusMessage,
+  hasSocialScanApiKey,
+} from '../socialscan.ts';
 import { parseXCallMarkdown } from '../parser.ts';
 import type { RollingCAIndex } from '../rollingIndex.ts';
 
@@ -1939,6 +1944,41 @@ export class IngestPipeline {
             targetTok.larpcheck = larpRes.verification;
             this.deps.tokenStore.set(targetTok.mint, targetTok);
             this.syncTokenToDbIfNeeded(targetTok);
+          }
+        }
+      }
+
+      // SocialScan priority-token enrichment (max 1 token/cycle, >= 4/5 gates, 45m cache + daily credit cap)
+      if (hasSocialScanApiKey() && !getSocialScanBlockStatusMessage()) {
+        const nowSsMs = Date.now();
+        const ssTarget = Array.from(this.deps.tokenStore.values())
+          .filter((t) => {
+            if (!this.isWithinPruneBuffer(t.liveMc)) return false;
+            if (t.gates.passCount < 4) return false;
+            if (!t.socialscan) return true;
+            const fetchedMs = Date.parse(t.socialscan.fetchedAt) || 0;
+            return nowSsMs - fetchedMs >= 45 * 60_000;
+          })
+          .sort((a, b) => {
+            const aMissing = a.socialscan ? 0 : 1;
+            const bMissing = b.socialscan ? 0 : 1;
+            if (bMissing !== aMissing) return bMissing - aMissing;
+            if (b.gates.passCount !== a.gates.passCount) return b.gates.passCount - a.gates.passCount;
+            const aMulti = a.signal.isMultiCallAlert ? 1 : 0;
+            const bMulti = b.signal.isMultiCallAlert ? 1 : 0;
+            if (bMulti !== aMulti) return bMulti - aMulti;
+            return (b.totalCallCount ?? 0) - (a.totalCallCount ?? 0);
+          })[0];
+
+        if (ssTarget) {
+          const ssRes = await enrichTokenWithSocialScan(ssTarget.mint, {
+            force: false,
+            includePositions: true,
+          });
+          if (ssRes.enrichment) {
+            ssTarget.socialscan = ssRes.enrichment;
+            this.deps.tokenStore.set(ssTarget.mint, ssTarget);
+            this.syncTokenToDbIfNeeded(ssTarget);
           }
         }
       }
