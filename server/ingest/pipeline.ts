@@ -1780,7 +1780,7 @@ export class IngestPipeline {
         hydrateSet.set(t.mint, t);
       }
 
-      let gmgnInfoLookupsLeft = hasGmgnApiKey() && !isGmgnInCooldown() ? 2 : 0;
+      let gmgnInfoLookupsLeft = hasGmgnApiKey() && !isGmgnInCooldown() ? 3 : 0;
       const toHydrate = Array.from(hydrateSet.values());
       for (let i = 0; i < toHydrate.length; i += 5) {
         const slice = toHydrate.slice(i, i + 5);

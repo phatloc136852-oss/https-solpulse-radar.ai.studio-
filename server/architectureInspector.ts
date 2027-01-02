@@ -90,9 +90,13 @@ export function buildSystemArchitectureSnapshot(
   let pending = 0;
   let rejected = 0;
   let gmgnHydratedCount = 0;
+  let gmgnEligibleCount = 0;
+  let gmgnEligibleHydratedCount = 0;
+  let gmgnEligibleBundlerMissingCount = 0;
   let engagementLoadedCount = 0;
   let tokensWithNumericTweetCount = 0;
   let profileOnlyPendingCount = 0;
+  const priorityMcMin = criteria.mcMin >= 100_000 ? 85_000 : criteria.mcMin;
 
   let mcPass = 0;
   let mcFail = 0;
@@ -123,8 +127,22 @@ export function buildSystemArchitectureSnapshot(
     else if (tok.gates.overallStatus === 'pending') pending += 1;
     else rejected += 1;
 
-    if (tok.gmgnSmartDegenCount !== null && tok.gmgnSmartDegenCount !== undefined) {
+    const hasGmgnSm =
+      tok.gmgnSmartDegenCount !== null && tok.gmgnSmartDegenCount !== undefined;
+    if (hasGmgnSm) {
       gmgnHydratedCount += 1;
+    }
+    const isGmgnEligible =
+      tok.source === 'manual' ||
+      (tok.liveMc !== null && tok.liveMc >= priorityMcMin && tok.liveMc <= criteria.mcMax * 1.15);
+    if (isGmgnEligible) {
+      gmgnEligibleCount += 1;
+      if (hasGmgnSm) gmgnEligibleHydratedCount += 1;
+      const hasBundler =
+        (typeof tok.gmgnBundlerRate === 'number' && Number.isFinite(tok.gmgnBundlerRate)) ||
+        (typeof tok.socialscan?.holders?.bundlerPct === 'number' &&
+          Number.isFinite(tok.socialscan.holders.bundlerPct));
+      if (!hasBundler) gmgnEligibleBundlerMissingCount += 1;
     }
     const hasNumericTweet = tok.calls.some((c) => /^\d+$/.test(c.tweetId));
     if (hasNumericTweet) {
@@ -288,7 +306,11 @@ export function buildSystemArchitectureSnapshot(
   });
 
   const gmgnCoveragePct =
-    totalMonitored > 0 ? Math.round((gmgnHydratedCount / totalMonitored) * 100) : 0;
+    gmgnEligibleCount > 0
+      ? Math.round((gmgnEligibleHydratedCount / gmgnEligibleCount) * 100)
+      : totalMonitored > 0
+        ? Math.round((gmgnHydratedCount / totalMonitored) * 100)
+        : 0;
   const engagementCoveragePct =
     totalMonitored > 0 ? Math.round((engagementLoadedCount / totalMonitored) * 100) : 0;
   const numericTweetHydrationPct =
@@ -302,9 +324,13 @@ export function buildSystemArchitectureSnapshot(
     structuralRisks.push(
       'Thiếu GMGN_API_KEY nên 2 nguồn săn GMGN đang tắt và Cổng 3 thiếu chỉ số Smart Money / Bundler % / KOL GMGN.'
     );
-  } else if (totalMonitored >= 8 && gmgnCoveragePct < 45) {
+  } else if (gmgnEligibleCount >= 5 && gmgnCoveragePct < 45) {
+    const bundlerHint =
+      gmgnEligibleBundlerMissingCount > 0
+        ? `Bundler (chưa có cả GMGN lẫn SocialScan: ${gmgnEligibleBundlerMissingCount}/${gmgnEligibleCount}) / Smart Money`
+        : 'Smart Money / gKOL (Bundler đã được SocialScan bù dự phòng)';
     structuralRisks.push(
-      `Độ phủ dữ liệu GMGN trên các CA đang theo dõi mới đạt ${gmgnCoveragePct}% (do server giới hạn 2 lookup GMGN mới / chu kỳ 15s và cache 5 phút), có thể làm một số kèo vào kiểm thử thiếu chỉ số Bundler/Smart Money lúc mở.`
+      `Độ phủ GMGN trong vùng MC ưu tiên đạt ${gmgnCoveragePct}% (${gmgnEligibleHydratedCount}/${gmgnEligibleCount} CA; server giới hạn 3 lookup GMGN mới / chu kỳ 30s và cache 8 phút để né lỗi 429), có thể làm một số kèo vào kiểm thử thiếu ${bundlerHint} lúc mở.`
     );
   }
 
@@ -390,7 +416,7 @@ export function buildSystemArchitectureSnapshot(
       order: 3,
       name: 'Hydrate & 5 Cổng lọc Radar',
       modulePath: 'server/ingest/pipeline.ts · liveFetcher.ts · gmgn.ts',
-      cadence: '15 giây / vòng',
+      cadence: '30 giây / vòng',
       summary: 'Cập nhật giá/MC DexScreener, xóa CA vượt khung MC, lấy Holders/Risk/GMGN/FxTwitter rồi chấm 5 cổng độc lập & chống trùng alert 30p.',
       inputCount: totalMonitored,
       outputCount: matched,
